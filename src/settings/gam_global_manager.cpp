@@ -1,0 +1,139 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gam_global_manager.h"
+
+#include "gam_log.h"
+
+#include <cstdlib>
+#include <cstring>
+
+namespace gam
+{
+namespace
+{
+
+GlobalManager* g_pManager = nullptr;
+
+// =====================================================================================================================
+void deinitAtExit()
+{
+    if (g_pManager != nullptr)
+    {
+        g_pManager->deinit();
+    }
+}
+
+// =====================================================================================================================
+#if defined(__GNUC__)
+__attribute__((destructor))
+#endif
+void deinitAtUnload()
+{
+    if (g_pManager != nullptr)
+    {
+        g_pManager->deinit();
+    }
+}
+
+} // namespace
+
+// =====================================================================================================================
+GlobalManager& GlobalManager::instance()
+{
+    static GlobalManager manager;
+    g_pManager = &manager;
+    return manager;
+}
+
+// =====================================================================================================================
+GlobalManager::GlobalManager()
+    : m_initialized(false)
+    , m_atexitRegistered(false)
+{
+    pthread_mutex_init(&m_mutex, nullptr);
+    std::memset(&m_settings, 0, sizeof(m_settings));
+}
+
+// =====================================================================================================================
+GlobalManager::~GlobalManager()
+{
+    deinit();
+    g_pManager = nullptr;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::init()
+{
+    pthread_mutex_lock(&m_mutex);
+    if (m_initialized)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        return GAM_SUCCESS;
+    }
+
+    settings::load(&m_settings);
+    gam::util::setLogDestination(m_settings.logFile);
+    if (m_settings.dumpSettings)
+    {
+        settings::dumpEffective(m_settings);
+    }
+
+    if (!m_atexitRegistered)
+    {
+        if (std::atexit(deinitAtExit) != 0)
+        {
+            gam::util::resetLogDestination();
+            std::memset(&m_settings, 0, sizeof(m_settings));
+            pthread_mutex_unlock(&m_mutex);
+            return GAM_ERROR_UNKNOWN;
+        }
+        m_atexitRegistered = true;
+    }
+
+    m_initialized = true;
+    pthread_mutex_unlock(&m_mutex);
+    return GAM_SUCCESS;
+}
+
+// =====================================================================================================================
+void GlobalManager::deinit()
+{
+    pthread_mutex_lock(&m_mutex);
+    if (!m_initialized)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        return;
+    }
+
+    // Future: retire and drain card and GPU instances, then destroy them. Those steps belong here so teardown of
+    // per-device state still runs while settings and logging are available.
+
+    // Release process settings, then close or reset logging last so teardown can still be logged.
+    std::memset(&m_settings, 0, sizeof(m_settings));
+    gam::util::resetLogDestination();
+    m_initialized = false;
+    pthread_mutex_unlock(&m_mutex);
+}
+
+// =====================================================================================================================
+bool GlobalManager::tryGetSettings(settings::Settings* pSettings) const
+{
+    if (pSettings == nullptr)
+    {
+        return false;
+    }
+
+    pthread_mutex_lock(&m_mutex);
+    const bool ok = m_initialized;
+    if (ok)
+    {
+        *pSettings = m_settings;
+    }
+    pthread_mutex_unlock(&m_mutex);
+    return ok;
+}
+
+} // namespace gam

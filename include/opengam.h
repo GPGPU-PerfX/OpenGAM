@@ -15,9 +15,10 @@
  * All currently exported functions return a ::GAMresult and use the ::GAMAPI calling convention, as in `GAMresult
  * GAMAPI gamModelGetVersion(int* version)`.
  *
- * The first published entry point is ::gamModelGetVersion. Additional functions will be added to this header without
- * changing the meaning of existing symbols, result codes, or version encoding. New public functions must also be added
- * to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
+ * The currently published entry points are ::gamInit and ::gamModelGetVersion. Additional functions will be added to
+ * this header without changing the meaning of existing symbols, result codes, or version encoding. New public functions
+ * must also be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in
+ * `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -81,9 +82,8 @@ extern "C" {
 /**
  * @brief Result codes returned by every OpenGAM C ABI function.
  *
- * ::GAM_SUCCESS is zero and is the only success value. All failures are non-zero. This first cut only defines the codes
- * that current entry points can return. Additional codes will be added when a later function needs them, without
- * changing the meaning or value of existing enumerators.
+ * ::GAM_SUCCESS is zero and is the only success value. All failures are non-zero. Additional codes will be added when a
+ * later function needs them, without changing the meaning or value of existing enumerators.
  */
 typedef enum GAMresult_enum
 {
@@ -94,9 +94,27 @@ typedef enum GAMresult_enum
 
     /**
      * One or more parameters are not within an acceptable range of values. This includes a required pointer that is
-     * null.
+     * null, and a non-zero flags value passed to ::gamInit.
      */
-    GAM_ERROR_INVALID_VALUE = 1
+    GAM_ERROR_INVALID_VALUE = 1,
+
+    /**
+     * The library has not been initialized. Reserved for entry points that require a prior successful ::gamInit.
+     * ::gamModelGetVersion does not return this code.
+     */
+    GAM_ERROR_NOT_INITIALIZED = 2,
+
+    /**
+     * The library has been deinitialized. Reserved for entry points that require a live initialized state after
+     * teardown. ::gamModelGetVersion does not return this code and remains callable.
+     */
+    GAM_ERROR_DEINITIALIZED = 3,
+
+    /**
+     * An unexpected internal failure occurred. ::gamInit returns this code when process-exit teardown cannot be
+     * registered, and the library is left uninitialized.
+     */
+    GAM_ERROR_UNKNOWN = 4
 } GAMresult;
 
 /**
@@ -118,6 +136,25 @@ typedef enum GAMresult_enum
  * ::GAM_ERROR_INVALID_VALUE
  */
 GAMresult GAMAPI gamModelGetVersion(int* version);
+
+/**
+ * @brief Initializes the OpenGAM library.
+ *
+ * Loads process settings and applies the log output destination. \p flags must be 0. Any other value returns
+ * ::GAM_ERROR_INVALID_VALUE, including when the library is already initialized.
+ *
+ * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings.
+ *
+ * ::gamModelGetVersion does not require this call and remains usable before initialization and after teardown.
+ *
+ * @param flags Must be 0.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_UNKNOWN
+ */
+GAMresult GAMAPI gamInit(int flags);
 
 #if defined(__GNUC__) && defined(GAM_BUILD_LIBRARY)
 #pragma GCC visibility pop

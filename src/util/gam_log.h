@@ -21,7 +21,7 @@
  * The output destination is selected by the `OPENGAM_LOG_FILE` environment variable: `stderr`,
  * `stdout`, or a file path.
  * If the variable is unset or empty, records are written to both stderr and stdout. ANSI color is applied only when a
- * stream is a TTY. A later settings layer can override this choice.
+ * stream is a TTY. After `gamInit`, the effective `LogFile` setting overrides this choice until it is reset.
  *
  * An optional callback, installed with ::gam::util::registerLogCallback, also receives the plain record, without
  * color. At most one callback is registered at a time; a later register replaces the previous callback.
@@ -93,6 +93,18 @@ bool dumpLogsToMemory(char* pBuffer, std::size_t* pSize);
  * @return false if @p pPath is null or the file cannot be written.
  */
 bool dumpLogsToFile(const char* pPath);
+
+/**
+ * Override the output destination. @p pDest uses the same values as `OPENGAM_LOG_FILE`: `stderr`, `stdout`, or a file
+ * path. A null or empty @p pDest restores the default of both stderr and stdout. The override stays in effect until
+ * ::gam::util::resetLogDestination.
+ */
+void setLogDestination(const char* pDest);
+
+/**
+ * Clear a destination override so later records again follow `OPENGAM_LOG_FILE`.
+ */
+void resetLogDestination();
 
 /**
  * Format and emit one log record. The `GAM_LOG_*` macros call this when `OGAM_ENABLE_DEBUG` is defined. @p pFmt is a

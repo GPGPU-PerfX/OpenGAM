@@ -33,6 +33,9 @@ constexpr std::size_t kLogDumpCapacity = 64 * 1024;
 char        g_dump[kLogDumpCapacity];
 std::size_t g_dumpUsed = 0;
 
+bool g_hasDestinationOverride = false;
+char g_destination[PATH_MAX];
+
 // =====================================================================================================================
 const char* levelTag(LogLevel level)
 {
@@ -183,7 +186,15 @@ void writeFilePath(const char* pPath, const char* pMessage)
 // =====================================================================================================================
 void writeToDestination(LogLevel level, const char* pMessage)
 {
-    const char* pDest = std::getenv("OPENGAM_LOG_FILE");
+    const char* pDest = nullptr;
+    if (g_hasDestinationOverride)
+    {
+        pDest = (g_destination[0] != '\0') ? g_destination : nullptr;
+    }
+    else
+    {
+        pDest = std::getenv("OPENGAM_LOG_FILE");
+    }
     if (pDest == nullptr || pDest[0] == '\0')
     {
         writeStream(stderr, STDERR_FILENO, level, pMessage);
@@ -341,6 +352,31 @@ void log(LogLevel level, const char* pFile, int line, const char* pFunction, con
         pCallback(level, message, pUser);
     }
 
+    pthread_mutex_unlock(&g_mutex);
+}
+
+// =====================================================================================================================
+void setLogDestination(const char* pDest)
+{
+    pthread_mutex_lock(&g_mutex);
+    g_hasDestinationOverride = true;
+    if (pDest == nullptr || pDest[0] == '\0')
+    {
+        g_destination[0] = '\0';
+    }
+    else
+    {
+        std::snprintf(g_destination, sizeof(g_destination), "%s", pDest);
+    }
+    pthread_mutex_unlock(&g_mutex);
+}
+
+// =====================================================================================================================
+void resetLogDestination()
+{
+    pthread_mutex_lock(&g_mutex);
+    g_hasDestinationOverride = false;
+    g_destination[0]         = '\0';
     pthread_mutex_unlock(&g_mutex);
 }
 

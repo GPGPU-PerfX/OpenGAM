@@ -1,0 +1,170 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gam_settings.h"
+
+#include <cstdlib>
+#include <fstream>
+#include <string>
+#include <limits.h>
+
+#include <gtest/gtest.h>
+#include <stdio.h>
+
+namespace
+{
+
+const char* kEnvNames[] = {
+    "OPENGAM_CONFIG_DIR",
+    "OPENGAM_SETTINGS_FILE",
+    "OPENGAM_DUMP_SETTINGS",
+    "OPENGAM_LOG_FILE",
+};
+
+void unsetOpenGamEnv()
+{
+    for (const char* pName : kEnvNames)
+    {
+        ::unsetenv(pName);
+    }
+}
+
+void writeFile(const std::string& path, const std::string& contents)
+{
+    std::ofstream out(path.c_str(), std::ios::trunc);
+    ASSERT_TRUE(out.good());
+    out << contents;
+    out.close();
+}
+
+} // namespace
+
+class SettingsLoadTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        unsetOpenGamEnv();
+        m_dir = testing::TempDir();
+        m_cfg = m_dir + "opengam-settings-parse.cfg";
+        std::remove(m_cfg.c_str());
+    }
+
+    void TearDown() override
+    {
+        unsetOpenGamEnv();
+        std::remove(m_cfg.c_str());
+    }
+
+    std::string m_dir;
+    std::string m_cfg;
+};
+
+TEST_F(SettingsLoadTest, ParsesCommentsCommaEqualsAndQuotes)
+{
+    const std::string cfg = m_dir + "gamModelSettings.cfg";
+    writeFile(cfg,
+              "# this is a comment\n"
+              "; also a comment\n"
+              "\n"
+              "  \n"
+              "LogFile,\"/tmp/quoted log.log\"\n"
+              "DumpSettings = true\n"
+              "SettingsFile='/tmp/quoted settings.cfg'\n");
+    // Discover the file through the config directory so OPENGAM_SETTINGS_FILE does not
+    // overwrite the quoted SettingsFile value from the file.
+    ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
+
+    gam::settings::Settings settings{};
+    gam::settings::load(&settings);
+
+    EXPECT_STREQ(settings.logFile, "/tmp/quoted log.log");
+    EXPECT_EQ(settings.logFileSource, gam::settings::Source::File);
+    EXPECT_TRUE(settings.dumpSettings);
+    EXPECT_EQ(settings.dumpSettingsSource, gam::settings::Source::File);
+    EXPECT_STREQ(settings.settingsFile, "/tmp/quoted settings.cfg");
+    EXPECT_EQ(settings.settingsFileSource, gam::settings::Source::File);
+}
+
+TEST_F(SettingsLoadTest, InvalidEnvironmentKeepsFileValue)
+{
+    writeFile(m_cfg, "DumpSettings=true\nLogFile=stdout\n");
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_DUMP_SETTINGS", "maybe", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_LOG_FILE", std::string(PATH_MAX, 'x').c_str(), 1), 0);
+
+    gam::settings::Settings settings{};
+    gam::settings::load(&settings);
+
+    EXPECT_TRUE(settings.dumpSettings);
+    EXPECT_EQ(settings.dumpSettingsSource, gam::settings::Source::File);
+    EXPECT_STREQ(settings.logFile, "stdout");
+    EXPECT_EQ(settings.logFileSource, gam::settings::Source::File);
+}
+
+TEST_F(SettingsLoadTest, EnvOverridesConfigFile)
+{
+    writeFile(m_cfg, "DumpSettings=false\nLogFile=stderr\n");
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_DUMP_SETTINGS", "true", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_LOG_FILE", "stdout", 1), 0);
+
+    gam::settings::Settings settings{};
+    gam::settings::load(&settings);
+
+    EXPECT_TRUE(settings.dumpSettings);
+    EXPECT_EQ(settings.dumpSettingsSource, gam::settings::Source::Environment);
+    EXPECT_STREQ(settings.logFile, "stdout");
+    EXPECT_EQ(settings.logFileSource, gam::settings::Source::Environment);
+}
+
+TEST_F(SettingsLoadTest, SettingsFileAndConfigDirDiscovery)
+{
+    const std::string dirCfg = m_dir + "gamModelSettings.cfg";
+    writeFile(dirCfg, "LogFile=stderr\n");
+    ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
+
+    gam::settings::Settings fromDir{};
+    gam::settings::load(&fromDir);
+    EXPECT_STREQ(fromDir.logFile, "stderr");
+    EXPECT_EQ(fromDir.logFileSource, gam::settings::Source::File);
+
+    writeFile(m_cfg, "LogFile=stdout\n");
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
+    gam::settings::Settings fromFile{};
+    gam::settings::load(&fromFile);
+    EXPECT_STREQ(fromFile.logFile, "stdout");
+    EXPECT_EQ(fromFile.logFileSource, gam::settings::Source::File);
+}
+
+TEST_F(SettingsLoadTest, InvalidSettingsFileEnvFallsBackToConfigDir)
+{
+    const std::string dirCfg = m_dir + "gamModelSettings.cfg";
+    writeFile(dirCfg, "LogFile=stderr\n");
+    ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", "   ", 1), 0);
+
+    gam::settings::Settings settings{};
+    gam::settings::load(&settings);
+    EXPECT_STREQ(settings.logFile, "stderr");
+    EXPECT_EQ(settings.logFileSource, gam::settings::Source::File);
+    EXPECT_STREQ(settings.settingsFile, "");
+}
+
+TEST_F(SettingsLoadTest, DefaultsDoNotRequireHostConfigDirectory)
+{
+    // Point both discovery keys at paths that do not exist so this test never opens /etc/opengam.
+    ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", (m_dir + "no-such-opengam-dir").c_str(), 1), 0);
+
+    gam::settings::Settings settings{};
+    gam::settings::load(&settings);
+
+    EXPECT_STREQ(settings.configDir, (m_dir + "no-such-opengam-dir").c_str());
+    EXPECT_EQ(settings.configDirSource, gam::settings::Source::Environment);
+    EXPECT_STREQ(settings.settingsFile, "");
+    EXPECT_FALSE(settings.dumpSettings);
+    EXPECT_STREQ(settings.logFile, "");
+    EXPECT_EQ(settings.logFileSource, gam::settings::Source::Default);
+}
