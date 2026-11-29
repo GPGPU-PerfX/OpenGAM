@@ -22,8 +22,8 @@ const char* kEnvNames[] = {
     "OPENGAM_DUMP_SETTINGS",
     "OPENGAM_LOG_FILE",
     "OPENGAM_GPC_COUNT",
-    "OPENGAM_TPC_PER_GPC",
-    "OPENGAM_SM_PER_TPC",
+    "OPENGAM_TPC_COUNT_PER_GPC",
+    "OPENGAM_SM_COUNT_PER_TPC",
 };
 
 void unsetOpenGamEnv()
@@ -172,84 +172,84 @@ TEST_F(SettingsLoadTest, DefaultsDoNotRequireHostConfigDirectory)
     EXPECT_EQ(settings.logFileSource, gam::util::settings::Source::Default);
     EXPECT_EQ(settings.gpcCount, 1);
     EXPECT_EQ(settings.gpcCountSource, gam::util::settings::Source::Default);
-    EXPECT_EQ(settings.tpcPerGpc, 1);
-    EXPECT_EQ(settings.tpcPerGpcSource, gam::util::settings::Source::Default);
-    EXPECT_EQ(settings.smPerTpc, 1);
-    EXPECT_EQ(settings.smPerTpcSource, gam::util::settings::Source::Default);
+    EXPECT_EQ(settings.tpcCountPerGpc, 1);
+    EXPECT_EQ(settings.tpcCountPerGpcSource, gam::util::settings::Source::Default);
+    EXPECT_EQ(settings.smCountPerTpc, 1);
+    EXPECT_EQ(settings.smCountPerTpcSource, gam::util::settings::Source::Default);
 }
 
 TEST_F(SettingsLoadTest, TopologyCountsFromFileAndEnvironment)
 {
-    writeFile(m_cfg, "GpcCount=2\nTpcPerGpc=3\nSmPerTpc=4\n");
+    writeFile(m_cfg, "GpcCount=2\nTpcCountPerGpc=3\nSmCountPerTpc=4\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
 
     gam::util::settings::Settings fromFile{};
     gam::util::settings::load(&fromFile);
     EXPECT_EQ(fromFile.gpcCount, 2);
     EXPECT_EQ(fromFile.gpcCountSource, gam::util::settings::Source::File);
-    EXPECT_EQ(fromFile.tpcPerGpc, 3);
-    EXPECT_EQ(fromFile.tpcPerGpcSource, gam::util::settings::Source::File);
-    EXPECT_EQ(fromFile.smPerTpc, 4);
-    EXPECT_EQ(fromFile.smPerTpcSource, gam::util::settings::Source::File);
+    EXPECT_EQ(fromFile.tpcCountPerGpc, 3);
+    EXPECT_EQ(fromFile.tpcCountPerGpcSource, gam::util::settings::Source::File);
+    EXPECT_EQ(fromFile.smCountPerTpc, 4);
+    EXPECT_EQ(fromFile.smCountPerTpcSource, gam::util::settings::Source::File);
 
     ASSERT_EQ(::setenv("OPENGAM_GPC_COUNT", "5", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_TPC_PER_GPC", "6", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_SM_PER_TPC", "7", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_TPC_COUNT_PER_GPC", "6", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_SM_COUNT_PER_TPC", "7", 1), 0);
 
     gam::util::settings::Settings fromEnv{};
     gam::util::settings::load(&fromEnv);
     EXPECT_EQ(fromEnv.gpcCount, 5);
     EXPECT_EQ(fromEnv.gpcCountSource, gam::util::settings::Source::Environment);
-    EXPECT_EQ(fromEnv.tpcPerGpc, 6);
-    EXPECT_EQ(fromEnv.tpcPerGpcSource, gam::util::settings::Source::Environment);
-    EXPECT_EQ(fromEnv.smPerTpc, 7);
-    EXPECT_EQ(fromEnv.smPerTpcSource, gam::util::settings::Source::Environment);
+    EXPECT_EQ(fromEnv.tpcCountPerGpc, 6);
+    EXPECT_EQ(fromEnv.tpcCountPerGpcSource, gam::util::settings::Source::Environment);
+    EXPECT_EQ(fromEnv.smCountPerTpc, 7);
+    EXPECT_EQ(fromEnv.smCountPerTpcSource, gam::util::settings::Source::Environment);
 }
 
 TEST_F(SettingsLoadTest, InvalidTopologyCountsKeepPreviousValues)
 {
-    writeFile(m_cfg, "GpcCount=2\nTpcPerGpc=3\nSmPerTpc=4\n");
+    writeFile(m_cfg, "GpcCount=2\nTpcCountPerGpc=3\nSmCountPerTpc=4\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
     ASSERT_EQ(::setenv("OPENGAM_GPC_COUNT", "0", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_TPC_PER_GPC", "17", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_SM_PER_TPC", "-1", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_TPC_COUNT_PER_GPC", "17", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_SM_COUNT_PER_TPC", "-1", 1), 0);
 
     gam::util::settings::Settings settings{};
     gam::util::settings::load(&settings);
     EXPECT_EQ(settings.gpcCount, 2);
     EXPECT_EQ(settings.gpcCountSource, gam::util::settings::Source::File);
-    EXPECT_EQ(settings.tpcPerGpc, 3);
-    EXPECT_EQ(settings.tpcPerGpcSource, gam::util::settings::Source::File);
-    EXPECT_EQ(settings.smPerTpc, 4);
-    EXPECT_EQ(settings.smPerTpcSource, gam::util::settings::Source::File);
+    EXPECT_EQ(settings.tpcCountPerGpc, 3);
+    EXPECT_EQ(settings.tpcCountPerGpcSource, gam::util::settings::Source::File);
+    EXPECT_EQ(settings.smCountPerTpc, 4);
+    EXPECT_EQ(settings.smCountPerTpcSource, gam::util::settings::Source::File);
 }
 
 TEST_F(SettingsLoadTest, TopologyCountsAboveCapAreSkipped)
 {
     writeFile(m_cfg,
               "GpcCount=33\n"
-              "TpcPerGpc=17\n"
-              "SmPerTpc=17\n");
+              "TpcCountPerGpc=17\n"
+              "SmCountPerTpc=17\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
 
     gam::util::settings::Settings settings{};
     gam::util::settings::load(&settings);
     EXPECT_EQ(settings.gpcCount, 1);
     EXPECT_EQ(settings.gpcCountSource, gam::util::settings::Source::Default);
-    EXPECT_EQ(settings.tpcPerGpc, 1);
-    EXPECT_EQ(settings.tpcPerGpcSource, gam::util::settings::Source::Default);
-    EXPECT_EQ(settings.smPerTpc, 1);
-    EXPECT_EQ(settings.smPerTpcSource, gam::util::settings::Source::Default);
+    EXPECT_EQ(settings.tpcCountPerGpc, 1);
+    EXPECT_EQ(settings.tpcCountPerGpcSource, gam::util::settings::Source::Default);
+    EXPECT_EQ(settings.smCountPerTpc, 1);
+    EXPECT_EQ(settings.smCountPerTpcSource, gam::util::settings::Source::Default);
 
     ASSERT_EQ(::setenv("OPENGAM_GPC_COUNT", "32", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_TPC_PER_GPC", "16", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_SM_PER_TPC", "16", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_TPC_COUNT_PER_GPC", "16", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_SM_COUNT_PER_TPC", "16", 1), 0);
     gam::util::settings::Settings atCap{};
     gam::util::settings::load(&atCap);
     EXPECT_EQ(atCap.gpcCount, 32);
-    EXPECT_EQ(atCap.tpcPerGpc, 16);
-    EXPECT_EQ(atCap.smPerTpc, 16);
+    EXPECT_EQ(atCap.tpcCountPerGpc, 16);
+    EXPECT_EQ(atCap.smCountPerTpc, 16);
     EXPECT_EQ(atCap.gpcCountSource, gam::util::settings::Source::Environment);
-    EXPECT_EQ(atCap.tpcPerGpcSource, gam::util::settings::Source::Environment);
-    EXPECT_EQ(atCap.smPerTpcSource, gam::util::settings::Source::Environment);
+    EXPECT_EQ(atCap.tpcCountPerGpcSource, gam::util::settings::Source::Environment);
+    EXPECT_EQ(atCap.smCountPerTpcSource, gam::util::settings::Source::Environment);
 }

@@ -25,8 +25,8 @@ namespace gpc
 class Gpc
 {
 public:
-    // Create a GPC that owns tpcPerGpc TPCs and write the object to *ppGpc.
-    static GAMresult create(Gpc** ppGpc, int index, int tpcPerGpc, int smPerTpc);
+    // Create a GPC that owns tpcCountPerGpc TPCs and write the object to *ppGpc.
+    static GAMresult create(Gpc** ppGpc, int index, int tpcCountPerGpc, int smCountPerTpc);
 
     // Destroy owned TPCs.
     ~Gpc();
@@ -56,8 +56,8 @@ private:
     // Construct a GPC with the given index and no TPCs.
     explicit Gpc(int index);
 
-    // Create tpcPerGpc TPCs. On failure, leave this GPC with no owned TPCs.
-    GAMresult createTpcs(int tpcPerGpc, int smPerTpc);
+    // Create tpcCountPerGpc TPCs. On failure, leave this GPC with no owned TPCs.
+    GAMresult createTpcs(int tpcCountPerGpc, int smCountPerTpc);
 
     // Destroy owned TPCs and release the TPC array.
     void destroyTpcs();

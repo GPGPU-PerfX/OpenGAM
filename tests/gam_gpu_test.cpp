@@ -24,8 +24,8 @@ const char* kEnvNames[] = {
     "OPENGAM_DUMP_SETTINGS",
     "OPENGAM_LOG_FILE",
     "OPENGAM_GPC_COUNT",
-    "OPENGAM_TPC_PER_GPC",
-    "OPENGAM_SM_PER_TPC",
+    "OPENGAM_TPC_COUNT_PER_GPC",
+    "OPENGAM_SM_COUNT_PER_TPC",
 };
 
 void unsetOpenGamEnv()

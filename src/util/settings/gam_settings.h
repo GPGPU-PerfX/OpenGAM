@@ -35,19 +35,19 @@ inline constexpr const char kSettingsFileName[] = "gamModelSettings.cfg";
 inline constexpr int kDefaultGpcCount = 1;
 
 /** Catalog default number of TPCs per GPC. */
-inline constexpr int kDefaultTpcPerGpc = 1;
+inline constexpr int kDefaultTpcCountPerGpc = 1;
 
 /** Catalog default number of SMs per TPC. */
-inline constexpr int kDefaultSmPerTpc = 1;
+inline constexpr int kDefaultSmCountPerTpc = 1;
 
 /** Internal software cap on GPCs per GPU. Not a public ABI constant and not `GAM_MAX_GPUS`. */
 inline constexpr int kMaxGpcCount = 32;
 
 /** Internal software cap on TPCs per GPC. Not a public ABI constant. */
-inline constexpr int kMaxTpcPerGpc = 16;
+inline constexpr int kMaxTpcCountPerGpc = 16;
 
 /** Internal software cap on SMs per TPC. Not a public ABI constant. */
-inline constexpr int kMaxSmPerTpc = 16;
+inline constexpr int kMaxSmCountPerTpc = 16;
 
 /**
  * Origin of an effective setting value, from lowest to highest precedence.
@@ -98,16 +98,16 @@ struct Settings
     Source gpcCountSource;
 
     // Number of TPCs created under each GPC.
-    int tpcPerGpc;
+    int tpcCountPerGpc;
 
-    // Origin of tpcPerGpc.
-    Source tpcPerGpcSource;
+    // Origin of tpcCountPerGpc.
+    Source tpcCountPerGpcSource;
 
     // Number of SMs created under each TPC.
-    int smPerTpc;
+    int smCountPerTpc;
 
-    // Origin of smPerTpc.
-    Source smPerTpcSource;
+    // Origin of smCountPerTpc.
+    Source smCountPerTpcSource;
 };
 
 /**

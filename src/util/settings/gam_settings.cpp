@@ -24,13 +24,13 @@ namespace settings
 namespace
 {
 
-constexpr const char kEnvConfigDir[]    = "OPENGAM_CONFIG_DIR";
-constexpr const char kEnvSettingsFile[] = "OPENGAM_SETTINGS_FILE";
-constexpr const char kEnvDumpSettings[] = "OPENGAM_DUMP_SETTINGS";
-constexpr const char kEnvLogFile[]      = "OPENGAM_LOG_FILE";
-constexpr const char kEnvGpcCount[]     = "OPENGAM_GPC_COUNT";
-constexpr const char kEnvTpcPerGpc[]    = "OPENGAM_TPC_PER_GPC";
-constexpr const char kEnvSmPerTpc[]     = "OPENGAM_SM_PER_TPC";
+constexpr const char kEnvConfigDir[]      = "OPENGAM_CONFIG_DIR";
+constexpr const char kEnvSettingsFile[]   = "OPENGAM_SETTINGS_FILE";
+constexpr const char kEnvDumpSettings[]   = "OPENGAM_DUMP_SETTINGS";
+constexpr const char kEnvLogFile[]        = "OPENGAM_LOG_FILE";
+constexpr const char kEnvGpcCount[]       = "OPENGAM_GPC_COUNT";
+constexpr const char kEnvTpcCountPerGpc[] = "OPENGAM_TPC_COUNT_PER_GPC";
+constexpr const char kEnvSmCountPerTpc[]  = "OPENGAM_SM_COUNT_PER_TPC";
 
 // =====================================================================================================================
 const char* skipSpaces(const char* pBegin)
@@ -240,11 +240,11 @@ void initializeDefaults(Settings* pSettings)
     pSettings->gpcCount       = kDefaultGpcCount;
     pSettings->gpcCountSource = Source::Default;
 
-    pSettings->tpcPerGpc       = kDefaultTpcPerGpc;
-    pSettings->tpcPerGpcSource = Source::Default;
+    pSettings->tpcCountPerGpc       = kDefaultTpcCountPerGpc;
+    pSettings->tpcCountPerGpcSource = Source::Default;
 
-    pSettings->smPerTpc       = kDefaultSmPerTpc;
-    pSettings->smPerTpcSource = Source::Default;
+    pSettings->smCountPerTpc       = kDefaultSmCountPerTpc;
+    pSettings->smCountPerTpcSource = Source::Default;
 }
 
 // =====================================================================================================================
@@ -342,31 +342,31 @@ void applyKeyValue(Settings*   pSettings,
         return;
     }
 
-    if (std::strcmp(key, "TpcPerGpc") == 0)
+    if (std::strcmp(key, "TpcCountPerGpc") == 0)
     {
         int value = 0;
-        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxTpcPerGpc))
+        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxTpcCountPerGpc))
         {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'TpcPerGpc'");
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'TpcCountPerGpc'");
             return;
         }
 
-        pSettings->tpcPerGpc       = value;
-        pSettings->tpcPerGpcSource = source;
+        pSettings->tpcCountPerGpc       = value;
+        pSettings->tpcCountPerGpcSource = source;
         return;
     }
 
-    if (std::strcmp(key, "SmPerTpc") == 0)
+    if (std::strcmp(key, "SmCountPerTpc") == 0)
     {
         int value = 0;
-        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxSmPerTpc))
+        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxSmCountPerTpc))
         {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'SmPerTpc'");
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'SmCountPerTpc'");
             return;
         }
 
-        pSettings->smPerTpc       = value;
-        pSettings->smPerTpcSource = source;
+        pSettings->smCountPerTpc       = value;
+        pSettings->smCountPerTpcSource = source;
         return;
     }
 
@@ -554,8 +554,9 @@ void applyEnvironment(Settings* pSettings)
         pSettings, kEnvLogFile, "LogFile", pSettings->logFile, sizeof(pSettings->logFile), &pSettings->logFileSource);
 
     applyEnvInt(kEnvGpcCount, 1, kMaxGpcCount, &pSettings->gpcCount, &pSettings->gpcCountSource);
-    applyEnvInt(kEnvTpcPerGpc, 1, kMaxTpcPerGpc, &pSettings->tpcPerGpc, &pSettings->tpcPerGpcSource);
-    applyEnvInt(kEnvSmPerTpc, 1, kMaxSmPerTpc, &pSettings->smPerTpc, &pSettings->smPerTpcSource);
+    applyEnvInt(
+        kEnvTpcCountPerGpc, 1, kMaxTpcCountPerGpc, &pSettings->tpcCountPerGpc, &pSettings->tpcCountPerGpcSource);
+    applyEnvInt(kEnvSmCountPerTpc, 1, kMaxSmCountPerTpc, &pSettings->smCountPerTpc, &pSettings->smCountPerTpcSource);
 }
 
 // =====================================================================================================================
@@ -687,16 +688,16 @@ void dumpEffective(const Settings& settings)
         __FILE__,
         __LINE__,
         __func__,
-        "TpcPerGpc=%d (%s)",
-        settings.tpcPerGpc,
-        sourceName(settings.tpcPerGpcSource));
+        "TpcCountPerGpc=%d (%s)",
+        settings.tpcCountPerGpc,
+        sourceName(settings.tpcCountPerGpcSource));
     log(LogLevel::Info,
         __FILE__,
         __LINE__,
         __func__,
-        "SmPerTpc=%d (%s)",
-        settings.smPerTpc,
-        sourceName(settings.smPerTpcSource));
+        "SmCountPerTpc=%d (%s)",
+        settings.smCountPerTpc,
+        sourceName(settings.smCountPerTpcSource));
 }
 
 } // namespace settings

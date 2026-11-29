@@ -23,8 +23,8 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_pciDeviceId(pciDeviceId)
     , m_pciClassCode(pciClassCode)
     , m_gpcCount(0)
-    , m_tpcPerGpc(0)
-    , m_smPerTpc(0)
+    , m_tpcCountPerGpc(0)
+    , m_smCountPerTpc(0)
     , m_pGpcs(nullptr)
 {
 }
@@ -66,12 +66,13 @@ std::uint32_t Gpu::pciClassCode() const
 }
 
 // =====================================================================================================================
-GAMresult Gpu::createTopology(int gpcCount, int tpcPerGpc, int smPerTpc)
+GAMresult Gpu::createTopology(int gpcCount, int tpcCountPerGpc, int smCountPerTpc)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((m_pGpcs != nullptr) || (gpcCount < 1) || (gpcCount > util::settings::kMaxGpcCount) || (tpcPerGpc < 1) ||
-        (tpcPerGpc > util::settings::kMaxTpcPerGpc) || (smPerTpc < 1) || (smPerTpc > util::settings::kMaxSmPerTpc))
+    if ((m_pGpcs != nullptr) || (gpcCount < 1) || (gpcCount > util::settings::kMaxGpcCount) || (tpcCountPerGpc < 1) ||
+        (tpcCountPerGpc > util::settings::kMaxTpcCountPerGpc) || (smCountPerTpc < 1) ||
+        (smCountPerTpc > util::settings::kMaxSmCountPerTpc))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gpu topology, result=%d", result);
@@ -91,15 +92,15 @@ GAMresult Gpu::createTopology(int gpcCount, int tpcPerGpc, int smPerTpc)
         pGpcs[i] = nullptr;
     }
 
-    m_pGpcs     = pGpcs;
-    m_gpcCount  = 0;
-    m_tpcPerGpc = tpcPerGpc;
-    m_smPerTpc  = smPerTpc;
+    m_pGpcs          = pGpcs;
+    m_gpcCount       = 0;
+    m_tpcCountPerGpc = tpcCountPerGpc;
+    m_smCountPerTpc  = smCountPerTpc;
 
     for (int i = 0; i < gpcCount; ++i)
     {
         gpc::Gpc* pGpc = nullptr;
-        result         = gpc::Gpc::create(&pGpc, i, tpcPerGpc, smPerTpc);
+        result         = gpc::Gpc::create(&pGpc, i, tpcCountPerGpc, smCountPerTpc);
         if (result != GAM_SUCCESS)
         {
             destroyTopology();
@@ -128,10 +129,10 @@ void Gpu::destroyTopology()
     }
 
     delete[] m_pGpcs;
-    m_pGpcs     = nullptr;
-    m_gpcCount  = 0;
-    m_tpcPerGpc = 0;
-    m_smPerTpc  = 0;
+    m_pGpcs          = nullptr;
+    m_gpcCount       = 0;
+    m_tpcCountPerGpc = 0;
+    m_smCountPerTpc  = 0;
 }
 
 // =====================================================================================================================
@@ -160,7 +161,7 @@ gpc::Gpc* Gpu::gpcAt(int index)
 // =====================================================================================================================
 int Gpu::smCount() const
 {
-    return m_gpcCount * m_tpcPerGpc * m_smPerTpc;
+    return m_gpcCount * m_tpcCountPerGpc * m_smCountPerTpc;
 }
 
 // =====================================================================================================================

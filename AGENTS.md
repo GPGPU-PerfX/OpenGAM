@@ -285,9 +285,9 @@ The workflow:
 - Unknown or invalid keys are reported and skipped.
 - Topology counts are process settings, not public ABI constants, and are not
   `GAM_MAX_GPUS`.
-  - Configuration keys: `GpcCount`, `TpcPerGpc`, and `SmPerTpc`.
-  - Environment variables: `OPENGAM_GPC_COUNT`, `OPENGAM_TPC_PER_GPC`, and
-    `OPENGAM_SM_PER_TPC`.
+  - Configuration keys: `GpcCount`, `TpcCountPerGpc`, and `SmCountPerTpc`.
+  - Environment variables: `OPENGAM_GPC_COUNT`, `OPENGAM_TPC_COUNT_PER_GPC`, and
+    `OPENGAM_SM_COUNT_PER_TPC`.
   - Catalog defaults are 1, 1, and 1, which builds one GPC with one TPC and one
     SM.
   - Internal software caps, not declared in `include/opengam.h`, are 32 GPCs

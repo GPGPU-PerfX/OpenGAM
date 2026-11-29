@@ -33,7 +33,7 @@ GpuRegistry::~GpuRegistry()
 }
 
 // =====================================================================================================================
-GAMresult GpuRegistry::create(Gpu** ppGpu, int gpcCount, int tpcPerGpc, int smPerTpc)
+GAMresult GpuRegistry::create(Gpu** ppGpu, int gpcCount, int tpcCountPerGpc, int smCountPerTpc)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -76,7 +76,7 @@ GAMresult GpuRegistry::create(Gpu** ppGpu, int gpcCount, int tpcPerGpc, int smPe
                 return result;
             }
 
-            result = pGpu->createTopology(gpcCount, tpcPerGpc, smPerTpc);
+            result = pGpu->createTopology(gpcCount, tpcCountPerGpc, smCountPerTpc);
             if (result != GAM_SUCCESS)
             {
                 delete pGpu;

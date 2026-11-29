@@ -29,8 +29,8 @@ const char* kEnvNames[] = {
     "OPENGAM_DUMP_SETTINGS",
     "OPENGAM_LOG_FILE",
     "OPENGAM_GPC_COUNT",
-    "OPENGAM_TPC_PER_GPC",
-    "OPENGAM_SM_PER_TPC",
+    "OPENGAM_TPC_COUNT_PER_GPC",
+    "OPENGAM_SM_COUNT_PER_TPC",
 };
 
 void unsetOpenGamEnv()
@@ -49,11 +49,11 @@ void writeFile(const std::string& path, const std::string& contents)
     out.close();
 }
 
-void expectUniformTree(const gam::core::Gpu* pGpu, int gpcCount, int tpcPerGpc, int smPerTpc)
+void expectUniformTree(const gam::core::Gpu* pGpu, int gpcCount, int tpcCountPerGpc, int smCountPerTpc)
 {
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->gpcCount(), gpcCount);
-    EXPECT_EQ(pGpu->smCount(), gpcCount * tpcPerGpc * smPerTpc);
+    EXPECT_EQ(pGpu->smCount(), gpcCount * tpcCountPerGpc * smCountPerTpc);
     EXPECT_EQ(pGpu->gpcAt(-1), nullptr);
     EXPECT_EQ(pGpu->gpcAt(gpcCount), nullptr);
 
@@ -62,20 +62,20 @@ void expectUniformTree(const gam::core::Gpu* pGpu, int gpcCount, int tpcPerGpc, 
         const gam::gpc::Gpc* pGpc = pGpu->gpcAt(g);
         ASSERT_NE(pGpc, nullptr);
         EXPECT_EQ(pGpc->index(), g);
-        EXPECT_EQ(pGpc->tpcCount(), tpcPerGpc);
+        EXPECT_EQ(pGpc->tpcCount(), tpcCountPerGpc);
         EXPECT_EQ(pGpc->tpcAt(-1), nullptr);
-        EXPECT_EQ(pGpc->tpcAt(tpcPerGpc), nullptr);
+        EXPECT_EQ(pGpc->tpcAt(tpcCountPerGpc), nullptr);
 
-        for (int t = 0; t < tpcPerGpc; ++t)
+        for (int t = 0; t < tpcCountPerGpc; ++t)
         {
             const gam::tpc::Tpc* pTpc = pGpc->tpcAt(t);
             ASSERT_NE(pTpc, nullptr);
             EXPECT_EQ(pTpc->index(), t);
-            EXPECT_EQ(pTpc->smCount(), smPerTpc);
+            EXPECT_EQ(pTpc->smCount(), smCountPerTpc);
             EXPECT_EQ(pTpc->smAt(-1), nullptr);
-            EXPECT_EQ(pTpc->smAt(smPerTpc), nullptr);
+            EXPECT_EQ(pTpc->smAt(smCountPerTpc), nullptr);
 
-            for (int s = 0; s < smPerTpc; ++s)
+            for (int s = 0; s < smCountPerTpc; ++s)
             {
                 const gam::sm::Sm* pSm = pTpc->smAt(s);
                 ASSERT_NE(pSm, nullptr);
@@ -135,7 +135,7 @@ TEST_F(GamTopologyTest, CreateBuildsDefaultTree)
 
 TEST_F(GamTopologyTest, ConfigFileOverridesDefaultCounts)
 {
-    writeFile(m_cfg, "GpcCount=2\nTpcPerGpc=3\nSmPerTpc=4\n");
+    writeFile(m_cfg, "GpcCount=2\nTpcCountPerGpc=3\nSmCountPerTpc=4\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
@@ -149,11 +149,11 @@ TEST_F(GamTopologyTest, ConfigFileOverridesDefaultCounts)
 
 TEST_F(GamTopologyTest, EnvironmentOverridesConfigFileCounts)
 {
-    writeFile(m_cfg, "GpcCount=2\nTpcPerGpc=2\nSmPerTpc=2\n");
+    writeFile(m_cfg, "GpcCount=2\nTpcCountPerGpc=2\nSmCountPerTpc=2\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
     ASSERT_EQ(::setenv("OPENGAM_GPC_COUNT", "3", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_TPC_PER_GPC", "1", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_SM_PER_TPC", "2", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_TPC_COUNT_PER_GPC", "1", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_SM_COUNT_PER_TPC", "2", 1), 0);
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu gpu = -1;
@@ -168,13 +168,13 @@ TEST_F(GamTopologyTest, InvalidAndAboveCapCountsKeepDefaults)
 {
     writeFile(m_cfg,
               "GpcCount=0\n"
-              "TpcPerGpc=17\n"
-              "SmPerTpc=-1\n"
+              "TpcCountPerGpc=17\n"
+              "SmCountPerTpc=-1\n"
               "GpcCount=abc\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
     ASSERT_EQ(::setenv("OPENGAM_GPC_COUNT", "33", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_TPC_PER_GPC", "0", 1), 0);
-    ASSERT_EQ(::setenv("OPENGAM_SM_PER_TPC", "not-a-number", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_TPC_COUNT_PER_GPC", "0", 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_SM_COUNT_PER_TPC", "not-a-number", 1), 0);
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu gpu = -1;
@@ -187,7 +187,7 @@ TEST_F(GamTopologyTest, InvalidAndAboveCapCountsKeepDefaults)
 
 TEST_F(GamTopologyTest, ResetPreservesTreeAndCounts)
 {
-    writeFile(m_cfg, "GpcCount=2\nTpcPerGpc=2\nSmPerTpc=3\n");
+    writeFile(m_cfg, "GpcCount=2\nTpcCountPerGpc=2\nSmCountPerTpc=3\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
@@ -263,8 +263,8 @@ TEST(GpuTopologyTest, CreateTopologyRejectsInvalidCounts)
     EXPECT_EQ(gpu.createTopology(1, 0, 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu.createTopology(1, 1, 0), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu.createTopology(gam::util::settings::kMaxGpcCount + 1, 1, 1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gpu.createTopology(1, gam::util::settings::kMaxTpcPerGpc + 1, 1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gpu.createTopology(1, 1, gam::util::settings::kMaxSmPerTpc + 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu.createTopology(1, gam::util::settings::kMaxTpcCountPerGpc + 1, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu.createTopology(1, 1, gam::util::settings::kMaxSmCountPerTpc + 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu.gpcCount(), 0);
 
     ASSERT_EQ(gpu.createTopology(1, 1, 1), GAM_SUCCESS);
@@ -280,12 +280,14 @@ TEST(GpuTopologyTest, CreateTopologyAcceptsInternalCaps)
                        gam::core::kSoftwarePciVendorId,
                        gam::core::kSoftwarePciDeviceId,
                        gam::core::kSoftwarePciClassCode);
-    ASSERT_EQ(
-        gpu.createTopology(
-            gam::util::settings::kMaxGpcCount, gam::util::settings::kMaxTpcPerGpc, gam::util::settings::kMaxSmPerTpc),
-        GAM_SUCCESS);
-    expectUniformTree(
-        &gpu, gam::util::settings::kMaxGpcCount, gam::util::settings::kMaxTpcPerGpc, gam::util::settings::kMaxSmPerTpc);
+    ASSERT_EQ(gpu.createTopology(gam::util::settings::kMaxGpcCount,
+                                 gam::util::settings::kMaxTpcCountPerGpc,
+                                 gam::util::settings::kMaxSmCountPerTpc),
+              GAM_SUCCESS);
+    expectUniformTree(&gpu,
+                      gam::util::settings::kMaxGpcCount,
+                      gam::util::settings::kMaxTpcCountPerGpc,
+                      gam::util::settings::kMaxSmCountPerTpc);
 }
 
 TEST(GpuRegistryTopologyTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)

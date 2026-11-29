@@ -30,7 +30,7 @@ Gpc::~Gpc()
 }
 
 // =====================================================================================================================
-GAMresult Gpc::create(Gpc** ppGpc, int index, int tpcPerGpc, int smPerTpc)
+GAMresult Gpc::create(Gpc** ppGpc, int index, int tpcCountPerGpc, int smCountPerTpc)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -41,8 +41,8 @@ GAMresult Gpc::create(Gpc** ppGpc, int index, int tpcPerGpc, int smPerTpc)
         return result;
     }
 
-    if ((index < 0) || (tpcPerGpc < 1) || (tpcPerGpc > util::settings::kMaxTpcPerGpc) || (smPerTpc < 1) ||
-        (smPerTpc > util::settings::kMaxSmPerTpc))
+    if ((index < 0) || (tpcCountPerGpc < 1) || (tpcCountPerGpc > util::settings::kMaxTpcCountPerGpc) ||
+        (smCountPerTpc < 1) || (smCountPerTpc > util::settings::kMaxSmCountPerTpc))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gpc, result=%d", result);
@@ -57,7 +57,7 @@ GAMresult Gpc::create(Gpc** ppGpc, int index, int tpcPerGpc, int smPerTpc)
         return result;
     }
 
-    result = pGpc->createTpcs(tpcPerGpc, smPerTpc);
+    result = pGpc->createTpcs(tpcCountPerGpc, smCountPerTpc);
     if (result != GAM_SUCCESS)
     {
         delete pGpc;
@@ -70,11 +70,11 @@ GAMresult Gpc::create(Gpc** ppGpc, int index, int tpcPerGpc, int smPerTpc)
 }
 
 // =====================================================================================================================
-GAMresult Gpc::createTpcs(int tpcPerGpc, int smPerTpc)
+GAMresult Gpc::createTpcs(int tpcCountPerGpc, int smCountPerTpc)
 {
     GAMresult result = GAM_SUCCESS;
 
-    tpc::Tpc** pTpcs = new (std::nothrow) tpc::Tpc*[tpcPerGpc];
+    tpc::Tpc** pTpcs = new (std::nothrow) tpc::Tpc*[tpcCountPerGpc];
     if (pTpcs == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -82,7 +82,7 @@ GAMresult Gpc::createTpcs(int tpcPerGpc, int smPerTpc)
         return result;
     }
 
-    for (int i = 0; i < tpcPerGpc; ++i)
+    for (int i = 0; i < tpcCountPerGpc; ++i)
     {
         pTpcs[i] = nullptr;
     }
@@ -90,10 +90,10 @@ GAMresult Gpc::createTpcs(int tpcPerGpc, int smPerTpc)
     m_pTpcs    = pTpcs;
     m_tpcCount = 0;
 
-    for (int i = 0; i < tpcPerGpc; ++i)
+    for (int i = 0; i < tpcCountPerGpc; ++i)
     {
         tpc::Tpc* pTpc = nullptr;
-        result         = tpc::Tpc::create(&pTpc, i, smPerTpc);
+        result         = tpc::Tpc::create(&pTpc, i, smCountPerTpc);
         if (result != GAM_SUCCESS)
         {
             destroyTpcs();

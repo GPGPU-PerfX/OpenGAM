@@ -25,8 +25,8 @@ namespace tpc
 class Tpc
 {
 public:
-    // Create a TPC that owns smPerTpc SMs and write the object to *ppTpc.
-    static GAMresult create(Tpc** ppTpc, int index, int smPerTpc);
+    // Create a TPC that owns smCountPerTpc SMs and write the object to *ppTpc.
+    static GAMresult create(Tpc** ppTpc, int index, int smCountPerTpc);
 
     // Destroy owned SMs.
     ~Tpc();
@@ -56,8 +56,8 @@ private:
     // Construct a TPC with the given index and no SMs.
     explicit Tpc(int index);
 
-    // Create smPerTpc SMs. On failure, leave this TPC with no owned SMs.
-    GAMresult createSms(int smPerTpc);
+    // Create smCountPerTpc SMs. On failure, leave this TPC with no owned SMs.
+    GAMresult createSms(int smCountPerTpc);
 
     // Destroy owned SMs and release the SM array.
     void destroySms();

@@ -30,7 +30,7 @@ Tpc::~Tpc()
 }
 
 // =====================================================================================================================
-GAMresult Tpc::create(Tpc** ppTpc, int index, int smPerTpc)
+GAMresult Tpc::create(Tpc** ppTpc, int index, int smCountPerTpc)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -41,7 +41,7 @@ GAMresult Tpc::create(Tpc** ppTpc, int index, int smPerTpc)
         return result;
     }
 
-    if ((index < 0) || (smPerTpc < 1) || (smPerTpc > util::settings::kMaxSmPerTpc))
+    if ((index < 0) || (smCountPerTpc < 1) || (smCountPerTpc > util::settings::kMaxSmCountPerTpc))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create tpc, result=%d", result);
@@ -56,7 +56,7 @@ GAMresult Tpc::create(Tpc** ppTpc, int index, int smPerTpc)
         return result;
     }
 
-    result = pTpc->createSms(smPerTpc);
+    result = pTpc->createSms(smCountPerTpc);
     if (result != GAM_SUCCESS)
     {
         delete pTpc;
@@ -69,11 +69,11 @@ GAMresult Tpc::create(Tpc** ppTpc, int index, int smPerTpc)
 }
 
 // =====================================================================================================================
-GAMresult Tpc::createSms(int smPerTpc)
+GAMresult Tpc::createSms(int smCountPerTpc)
 {
     GAMresult result = GAM_SUCCESS;
 
-    sm::Sm** pSms = new (std::nothrow) sm::Sm*[smPerTpc];
+    sm::Sm** pSms = new (std::nothrow) sm::Sm*[smCountPerTpc];
     if (pSms == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -81,7 +81,7 @@ GAMresult Tpc::createSms(int smPerTpc)
         return result;
     }
 
-    for (int i = 0; i < smPerTpc; ++i)
+    for (int i = 0; i < smCountPerTpc; ++i)
     {
         pSms[i] = nullptr;
     }
@@ -89,7 +89,7 @@ GAMresult Tpc::createSms(int smPerTpc)
     m_pSms    = pSms;
     m_smCount = 0;
 
-    for (int i = 0; i < smPerTpc; ++i)
+    for (int i = 0; i < smCountPerTpc; ++i)
     {
         sm::Sm* pSm = new (std::nothrow) sm::Sm(i);
         if (pSm == nullptr)

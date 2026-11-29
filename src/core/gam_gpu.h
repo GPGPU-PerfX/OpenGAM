@@ -64,7 +64,7 @@ public:
     std::uint32_t pciClassCode() const;
 
     // Build a uniform GPC, TPC, and SM tree from the given counts.
-    GAMresult createTopology(int gpcCount, int tpcPerGpc, int smPerTpc);
+    GAMresult createTopology(int gpcCount, int tpcCountPerGpc, int smCountPerTpc);
 
     // Return the number of GPCs owned by this GPU.
     int gpcCount() const;
@@ -75,7 +75,7 @@ public:
     // Return the mutable GPC at index in the range 0 .. gpcCount()-1, or null.
     gpc::Gpc* gpcAt(int index);
 
-    // Return the total number of SMs in the tree, gpcCount * tpcPerGpc * smPerTpc.
+    // Return the total number of SMs in the tree, gpcCount * tpcCountPerGpc * smCountPerTpc.
     int smCount() const;
 
     // Reset per-GPU state and walk owned GPCs. The object, handle, and topology remain valid.
@@ -104,10 +104,10 @@ private:
     int m_gpcCount;
 
     // TPC count configured for every GPC in this tree.
-    int m_tpcPerGpc;
+    int m_tpcCountPerGpc;
 
     // SM count configured for every TPC in this tree.
-    int m_smPerTpc;
+    int m_smCountPerTpc;
 
     // Owned GPC pointers, or null when this GPU has no GPC array.
     gpc::Gpc** m_pGpcs;
