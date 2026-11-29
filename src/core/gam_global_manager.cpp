@@ -94,6 +94,7 @@ GAMresult GlobalManager::init()
             pthread_mutex_unlock(&m_mutex);
             return GAM_ERROR_UNKNOWN;
         }
+
         m_atexitRegistered = true;
     }
 
@@ -118,6 +119,7 @@ void GlobalManager::deinit()
     // Release process settings, then close or reset logging last so teardown can still be logged.
     std::memset(&m_settings, 0, sizeof(m_settings));
     util::resetLogDestination();
+
     m_initialized = false;
     pthread_mutex_unlock(&m_mutex);
 }
@@ -143,6 +145,7 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
     {
         GAM_LOG_ERROR("the library is not initialized");
     }
+
     return ok;
 }
 

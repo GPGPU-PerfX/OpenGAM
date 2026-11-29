@@ -36,6 +36,7 @@ const char* skipSpaces(const char* pBegin)
     {
         ++p;
     }
+
     return p;
 }
 
@@ -47,6 +48,7 @@ const char* trimEnd(const char* pBegin, const char* pEnd)
     {
         --p;
     }
+
     return p;
 }
 
@@ -63,7 +65,9 @@ bool copyRange(char* pDest, std::size_t destSize, const char* pBegin, const char
     {
         std::memcpy(pDest, pBegin, length);
     }
+
     pDest[length] = '\0';
+
     return true;
 }
 
@@ -74,6 +78,7 @@ bool copyCString(char* pDest, std::size_t destSize, const char* pSource)
     {
         return false;
     }
+
     return copyRange(pDest, destSize, pSource, pSource + std::strlen(pSource));
 }
 
@@ -101,6 +106,7 @@ bool parseBool(const char* pBegin, const char* pEnd, bool* pValue)
     {
         folded[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(pBegin[i])));
     }
+
     folded[length] = '\0';
 
     if (std::strcmp(folded, "1") == 0 || std::strcmp(folded, "true") == 0 || std::strcmp(folded, "yes") == 0 ||
@@ -175,6 +181,7 @@ bool joinConfigPath(char* pDest, std::size_t destSize, const char* pDir)
     {
         pDest[offset++] = '/';
     }
+
     std::memcpy(pDest + offset, kSettingsFileName, nameLen);
     pDest[offset + nameLen] = '\0';
     return true;
@@ -226,6 +233,7 @@ void applyKeyValue(Settings*   pSettings,
             log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'ConfigDir'");
             return;
         }
+
         pSettings->configDirSource = source;
         return;
     }
@@ -238,6 +246,7 @@ void applyKeyValue(Settings*   pSettings,
             log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'SettingsFile'");
             return;
         }
+
         pSettings->settingsFileSource = source;
         return;
     }
@@ -250,6 +259,7 @@ void applyKeyValue(Settings*   pSettings,
             log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'DumpSettings'");
             return;
         }
+
         pSettings->dumpSettings       = value;
         pSettings->dumpSettingsSource = source;
         return;
@@ -263,11 +273,13 @@ void applyKeyValue(Settings*   pSettings,
             pSettings->logFileSource = source;
             return;
         }
+
         if (!isValidPath(pBegin, pEnd) || !copyRange(pSettings->logFile, sizeof(pSettings->logFile), pBegin, pEnd))
         {
             log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'LogFile'");
             return;
         }
+
         pSettings->logFileSource = source;
         return;
     }
@@ -290,6 +302,7 @@ void applyLine(Settings* pSettings, const char* pLine, Source source)
     {
         ++pSep;
     }
+
     if (pSep == pEnd)
     {
         log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting line without a separator");
@@ -334,10 +347,12 @@ void applyConfigFile(Settings* pSettings, const char* pPath)
         {
             line[--length] = '\0';
         }
+
         if (length > 0 && line[length - 1] == '\r')
         {
             line[length - 1] = '\0';
         }
+
         applyLine(pSettings, line, Source::File);
     }
 
