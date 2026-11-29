@@ -166,12 +166,12 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 `./run_tests.sh` does not take a build mode and does not rebuild. It runs `build/gamUnittests`.
 
 - If that binary is missing, it exits with a short message to build first.
-- Extra arguments are passed through, so `./run_tests.sh --gtest_filter=ModelGetVersionTest.*`
+- Extra arguments are passed through, so `./run_tests.sh --gtest_filter=GamModelGetVersionTest.*`
   runs one module.
-- Util coverage lives in `UtilAlignTest`, `UtilLogTest`, and `UtilAssertTest`.
+- Util coverage lives in `GamUtilAlignTest`, `GamUtilLogTest`, and `GamUtilAssertTest`.
 - Init, GPU, settings, and topology coverage lives in `GamInitTest`, `GamGpuTest`,
-  `GpuRegistryTest`, `SettingsLoadTest`, `GamTopologyTest`, `GpuTopologyTest`,
-  `GpuRegistryTopologyTest`, and `GpcTpcCreateTest`.
+  `GamGpuRegistryTest`, `GamUtilSettingsLoadTest`, `GamTopologyTest`, `GamGpuTopologyTest`,
+  `GamGpuRegistryTopologyTest`, and `GamGpcTpcCreateTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.

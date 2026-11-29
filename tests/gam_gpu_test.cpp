@@ -882,7 +882,7 @@ TEST(GamGpuLimitsTest, MaxGpusIsSixteen)
     EXPECT_EQ(GAM_MAX_GPUS, 16);
 }
 
-TEST(GpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
+TEST(GamGpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
@@ -903,7 +903,7 @@ TEST(GpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
     EXPECT_EQ(registry.findGpuByHandle(pGpu->handle()), pGpu);
 }
 
-TEST(GpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
+TEST(GamGpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result  = GAM_SUCCESS;
@@ -945,7 +945,7 @@ TEST(GpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
     EXPECT_EQ(registry.gpuAt(1), pSecond);
 }
 
-TEST(GpuRegistryTest, CreateFailsAtMaxGpus)
+TEST(GamGpuRegistryTest, CreateFailsAtMaxGpus)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
@@ -974,7 +974,7 @@ TEST(GpuRegistryTest, CreateFailsAtMaxGpus)
     EXPECT_EQ(pGpu->ordinal(), 0);
 }
 
-TEST(GpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
+TEST(GamGpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
@@ -997,7 +997,7 @@ TEST(GpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
     EXPECT_NE(pGpu->handle(), firstHandle);
 }
 
-TEST(GpuRegistryTest, CreateRejectsNullOutPointer)
+TEST(GamGpuRegistryTest, CreateRejectsNullOutPointer)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
@@ -1006,7 +1006,7 @@ TEST(GpuRegistryTest, CreateRejectsNullOutPointer)
     EXPECT_EQ(registry.count(), 0);
 }
 
-TEST(GpuRegistryTest, FindGpuByHandleRejectsUnusedValues)
+TEST(GamGpuRegistryTest, FindGpuByHandleRejectsUnusedValues)
 {
     gam::core::GpuRegistry registry;
     EXPECT_EQ(registry.findGpuByHandle(0), nullptr);

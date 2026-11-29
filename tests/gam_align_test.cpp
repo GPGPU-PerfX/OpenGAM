@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 
-TEST(UtilAlignTest, IsPowerOfTwo)
+TEST(GamUtilAlignTest, IsPowerOfTwo)
 {
     EXPECT_TRUE(gam::util::isPowerOfTwo(1));
     EXPECT_TRUE(gam::util::isPowerOfTwo(2));
@@ -25,7 +25,7 @@ TEST(UtilAlignTest, IsPowerOfTwo)
     EXPECT_FALSE(gam::util::isPowerOfTwo(12));
 }
 
-TEST(UtilAlignTest, IsAlignedIntegers)
+TEST(GamUtilAlignTest, IsAlignedIntegers)
 {
     EXPECT_TRUE(gam::util::isAligned(std::size_t{0}, std::size_t{16}));
     EXPECT_TRUE(gam::util::isAligned(std::size_t{16}, std::size_t{16}));
@@ -37,7 +37,7 @@ TEST(UtilAlignTest, IsAlignedIntegers)
     EXPECT_FALSE(gam::util::isAligned(std::size_t{1}, std::size_t{8}));
 }
 
-TEST(UtilAlignTest, AlignDownIntegers)
+TEST(GamUtilAlignTest, AlignDownIntegers)
 {
     EXPECT_EQ(gam::util::alignDown(std::size_t{0}, std::size_t{8}), 0u);
     EXPECT_EQ(gam::util::alignDown(std::size_t{16}, std::size_t{16}), 16u);
@@ -46,7 +46,7 @@ TEST(UtilAlignTest, AlignDownIntegers)
     EXPECT_EQ(gam::util::alignDown(std::size_t{4097}, std::size_t{4096}), 4096u);
 }
 
-TEST(UtilAlignTest, AlignUpIntegers)
+TEST(GamUtilAlignTest, AlignUpIntegers)
 {
     EXPECT_EQ(gam::util::alignUp(std::size_t{0}, std::size_t{8}), 0u);
     EXPECT_EQ(gam::util::alignUp(std::size_t{16}, std::size_t{16}), 16u);
@@ -55,7 +55,7 @@ TEST(UtilAlignTest, AlignUpIntegers)
     EXPECT_EQ(gam::util::alignUp(std::size_t{4097}, std::size_t{4096}), 8192u);
 }
 
-TEST(UtilAlignTest, PointerAlignment)
+TEST(GamUtilAlignTest, PointerAlignment)
 {
     alignas(16) unsigned char buffer[64];
 
@@ -70,7 +70,7 @@ TEST(UtilAlignTest, PointerAlignment)
     EXPECT_EQ(gam::util::alignUp(static_cast<const void*>(buffer + 17), 16), static_cast<const void*>(buffer + 32));
 }
 
-TEST(UtilAlignTest, ConstexprIntegerHelpers)
+TEST(GamUtilAlignTest, ConstexprIntegerHelpers)
 {
     static_assert(gam::util::isPowerOfTwo(8), "8 is a power of two");
     static_assert(!gam::util::isPowerOfTwo(3), "3 is not a power of two");

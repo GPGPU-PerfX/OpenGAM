@@ -227,7 +227,7 @@ TEST_F(GamTopologyTest, DestroyThenCreateBuildsANewTree)
     expectUniformTree(pGpu, 1, 1, 1);
 }
 
-TEST(GpuTopologyTest, LookupsReturnNullWhenOutOfRange)
+TEST(GamGpuTopologyTest, LookupsReturnNullWhenOutOfRange)
 {
     gam::core::Gpu gpu(0,
                        static_cast<GAMgpu>(1),
@@ -248,7 +248,7 @@ TEST(GpuTopologyTest, LookupsReturnNullWhenOutOfRange)
     EXPECT_EQ(gpu.gpcAt(0)->tpcAt(0)->smAt(1), nullptr);
 }
 
-TEST(GpuTopologyTest, CreateTopologyRejectsInvalidCounts)
+TEST(GamGpuTopologyTest, CreateTopologyRejectsInvalidCounts)
 {
     gam::core::Gpu gpu(0,
                        static_cast<GAMgpu>(1),
@@ -273,7 +273,7 @@ TEST(GpuTopologyTest, CreateTopologyRejectsInvalidCounts)
     expectUniformTree(&gpu, 1, 1, 1);
 }
 
-TEST(GpuTopologyTest, CreateTopologyAcceptsInternalCaps)
+TEST(GamGpuTopologyTest, CreateTopologyAcceptsInternalCaps)
 {
     gam::core::Gpu gpu(0,
                        static_cast<GAMgpu>(1),
@@ -290,7 +290,7 @@ TEST(GpuTopologyTest, CreateTopologyAcceptsInternalCaps)
                       gam::util::settings::kMaxSmCountPerTpc);
 }
 
-TEST(GpuRegistryTopologyTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)
+TEST(GamGpuRegistryTopologyTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pRejected = reinterpret_cast<gam::core::Gpu*>(0x1);
@@ -307,7 +307,7 @@ TEST(GpuRegistryTopologyTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)
     expectUniformTree(pGpu, 1, 1, 1);
 }
 
-TEST(GpcTpcCreateTest, RejectsNullOutPointerAndInvalidCounts)
+TEST(GamGpcTpcCreateTest, RejectsNullOutPointerAndInvalidCounts)
 {
     gam::gpc::Gpc* pGpc = reinterpret_cast<gam::gpc::Gpc*>(0x1);
     EXPECT_EQ(gam::gpc::Gpc::create(nullptr, 0, 1, 1), GAM_ERROR_INVALID_VALUE);

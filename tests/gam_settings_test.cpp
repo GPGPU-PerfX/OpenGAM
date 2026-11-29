@@ -44,7 +44,7 @@ void writeFile(const std::string& path, const std::string& contents)
 
 } // namespace
 
-class SettingsLoadTest : public ::testing::Test
+class GamUtilSettingsLoadTest : public ::testing::Test
 {
 protected:
     void SetUp() override
@@ -65,7 +65,7 @@ protected:
     std::string m_cfg;
 };
 
-TEST_F(SettingsLoadTest, ParsesCommentsCommaEqualsAndQuotes)
+TEST_F(GamUtilSettingsLoadTest, ParsesCommentsCommaEqualsAndQuotes)
 {
     const std::string cfg = m_dir + "gamModelSettings.cfg";
     writeFile(cfg,
@@ -91,7 +91,7 @@ TEST_F(SettingsLoadTest, ParsesCommentsCommaEqualsAndQuotes)
     EXPECT_EQ(settings.settingsFileSource, gam::util::settings::Source::File);
 }
 
-TEST_F(SettingsLoadTest, InvalidEnvironmentKeepsFileValue)
+TEST_F(GamUtilSettingsLoadTest, InvalidEnvironmentKeepsFileValue)
 {
     writeFile(m_cfg, "DumpSettings=true\nLogFile=stdout\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
@@ -107,7 +107,7 @@ TEST_F(SettingsLoadTest, InvalidEnvironmentKeepsFileValue)
     EXPECT_EQ(settings.logFileSource, gam::util::settings::Source::File);
 }
 
-TEST_F(SettingsLoadTest, EnvOverridesConfigFile)
+TEST_F(GamUtilSettingsLoadTest, EnvOverridesConfigFile)
 {
     writeFile(m_cfg, "DumpSettings=false\nLogFile=stderr\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
@@ -123,7 +123,7 @@ TEST_F(SettingsLoadTest, EnvOverridesConfigFile)
     EXPECT_EQ(settings.logFileSource, gam::util::settings::Source::Environment);
 }
 
-TEST_F(SettingsLoadTest, SettingsFileAndConfigDirDiscovery)
+TEST_F(GamUtilSettingsLoadTest, SettingsFileAndConfigDirDiscovery)
 {
     const std::string dirCfg = m_dir + "gamModelSettings.cfg";
     writeFile(dirCfg, "LogFile=stderr\n");
@@ -142,7 +142,7 @@ TEST_F(SettingsLoadTest, SettingsFileAndConfigDirDiscovery)
     EXPECT_EQ(fromFile.logFileSource, gam::util::settings::Source::File);
 }
 
-TEST_F(SettingsLoadTest, InvalidSettingsFileEnvFallsBackToConfigDir)
+TEST_F(GamUtilSettingsLoadTest, InvalidSettingsFileEnvFallsBackToConfigDir)
 {
     const std::string dirCfg = m_dir + "gamModelSettings.cfg";
     writeFile(dirCfg, "LogFile=stderr\n");
@@ -156,7 +156,7 @@ TEST_F(SettingsLoadTest, InvalidSettingsFileEnvFallsBackToConfigDir)
     EXPECT_STREQ(settings.settingsFile, "");
 }
 
-TEST_F(SettingsLoadTest, DefaultsDoNotRequireHostConfigDirectory)
+TEST_F(GamUtilSettingsLoadTest, DefaultsDoNotRequireHostConfigDirectory)
 {
     // Point both discovery keys at paths that do not exist so this test never opens /etc/opengam.
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", (m_dir + "no-such-opengam-dir").c_str(), 1), 0);
@@ -178,7 +178,7 @@ TEST_F(SettingsLoadTest, DefaultsDoNotRequireHostConfigDirectory)
     EXPECT_EQ(settings.smCountPerTpcSource, gam::util::settings::Source::Default);
 }
 
-TEST_F(SettingsLoadTest, TopologyCountsFromFileAndEnvironment)
+TEST_F(GamUtilSettingsLoadTest, TopologyCountsFromFileAndEnvironment)
 {
     writeFile(m_cfg, "GpcCount=2\nTpcCountPerGpc=3\nSmCountPerTpc=4\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
@@ -206,7 +206,7 @@ TEST_F(SettingsLoadTest, TopologyCountsFromFileAndEnvironment)
     EXPECT_EQ(fromEnv.smCountPerTpcSource, gam::util::settings::Source::Environment);
 }
 
-TEST_F(SettingsLoadTest, InvalidTopologyCountsKeepPreviousValues)
+TEST_F(GamUtilSettingsLoadTest, InvalidTopologyCountsKeepPreviousValues)
 {
     writeFile(m_cfg, "GpcCount=2\nTpcCountPerGpc=3\nSmCountPerTpc=4\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
@@ -224,7 +224,7 @@ TEST_F(SettingsLoadTest, InvalidTopologyCountsKeepPreviousValues)
     EXPECT_EQ(settings.smCountPerTpcSource, gam::util::settings::Source::File);
 }
 
-TEST_F(SettingsLoadTest, TopologyCountsAboveCapAreSkipped)
+TEST_F(GamUtilSettingsLoadTest, TopologyCountsAboveCapAreSkipped)
 {
     writeFile(m_cfg,
               "GpcCount=33\n"
