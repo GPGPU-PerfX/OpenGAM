@@ -328,7 +328,7 @@ GAMresult CmdProcessor::destroyChannel(Channel* pChannel)
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::translate(const Channel* pChannel, std::uint64_t va, std::uint64_t* pPhysAddr) const
+GAMresult CmdProcessor::translate(const Channel* pChannel, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -339,7 +339,7 @@ GAMresult CmdProcessor::translate(const Channel* pChannel, std::uint64_t va, std
         return result;
     }
 
-    result = m_pGmmu->translate(pChannel->getAsid(), va, pPhysAddr);
+    result = m_pGmmu->translate(pChannel->getAsid(), virtAddr, pPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);

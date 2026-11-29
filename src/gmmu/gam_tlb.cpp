@@ -28,21 +28,21 @@ Tlb::Tlb()
 }
 
 // =====================================================================================================================
-int Tlb::setIndex(std::uint64_t vaPage)
+int Tlb::setIndex(std::uint64_t virtAddrPage)
 {
-    return static_cast<int>((vaPage >> kPageShift) & (kTlbSetCount - 1));
+    return static_cast<int>((virtAddrPage >> kPageShift) & (kTlbSetCount - 1));
 }
 
 // =====================================================================================================================
-bool Tlb::lookup(int asid, std::uint64_t vaPage, std::uint64_t* pPaPage) const
+bool Tlb::lookup(int asid, std::uint64_t virtAddrPage, std::uint64_t* pPhysAddrPage) const
 {
-    const int set = setIndex(vaPage);
+    const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
     {
         const TlbEntry& entry = m_entries[set][way];
-        if (entry.valid && (entry.asid == asid) && (entry.vaPage == vaPage))
+        if (entry.valid && (entry.asid == asid) && (entry.virtAddrPage == virtAddrPage))
         {
-            *pPaPage = entry.paPage;
+            *pPhysAddrPage = entry.physAddrPage;
             return true;
         }
     }
@@ -51,15 +51,15 @@ bool Tlb::lookup(int asid, std::uint64_t vaPage, std::uint64_t* pPaPage) const
 }
 
 // =====================================================================================================================
-void Tlb::fill(int asid, std::uint64_t vaPage, std::uint64_t paPage)
+void Tlb::fill(int asid, std::uint64_t virtAddrPage, std::uint64_t physAddrPage)
 {
-    const int set = setIndex(vaPage);
+    const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
     {
         TlbEntry& entry = m_entries[set][way];
-        if (entry.valid && (entry.asid == asid) && (entry.vaPage == vaPage))
+        if (entry.valid && (entry.asid == asid) && (entry.virtAddrPage == virtAddrPage))
         {
-            entry.paPage = paPage;
+            entry.physAddrPage = physAddrPage;
             return;
         }
     }
@@ -79,12 +79,12 @@ void Tlb::fill(int asid, std::uint64_t vaPage, std::uint64_t paPage)
         fillWay = m_nextWay[set];
     }
 
-    TlbEntry& entry = m_entries[set][fillWay];
-    entry.valid     = true;
-    entry.asid      = asid;
-    entry.vaPage    = vaPage;
-    entry.paPage    = paPage;
-    m_nextWay[set]  = (m_nextWay[set] + 1) % kTlbWayCount;
+    TlbEntry& entry    = m_entries[set][fillWay];
+    entry.valid        = true;
+    entry.asid         = asid;
+    entry.virtAddrPage = virtAddrPage;
+    entry.physAddrPage = physAddrPage;
+    m_nextWay[set]     = (m_nextWay[set] + 1) % kTlbWayCount;
 }
 
 // =====================================================================================================================
@@ -104,13 +104,13 @@ void Tlb::invalidateAsid(int asid)
 }
 
 // =====================================================================================================================
-void Tlb::invalidatePage(int asid, std::uint64_t vaPage)
+void Tlb::invalidatePage(int asid, std::uint64_t virtAddrPage)
 {
-    const int set = setIndex(vaPage);
+    const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
     {
         TlbEntry& entry = m_entries[set][way];
-        if (entry.valid && (entry.asid == asid) && (entry.vaPage == vaPage))
+        if (entry.valid && (entry.asid == asid) && (entry.virtAddrPage == virtAddrPage))
         {
             entry.valid = false;
             return;

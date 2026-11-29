@@ -135,7 +135,7 @@ GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPhysAddr)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) const
+GAMresult Gmmu::translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -147,7 +147,7 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) 
     }
 
     const AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(va)) ||
+    if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(virtAddr)) ||
         (!pAddressSpace->hasPageTableRoot()))
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -155,34 +155,34 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) 
         return result;
     }
 
-    const std::uint64_t vaPage = va & ~(kPageSize - 1U);
-    const std::uint64_t offset = va & (kPageSize - 1U);
-    std::uint64_t       paPage = 0;
-    if (m_tlb.lookup(asid, vaPage, &paPage))
+    const std::uint64_t virtAddrPage = virtAddr & ~(kPageSize - 1U);
+    const std::uint64_t offset       = virtAddr & (kPageSize - 1U);
+    std::uint64_t       physAddrPage = 0;
+    if (m_tlb.lookup(asid, virtAddrPage, &physAddrPage))
     {
-        *pPhysAddr = paPage + offset;
+        *pPhysAddr = physAddrPage + offset;
         return result;
     }
 
-    result = walkPageTables(asid, va, &paPage);
+    result = walkPageTables(asid, virtAddr, &physAddrPage);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
         return result;
     }
 
-    m_tlb.fill(asid, vaPage, paPage);
-    *pPhysAddr = paPage + offset;
+    m_tlb.fill(asid, virtAddrPage, physAddrPage);
+    *pPhysAddr = physAddrPage + offset;
     return result;
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::walkPageTables(int asid, std::uint64_t va, std::uint64_t* pPaPage) const
+GAMresult Gmmu::walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddrPage) const
 {
     GAMresult result = GAM_SUCCESS;
 
     const AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if ((pPaPage == nullptr) || (pAddressSpace == nullptr) || (!pAddressSpace->hasPageTableRoot()))
+    if ((pPhysAddrPage == nullptr) || (pAddressSpace == nullptr) || (!pAddressSpace->hasPageTableRoot()))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
@@ -193,7 +193,7 @@ GAMresult Gmmu::walkPageTables(int asid, std::uint64_t va, std::uint64_t* pPaPag
     for (int level = 0; level < kPageTableLevelCount; ++level)
     {
         const std::uint64_t entryPhysAddr =
-            tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(va, level)) * kPageTableEntrySize);
+            tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(virtAddr, level)) * kPageTableEntrySize);
         std::uint64_t entry = 0;
         result              = readTableEntry(entryPhysAddr, &entry);
         if ((result != GAM_SUCCESS) || (!pageTableEntryIsValid(entry)))
@@ -206,7 +206,7 @@ GAMresult Gmmu::walkPageTables(int asid, std::uint64_t va, std::uint64_t* pPaPag
         tablePhysAddr = pageTableEntryAddress(entry);
     }
 
-    *pPaPage = tablePhysAddr;
+    *pPhysAddrPage = tablePhysAddr;
     return result;
 }
 
@@ -227,18 +227,18 @@ GAMresult Gmmu::invalidateAsid(int asid)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::invalidatePage(int asid, std::uint64_t va)
+GAMresult Gmmu::invalidatePage(int asid, std::uint64_t virtAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((asid < 0) || (asid >= kAsidCount) || (!isVirtualAddressInRange(va)))
+    if ((asid < 0) || (asid >= kAsidCount) || (!isVirtualAddressInRange(virtAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to invalidate page, result=%d", result);
         return result;
     }
 
-    m_tlb.invalidatePage(asid, va & ~(kPageSize - 1U));
+    m_tlb.invalidatePage(asid, virtAddr & ~(kPageSize - 1U));
     return result;
 }
 

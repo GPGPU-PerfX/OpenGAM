@@ -39,10 +39,10 @@ struct TlbEntry
     int asid;
 
     // Page-aligned virtual address of the cached translation.
-    std::uint64_t vaPage;
+    std::uint64_t virtAddrPage;
 
     // Page-aligned leaf physical address of the cached translation.
-    std::uint64_t paPage;
+    std::uint64_t physAddrPage;
 };
 
 class Tlb
@@ -51,25 +51,25 @@ public:
     // Construct a TLB with every entry invalid and every FIFO pointer at way 0.
     Tlb();
 
-    // Look up (asid, vaPage) and write the cached leaf page to *pPaPage on a hit.
-    bool lookup(int asid, std::uint64_t vaPage, std::uint64_t* pPaPage) const;
+    // Look up (asid, virtAddrPage) and write the cached leaf page to *pPhysAddrPage on a hit.
+    bool lookup(int asid, std::uint64_t virtAddrPage, std::uint64_t* pPhysAddrPage) const;
 
-    // Insert or update the translation of vaPage for asid to paPage.
-    void fill(int asid, std::uint64_t vaPage, std::uint64_t paPage);
+    // Insert or update the translation of virtAddrPage for asid to physAddrPage.
+    void fill(int asid, std::uint64_t virtAddrPage, std::uint64_t physAddrPage);
 
     // Invalidate every entry whose ASID equals asid.
     void invalidateAsid(int asid);
 
-    // Invalidate the entry for (asid, vaPage), if present.
-    void invalidatePage(int asid, std::uint64_t vaPage);
+    // Invalidate the entry for (asid, virtAddrPage), if present.
+    void invalidatePage(int asid, std::uint64_t virtAddrPage);
 
     // Invalidate every entry for every ASID. This is a full TLB shootdown, not a GMMU or GPU reset.
     // Replacement pointers are left unchanged.
     void invalidateAllAsids();
 
 private:
-    // Return the set index for vaPage, from virtual-address bits 14:12.
-    static int setIndex(std::uint64_t vaPage);
+    // Return the set index for virtAddrPage, from virtual-address bits 14:12.
+    static int setIndex(std::uint64_t virtAddrPage);
 
     // TLB entries, indexed as [set][way].
     TlbEntry m_entries[kTlbSetCount][kTlbWayCount];

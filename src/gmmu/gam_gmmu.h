@@ -59,15 +59,15 @@ public:
     // Program the page-table root for asid to the given page-aligned physical address.
     GAMresult setPageTableRoot(int asid, std::uint64_t rootPhysAddr);
 
-    // Translate va for asid, using the TLB on a hit and walking page tables on a miss, and write the physical
+    // Translate virtAddr for asid, using the TLB on a hit and walking page tables on a miss, and write the physical
     // address to *pPhysAddr.
-    GAMresult translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) const;
+    GAMresult translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
 
     // Invalidate every TLB entry for asid.
     GAMresult invalidateAsid(int asid);
 
-    // Invalidate the TLB entry for the 4 KiB page that contains va in asid.
-    GAMresult invalidatePage(int asid, std::uint64_t va);
+    // Invalidate the TLB entry for the 4 KiB page that contains virtAddr in asid.
+    GAMresult invalidatePage(int asid, std::uint64_t virtAddr);
 
     // Invalidate every TLB entry for every ASID. This is a full TLB shootdown, not a GPU reset.
     // Programmed page-table roots and device memory are not changed.
@@ -96,8 +96,8 @@ private:
     // Destroy the owned address spaces.
     void destroyAddressSpaces();
 
-    // Walk the page tables for asid and write the leaf page physical address of va to *pPaPage.
-    GAMresult walkPageTables(int asid, std::uint64_t va, std::uint64_t* pPaPage) const;
+    // Walk the page tables for asid and write the leaf page physical address of virtAddr to *pPhysAddrPage.
+    GAMresult walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddrPage) const;
 
     // Non-owning pointer to the GPU's device memory, or null when this GMMU has none.
     memory::DeviceMemory* m_pDeviceMemory;

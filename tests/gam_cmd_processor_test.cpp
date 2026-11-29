@@ -46,9 +46,9 @@ void unsetOpenGamEnv()
 
 // Write directory pages and a leaf PTE for one 4 KiB translation. This is a test helper, not a GMMU
 // hardware interface.
-GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va, std::uint64_t physAddr)
+GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t virtAddr, std::uint64_t physAddr)
 {
-    if ((pGmmu == nullptr) || (!gam::gmmu::isVirtualAddressInRange(va)) || (!gam::gmmu::isPageAligned(physAddr)))
+    if ((pGmmu == nullptr) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)) || (!gam::gmmu::isPageAligned(physAddr)))
     {
         return GAM_ERROR_INVALID_VALUE;
     }
@@ -81,7 +81,7 @@ GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va,
 
     for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
     {
-        const std::uint64_t index         = static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(va, level));
+        const std::uint64_t index         = static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level));
         const std::uint64_t entryPhysAddr = tablePhysAddr + (index * gam::gmmu::kPageTableEntrySize);
         if (level == (gam::gmmu::kPageTableLevelCount - 1))
         {
@@ -115,11 +115,11 @@ GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va,
     return GAM_ERROR_UNKNOWN;
 }
 
-// Return the physical address of the leaf PTE for va in asid. This is a test helper, not a GMMU
+// Return the physical address of the leaf PTE for virtAddr in asid. This is a test helper, not a GMMU
 // hardware interface.
-GAMresult leafEntryPhysAddr(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va, std::uint64_t* pEntryPhysAddr)
+GAMresult leafEntryPhysAddr(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t virtAddr, std::uint64_t* pEntryPhysAddr)
 {
-    if ((pGmmu == nullptr) || (pEntryPhysAddr == nullptr) || (!gam::gmmu::isVirtualAddressInRange(va)))
+    if ((pGmmu == nullptr) || (pEntryPhysAddr == nullptr) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)))
     {
         return GAM_ERROR_INVALID_VALUE;
     }
@@ -134,7 +134,7 @@ GAMresult leafEntryPhysAddr(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va, 
     std::uint64_t entryPhysAddr = 0;
     for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
     {
-        entryPhysAddr = tablePhysAddr + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(va, level)) *
+        entryPhysAddr = tablePhysAddr + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level)) *
                                          gam::gmmu::kPageTableEntrySize);
         if (level == (gam::gmmu::kPageTableLevelCount - 1))
         {
@@ -155,11 +155,11 @@ GAMresult leafEntryPhysAddr(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va, 
     return GAM_ERROR_UNKNOWN;
 }
 
-// Overwrite the leaf PTE for va in asid. This does not invalidate the TLB.
-GAMresult writeLeaf(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va, std::uint64_t physAddr)
+// Overwrite the leaf PTE for virtAddr in asid. This does not invalidate the TLB.
+GAMresult writeLeaf(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t virtAddr, std::uint64_t physAddr)
 {
     std::uint64_t   entryPhysAddr = 0;
-    const GAMresult result        = leafEntryPhysAddr(pGmmu, asid, va, &entryPhysAddr);
+    const GAMresult result        = leafEntryPhysAddr(pGmmu, asid, virtAddr, &entryPhysAddr);
     if (result != GAM_SUCCESS)
     {
         return result;
@@ -490,13 +490,13 @@ TEST_F(GamChannelTest, TranslateReturnsLeafPhysicalAddressPlusOffset)
     gam::cp::Channel* pChannel = nullptr;
     ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
 
-    const std::uint64_t va       = 0x8800604ABCULL;
+    const std::uint64_t virtAddr = 0x8800604ABCULL;
     const std::uint64_t leafPage = 0x88000ULL;
-    ASSERT_EQ(installTranslation(m_pGmmu, pContext->getAsid(), va, leafPage), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, pContext->getAsid(), virtAddr, leafPage), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, va, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, leafPage + (va & (gam::gmmu::kPageSize - 1U)));
+    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, virtAddr, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leafPage + (virtAddr & (gam::gmmu::kPageSize - 1U)));
     EXPECT_EQ(physAddr, 0x88ABCULL);
 }
 
