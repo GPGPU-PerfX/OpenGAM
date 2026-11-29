@@ -23,9 +23,9 @@ namespace gam
 namespace core
 {
 
-// OpenGAM model identifiers, not a PCI-SIG assigned vendor ID.
-inline constexpr std::uint16_t kSoftwarePciVendorId  = 0x1A0E;
-inline constexpr std::uint16_t kSoftwarePciDeviceId  = 0x0001;
+// OpenGAM software/model PCI identifiers, not a PCI-SIG assigned vendor ID.
+inline constexpr std::uint16_t kSoftwarePciVendorId  = 0x0824;
+inline constexpr std::uint16_t kSoftwarePciDeviceId  = 0x1978;
 inline constexpr std::uint32_t kSoftwarePciClassCode = 0x030200;
 
 class Gpu

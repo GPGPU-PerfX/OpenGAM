@@ -861,8 +861,8 @@ TEST(GpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
     EXPECT_EQ(pGpu->pciVendorId(), gam::core::kSoftwarePciVendorId);
     EXPECT_EQ(pGpu->pciDeviceId(), gam::core::kSoftwarePciDeviceId);
     EXPECT_EQ(pGpu->pciClassCode(), gam::core::kSoftwarePciClassCode);
-    EXPECT_EQ(pGpu->pciVendorId(), 0x1A0E);
-    EXPECT_EQ(pGpu->pciDeviceId(), 0x0001);
+    EXPECT_EQ(pGpu->pciVendorId(), 0x0824);
+    EXPECT_EQ(pGpu->pciDeviceId(), 0x1978);
     EXPECT_EQ(pGpu->pciClassCode(), 0x030200);
     EXPECT_EQ(registry.gpuAt(0), pGpu);
     EXPECT_EQ(registry.findGpuByOrdinal(0), pGpu);
