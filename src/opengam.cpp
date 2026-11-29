@@ -194,7 +194,7 @@ extern "C" GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu)
         {
             GAM_LOG_ERROR("gamGpuDestroy cannot proceed because the library is not initialized");
         }
-        else if (result == GAM_ERROR_INVALID_VALUE)
+        else if (result == GAM_ERROR_INVALID_HANDLE)
         {
             GAM_LOG_ERROR("gamGpuDestroy failed, gpu is not a valid handle, got %d", gpu);
         }
@@ -224,7 +224,7 @@ extern "C" GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
         {
             GAM_LOG_ERROR("gamGpuReset cannot proceed because the library is not initialized");
         }
-        else if (result == GAM_ERROR_INVALID_VALUE)
+        else if (result == GAM_ERROR_INVALID_HANDLE)
         {
             GAM_LOG_ERROR("gamGpuReset failed, gpu is not a valid handle, got %d", gpu);
         }

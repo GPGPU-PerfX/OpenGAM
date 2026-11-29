@@ -297,7 +297,7 @@ GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
     {
         pthread_mutex_unlock(&m_mutex);
         GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
-        result = GAM_ERROR_INVALID_VALUE;
+        result = GAM_ERROR_INVALID_HANDLE;
         return result;
     }
 
@@ -332,7 +332,7 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
     {
         pthread_mutex_unlock(&m_mutex);
         GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
-        result = GAM_ERROR_INVALID_VALUE;
+        result = GAM_ERROR_INVALID_HANDLE;
         return result;
     }
 

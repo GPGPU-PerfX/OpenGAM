@@ -97,8 +97,7 @@ typedef enum GAMresult_enum
     /**
      * One or more parameters are not within an acceptable range of values. This includes a required pointer that is
      * null, a non-zero flags value passed to ::gamInit or ::gamGpuCreate, an out-of-range ordinal passed to
-     * ::gamGpuGet, a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered, and an invalid handle
-     * passed to ::gamGpuDestroy or ::gamGpuReset.
+     * ::gamGpuGet, and a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered.
      */
     GAM_ERROR_INVALID_VALUE = 1,
 
@@ -120,6 +119,13 @@ typedef enum GAMresult_enum
      * callable.
      */
     GAM_ERROR_DEINITIALIZED = 4,
+
+    /**
+     * A resource handle passed to the API was not valid. Resource handles are opaque types such as ::GAMgpu, and later
+     * opaque handles. ::gamGpuDestroy and ::gamGpuReset return this code for handle value 0, a handle that was never
+     * issued, or a handle that was already destroyed.
+     */
+    GAM_ERROR_INVALID_HANDLE = 400,
 
     /**
      * An unexpected internal failure occurred. ::gamInit returns this code when process-exit teardown cannot be
@@ -289,7 +295,8 @@ GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags);
  * @brief Destroys a registered physical GPU.
  *
  * Unregisters and destroys the GPU identified by \p gpu. The handle becomes invalid. A prior successful ::gamInit is
- * required. An invalid handle, including a handle that was already destroyed, returns ::GAM_ERROR_INVALID_VALUE.
+ * required. An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already
+ * destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
  * This call does not deinitialize the library. Remaining GPUs stay registered. ::gamDeinit destroys any GPUs that have
  * not already been destroyed.
@@ -298,7 +305,7 @@ GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags);
  *
  * @return
  * ::GAM_SUCCESS,
- * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
  */
@@ -308,7 +315,8 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  * @brief Resets the state of a registered physical GPU.
  *
  * Resets the GPU identified by \p gpu. The object and handle remain valid. A prior successful ::gamInit is required.
- * An invalid handle returns ::GAM_ERROR_INVALID_VALUE.
+ * An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already destroyed,
+ * returns ::GAM_ERROR_INVALID_HANDLE.
  *
  * A valid handle currently returns ::GAM_SUCCESS with no observable state change, because the GPU does not yet own
  * outstanding work, device memory, or context to release.
@@ -322,7 +330,7 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  *
  * @return
  * ::GAM_SUCCESS,
- * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
  */

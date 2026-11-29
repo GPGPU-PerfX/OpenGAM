@@ -181,6 +181,7 @@ The workflow:
   - `GAM_ERROR_OUT_OF_MEMORY` is 2.
   - `GAM_ERROR_NOT_INITIALIZED` is 3.
   - `GAM_ERROR_DEINITIALIZED` is 4.
+  - `GAM_ERROR_INVALID_HANDLE` is 400.
   - `GAM_ERROR_UNKNOWN` is 999.
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
@@ -225,11 +226,14 @@ The workflow:
     count may be 0.
 
 - `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU. The handle
-  becomes invalid. A second destroy of the same handle returns
-  `GAM_ERROR_INVALID_VALUE`. This does not deinitialize the library.
+  becomes invalid. Handle value 0, a handle that was never issued, or a handle
+  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This does not
+  deinitialize the library.
 
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. The object and handle
-  remain valid. A valid handle currently returns `GAM_SUCCESS` with no
+  remain valid. Handle value 0, a handle that was never issued, or a handle
+  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. A valid handle
+  currently returns `GAM_SUCCESS` with no
   observable state change, because the GPU does not yet own work, memory, or
   context to release. TODO: Drain and free GPU-owned work, memory, and context
   through this entry point when the GPU model owns that state. This call is

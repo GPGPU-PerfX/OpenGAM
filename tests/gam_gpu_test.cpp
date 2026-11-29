@@ -319,14 +319,14 @@ TEST_F(GamGpuTest, DestroyValidGpuCompactsEnumeration)
     EXPECT_EQ(got, -1);
 }
 
-TEST_F(GamGpuTest, DestroySameHandleTwiceReturnsInvalidValue)
+TEST_F(GamGpuTest, DestroySameHandleTwiceReturnsInvalidHandle)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu gpu = -1;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_HANDLE);
 }
 
 TEST_F(GamGpuTest, DestroySameHandleTwiceLogsEachLayerInDebugBuilds)
@@ -340,7 +340,7 @@ TEST_F(GamGpuTest, DestroySameHandleTwiceLogsEachLayerInDebugBuilds)
     ErrorCapture capture;
     gam::util::registerLogCallback(captureErrors, &capture);
 
-    EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_HANDLE);
 #if defined(OGAM_ENABLE_DEBUG)
     EXPECT_EQ(capture.errorCount, 2);
     EXPECT_NE(capture.allErrors.find("gpu is not a valid handle"), std::string::npos);
@@ -350,14 +350,14 @@ TEST_F(GamGpuTest, DestroySameHandleTwiceLogsEachLayerInDebugBuilds)
 #endif
 }
 
-TEST_F(GamGpuTest, DestroyInvalidHandleReturnsInvalidValue)
+TEST_F(GamGpuTest, DestroyInvalidHandleReturnsInvalidHandle)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
-    EXPECT_EQ(gamGpuDestroy(-1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuDestroy(0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuReset(-1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuReset(0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuDestroy(-1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuDestroy(0), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuReset(-1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuReset(0), GAM_ERROR_INVALID_HANDLE);
 }
 
 TEST_F(GamGpuTest, DestroyInvalidHandleLogsEachLayerInDebugBuilds)
@@ -367,7 +367,7 @@ TEST_F(GamGpuTest, DestroyInvalidHandleLogsEachLayerInDebugBuilds)
     ErrorCapture capture;
     gam::util::registerLogCallback(captureErrors, &capture);
 
-    EXPECT_EQ(gamGpuDestroy(-1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuDestroy(-1), GAM_ERROR_INVALID_HANDLE);
 #if defined(OGAM_ENABLE_DEBUG)
     EXPECT_EQ(capture.errorCount, 2);
     EXPECT_NE(capture.allErrors.find("gpu is not a valid handle, got -1"), std::string::npos);
@@ -377,7 +377,7 @@ TEST_F(GamGpuTest, DestroyInvalidHandleLogsEachLayerInDebugBuilds)
 #endif
 
     clearCapture(&capture);
-    EXPECT_EQ(gamGpuReset(-1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReset(-1), GAM_ERROR_INVALID_HANDLE);
 #if defined(OGAM_ENABLE_DEBUG)
     EXPECT_EQ(capture.errorCount, 2);
     EXPECT_NE(capture.allErrors.find("gpu is not a valid handle, got -1"), std::string::npos);
@@ -403,8 +403,8 @@ TEST_F(GamGpuTest, DestroyThenCreateDoesNotReuseTheDestroyedHandle)
     ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
     EXPECT_NE(second, first);
 
-    EXPECT_EQ(gamGpuDestroy(first), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuReset(first), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuDestroy(first), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuReset(first), GAM_ERROR_INVALID_HANDLE);
     EXPECT_EQ(gamGpuReset(second), GAM_SUCCESS);
 
     GAMgpu got = -1;
@@ -863,8 +863,8 @@ TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
     GAMgpu newGpu = -1;
     ASSERT_EQ(gamGpuCreate(&newGpu, 0), GAM_SUCCESS);
     EXPECT_NE(newGpu, oldGpu);
-    EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_INVALID_HANDLE);
     EXPECT_EQ(gamGpuReset(newGpu), GAM_SUCCESS);
     EXPECT_EQ(gamGpuDestroy(newGpu), GAM_SUCCESS);
 }
