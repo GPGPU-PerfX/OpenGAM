@@ -6,6 +6,8 @@
 
 add_library(core STATIC
     gam_global_manager.cpp
+    gam_gpu.cpp
+    gam_gpu_registry.cpp
 )
 
 set_target_properties(core PROPERTIES

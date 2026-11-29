@@ -13,12 +13,13 @@
  *
  * The ABI is a stable C interface. This header exposes no C++ types, and C++ exceptions do not cross the ABI boundary.
  * All currently exported functions return a ::GAMresult and use the ::GAMAPI calling convention, as in `GAMresult
- * GAMAPI gamModelGetVersion(int* version)`.
+ * GAMAPI gamModelGetVersion(int* version)`. Opaque handles such as ::GAMgpu are declared in a dedicated section of
+ * this header.
  *
- * The currently published entry points are ::gamInit and ::gamModelGetVersion. Additional functions will be added to
- * this header without changing the meaning of existing symbols, result codes, or version encoding. New public functions
- * must also be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in
- * `opengam_typedefs.h`.
+ * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
+ * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, and ::gamGpuReset. Additional functions will be added to this header
+ * without changing the meaning of existing symbols, result codes, or version encoding. New public functions must also
+ * be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -95,34 +96,63 @@ typedef enum GAMresult_enum
 
     /**
      * One or more parameters are not within an acceptable range of values. This includes a required pointer that is
-     * null, and a non-zero flags value passed to ::gamInit.
+     * null, a non-zero flags value passed to ::gamInit or ::gamGpuCreate, an out-of-range ordinal passed to
+     * ::gamGpuGet, and a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered.
      */
     GAM_ERROR_INVALID_VALUE = 1,
 
     /**
-     * The call could not allocate the memory it needed. Reserved for entry points that allocate.
-     * The currently published functions do not return this code.
+     * The call could not allocate the memory it needed. ::gamGpuCreate returns this code when a new software GPU
+     * cannot be allocated.
      */
     GAM_ERROR_OUT_OF_MEMORY = 2,
 
     /**
-     * The library has not been initialized. Reserved for entry points that require a prior successful ::gamInit.
-     * ::gamModelGetVersion does not return this code.
+     * The library has not been initialized. Entry points that require a prior successful ::gamInit return this code
+     * when init has never succeeded in this process. ::gamModelGetVersion does not return this code.
      */
     GAM_ERROR_NOT_INITIALIZED = 3,
 
     /**
-     * The library has been deinitialized. Reserved for entry points that require a live initialized state after
-     * teardown. ::gamModelGetVersion does not return this code and remains callable.
+     * The library has been deinitialized. Entry points that require a live initialized state return this code after
+     * teardown, until a later successful ::gamInit. ::gamModelGetVersion does not return this code and remains
+     * callable.
      */
     GAM_ERROR_DEINITIALIZED = 4,
 
     /**
+     * A resource handle passed to the API was not valid. Resource handles are opaque types such as ::GAMgpu, and later
+     * opaque handles. ::gamGpuDestroy and ::gamGpuReset return this code for handle value 0, a handle that was never
+     * issued, or a handle that was already destroyed.
+     */
+    GAM_ERROR_INVALID_HANDLE = 400,
+
+    /**
      * An unexpected internal failure occurred. ::gamInit returns this code when process-exit teardown cannot be
-     * registered, and the library is left uninitialized.
+     * registered, and the library is left uninitialized. ::gamGpuCreate returns this code when a GPU cannot be created
+     * due to an unexpected internal failure.
      */
     GAM_ERROR_UNKNOWN = 999
 } GAMresult;
+
+/**
+ * @defgroup GAM_TYPES Opaque handles
+ *
+ * Opaque integer handles that identify OpenGAM objects. Do not assume a handle value equals an ordinal or any other
+ * visible index. New handle types will be added to this section without changing the meaning of existing types.
+ *
+ * @{
+ */
+
+/**
+ * @brief Opaque integer handle for one physical GPU.
+ *
+ * A physical GPU corresponds to a single PCIe function. Obtain a handle from ::gamGpuGet or ::gamGpuCreate after a
+ * successful ::gamInit. Do not assume the value equals an ordinal or any other visible index.
+ */
+typedef int GAMgpu;
+
+/** @} */
 
 /**
  * @brief Returns the OpenGAM model version.
@@ -148,9 +178,11 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
  * @brief Initializes the OpenGAM library.
  *
  * Loads process settings and applies the log output destination. \p flags must be 0. Any other value returns
- * ::GAM_ERROR_INVALID_VALUE, including when the library is already initialized.
+ * ::GAM_ERROR_INVALID_VALUE, including when the library is already initialized. This call does not register a GPU;
+ * GPUs are created with ::gamGpuCreate after a successful initialization.
  *
- * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings.
+ * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings or create a
+ * GPU. After ::gamDeinit, a later call with \p flags 0 starts a new initialized session.
  *
  * ::gamModelGetVersion does not require this call and remains usable before initialization and after teardown.
  *
@@ -162,6 +194,149 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
  * ::GAM_ERROR_UNKNOWN
  */
 GAMresult GAMAPI gamInit(int flags);
+
+/**
+ * @brief Deinitializes the OpenGAM library.
+ *
+ * Destroys any remaining registered GPUs and tears down process settings and logging.
+ *
+ * The call is idempotent: if the library is uninitialized or already deinitialized, the function returns
+ * ::GAM_SUCCESS. After a successful deinit, entry points that require initialization return
+ * ::GAM_ERROR_DEINITIALIZED. A subsequent ::gamInit(0) is allowed and starts a new initialized session.
+ *
+ * ::gamModelGetVersion does not require initialization and remains usable after teardown.
+ *
+ * @return
+ * ::GAM_SUCCESS
+ */
+GAMresult GAMAPI gamDeinit(void);
+
+/**
+ * @defgroup GAM_GPU Physical GPU enumeration
+ *
+ * After a successful ::gamInit, no physical GPU is registered until the caller creates one with ::gamGpuCreate. A
+ * registered GPU may be destroyed with ::gamGpuDestroy or reset with ::gamGpuReset. ::gamGpuGetCount and ::gamGpuGet
+ * enumerate the currently registered physical GPUs. A ::GAMgpu handle identifies one physical GPU, corresponding to a
+ * single PCIe function, and must be treated as opaque.
+ *
+ * @{
+ */
+
+/**
+ * Maximum number of physical GPUs this process may register. This is an OpenGAM policy cap, not a PCIe protocol limit.
+ */
+#define GAM_MAX_GPUS 16
+
+/**
+ * @brief Returns the number of registered physical GPUs.
+ *
+ * Writes the number of physical GPUs into \p *count. A prior successful ::gamInit is required. A null \p count is
+ * rejected; on failure \p *count is not written. The count is 0 after initialization until a GPU is created, and may
+ * also be 0 if every GPU has been destroyed while the library is still initialized.
+ *
+ * @param count Returns the number of registered GPUs. Must be non-null.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuGetCount(int* count);
+
+/**
+ * @brief Returns a handle for the physical GPU at \p ordinal.
+ *
+ * Writes a ::GAMgpu handle into \p *gpu. \p ordinal must be in the range 0 to count-1, where count is the value
+ * returned by ::gamGpuGetCount at the time of the call. A prior successful ::gamInit is required. A null \p gpu, or
+ * an out-of-range \p ordinal, returns ::GAM_ERROR_INVALID_VALUE. On failure \p *gpu is not written.
+ *
+ * The enumeration is dense among currently registered GPUs. Destroying a GPU may change which handle is returned for a
+ * given \p ordinal. A handle remains valid until that GPU is destroyed or the library is deinitialized.
+ *
+ * @param gpu Returns the GPU handle. Must be non-null.
+ * @param ordinal Index of the GPU to return, in the range 0 to count-1.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal);
+
+/**
+ * @brief Creates a software GPU and returns its handle.
+ *
+ * Creates a software GPU at the lowest free registration slot and writes its ::GAMgpu handle into \p *gpu. A prior
+ * successful ::gamInit is required. \p flags must be 0. Any other value returns ::GAM_ERROR_INVALID_VALUE, including
+ * when the library is already initialized. A null \p gpu also returns ::GAM_ERROR_INVALID_VALUE. On failure \p *gpu is
+ * not written.
+ *
+ * This is the only entry point that registers a GPU. Reaching ::GAM_MAX_GPUS registered GPUs returns
+ * ::GAM_ERROR_INVALID_VALUE. An allocation failure returns ::GAM_ERROR_OUT_OF_MEMORY. Destroying every GPU is allowed;
+ * the library stays initialized, the registered count may be 0, and a later call can create a GPU again. A second
+ * successful ::gamInit does not create a GPU.
+ *
+ * @param gpu Returns the handle of the created GPU. Must be non-null.
+ * @param flags Must be 0.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_OUT_OF_MEMORY,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED,
+ * ::GAM_ERROR_UNKNOWN
+ */
+GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags);
+
+/**
+ * @brief Destroys a registered physical GPU.
+ *
+ * Unregisters and destroys the GPU identified by \p gpu. The handle becomes invalid. A prior successful ::gamInit is
+ * required. An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already
+ * destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * This call does not deinitialize the library. Remaining GPUs stay registered. ::gamDeinit destroys any GPUs that have
+ * not already been destroyed.
+ *
+ * @param gpu Handle of the GPU to destroy.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
+
+/**
+ * @brief Resets the state of a registered physical GPU.
+ *
+ * Resets the GPU identified by \p gpu. The object and handle remain valid. A prior successful ::gamInit is required.
+ * An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already destroyed,
+ * returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * A valid handle currently returns ::GAM_SUCCESS with no observable state change, because the GPU does not yet own
+ * outstanding work, device memory, or context to release.
+ *
+ * @todo Drain and free GPU-owned work, memory, and context through this entry point when the GPU model owns that
+ * state.
+ *
+ * This call is not a substitute for ::gamGpuDestroy or ::gamDeinit.
+ *
+ * @param gpu Handle of the GPU to reset.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuReset(GAMgpu gpu);
+
+/** @} */
 
 #if defined(__GNUC__) && defined(GAM_BUILD_LIBRARY)
 #pragma GCC visibility pop

@@ -52,8 +52,10 @@ GlobalManager& GlobalManager::instance()
 
 // =====================================================================================================================
 GlobalManager::GlobalManager()
-    : m_initialized(false)
+    : m_initStatus(InitStatus::NotInitialized)
     , m_atexitRegistered(false)
+    , m_settings()
+    , m_gpuRegistry()
 {
     pthread_mutex_init(&m_mutex, nullptr);
     std::memset(&m_settings, 0, sizeof(m_settings));
@@ -69,11 +71,13 @@ GlobalManager::~GlobalManager()
 // =====================================================================================================================
 GAMresult GlobalManager::init()
 {
+    GAMresult result = GAM_SUCCESS;
+
     pthread_mutex_lock(&m_mutex);
-    if (m_initialized)
+    if (m_initStatus == InitStatus::Initialized)
     {
         pthread_mutex_unlock(&m_mutex);
-        return GAM_SUCCESS;
+        return result;
     }
 
     util::settings::load(&m_settings);
@@ -91,62 +95,226 @@ GAMresult GlobalManager::init()
             util::resetLogDestination();
             std::memset(&m_settings, 0, sizeof(m_settings));
             GAM_LOG_ERROR("could not register process-exit teardown; initialization was rolled back");
+            result = GAM_ERROR_UNKNOWN;
             pthread_mutex_unlock(&m_mutex);
-            return GAM_ERROR_UNKNOWN;
+            return result;
         }
 
         m_atexitRegistered = true;
     }
 
-    m_initialized = true;
+    m_initStatus = InitStatus::Initialized;
     pthread_mutex_unlock(&m_mutex);
-    return GAM_SUCCESS;
+    return result;
 }
 
 // =====================================================================================================================
 void GlobalManager::deinit()
 {
     pthread_mutex_lock(&m_mutex);
-    if (!m_initialized)
+    if (m_initStatus != InitStatus::Initialized)
     {
         pthread_mutex_unlock(&m_mutex);
         return;
     }
 
-    // Future: retire and drain card and GPU instances, then destroy them. Those steps belong here so teardown of
-    // per-device state still runs while settings and logging are available.
+    // Destroy registered GPUs first, then release settings, then reset logging last.
+    m_gpuRegistry.destroyAll();
 
-    // Release process settings, then close or reset logging last so teardown can still be logged.
     std::memset(&m_settings, 0, sizeof(m_settings));
     util::resetLogDestination();
 
-    m_initialized = false;
+    m_initStatus = InitStatus::Deinitialized;
     pthread_mutex_unlock(&m_mutex);
 }
 
 // =====================================================================================================================
 bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 {
+    GAMresult result = GAM_SUCCESS;
+
     if (pSettings == nullptr)
     {
-        GAM_LOG_ERROR("pSettings is NULL");
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get settings, result=%d", result);
         return false;
     }
 
     pthread_mutex_lock(&m_mutex);
-    const bool ok = m_initialized;
-    if (ok)
+    result = checkInitializedLocked();
+    if (result == GAM_SUCCESS)
     {
         *pSettings = m_settings;
     }
     pthread_mutex_unlock(&m_mutex);
 
-    if (!ok)
+    if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("the library is not initialized");
+        GAM_LOG_ERROR("failed to get settings, result=%d", result);
+        return false;
     }
 
-    return ok;
+    return true;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuGetCount(int* pCount) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("failed to get gpu count, result=%d", result);
+        return result;
+    }
+
+    *pCount = m_gpuRegistry.count();
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("failed to get gpu, result=%d", result);
+        return result;
+    }
+
+    const Gpu* pFound = m_gpuRegistry.gpuAt(ordinal);
+    if (pFound == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get gpu, result=%d", result);
+        return result;
+    }
+
+    *pGpu = pFound->handle();
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+        return result;
+    }
+
+    Gpu* pCreated = nullptr;
+    result        = m_gpuRegistry.create(&pCreated);
+    if (result != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+        return result;
+    }
+
+    *pGpu = pCreated->handle();
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("failed to destroy gpu, result=%d", result);
+        return result;
+    }
+
+    Gpu* pFound = m_gpuRegistry.findGpuByHandle(gpu);
+    if (pFound == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        result = GAM_ERROR_INVALID_HANDLE;
+        GAM_LOG_ERROR("failed to destroy gpu, result=%d", result);
+        return result;
+    }
+
+    m_gpuRegistry.destroy(pFound);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuReset(GAMgpu gpu)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("failed to reset gpu, result=%d", result);
+        return result;
+    }
+
+    Gpu* pFound = m_gpuRegistry.findGpuByHandle(gpu);
+    if (pFound == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        result = GAM_ERROR_INVALID_HANDLE;
+        GAM_LOG_ERROR("failed to reset gpu, result=%d", result);
+        return result;
+    }
+
+    pFound->reset();
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::checkInitializedLocked() const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    switch (m_initStatus)
+    {
+    case InitStatus::Initialized: {
+        return result;
+    }
+    case InitStatus::Deinitialized: {
+        result = GAM_ERROR_DEINITIALIZED;
+        break;
+    }
+    case InitStatus::NotInitialized: {
+        result = GAM_ERROR_NOT_INITIALIZED;
+        break;
+    }
+    }
+
+    if (result == GAM_SUCCESS)
+    {
+        result = GAM_ERROR_NOT_INITIALIZED;
+    }
+
+    GAM_LOG_ERROR("initialization check failed, result=%d", result);
+    return result;
 }
 
 } // namespace core

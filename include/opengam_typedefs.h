@@ -59,6 +59,91 @@ typedef GAMresult GAMAPI (*PFN_gamModelGetVersion_v10)(int* version);
  */
 typedef GAMresult GAMAPI (*PFN_gamInit_v10)(int flags);
 
+/**
+ * @def PFN_gamDeinit
+ * @brief Latest function-pointer type for ::gamDeinit.
+ */
+#define PFN_gamDeinit PFN_gamDeinit_v10
+
+/**
+ * @brief Function pointer for ::gamDeinit, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: a successful call is idempotent
+ * and returns ::GAM_SUCCESS.
+ */
+typedef GAMresult GAMAPI (*PFN_gamDeinit_v10)(void);
+
+/**
+ * @def PFN_gamGpuGetCount
+ * @brief Latest function-pointer type for ::gamGpuGetCount.
+ */
+#define PFN_gamGpuGetCount PFN_gamGpuGetCount_v10
+
+/**
+ * @brief Function pointer for ::gamGpuGetCount, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it writes the registered GPU count
+ * to `*count` after a successful ::gamInit, and returns ::GAM_ERROR_INVALID_VALUE when \p count is null.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuGetCount_v10)(int* count);
+
+/**
+ * @def PFN_gamGpuGet
+ * @brief Latest function-pointer type for ::gamGpuGet.
+ */
+#define PFN_gamGpuGet PFN_gamGpuGet_v10
+
+/**
+ * @brief Function pointer for ::gamGpuGet, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it writes a ::GAMgpu handle to
+ * `*gpu` for a valid \p ordinal after a successful ::gamInit, and returns ::GAM_ERROR_INVALID_VALUE when \p gpu is
+ * null or \p ordinal is out of range.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuGet_v10)(GAMgpu* gpu, int ordinal);
+
+/**
+ * @def PFN_gamGpuCreate
+ * @brief Latest function-pointer type for ::gamGpuCreate.
+ */
+#define PFN_gamGpuCreate PFN_gamGpuCreate_v10
+
+/**
+ * @brief Function pointer for ::gamGpuCreate, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: \p flags must be 0, a prior
+ * successful ::gamInit is required, a null \p gpu is rejected, and on failure \p *gpu is not written.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuCreate_v10)(GAMgpu* gpu, int flags);
+
+/**
+ * @def PFN_gamGpuDestroy
+ * @brief Latest function-pointer type for ::gamGpuDestroy.
+ */
+#define PFN_gamGpuDestroy PFN_gamGpuDestroy_v10
+
+/**
+ * @brief Function pointer for ::gamGpuDestroy, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it destroys the GPU identified by
+ * \p gpu after a successful ::gamInit, and returns ::GAM_ERROR_INVALID_VALUE when the handle is invalid.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuDestroy_v10)(GAMgpu gpu);
+
+/**
+ * @def PFN_gamGpuReset
+ * @brief Latest function-pointer type for ::gamGpuReset.
+ */
+#define PFN_gamGpuReset PFN_gamGpuReset_v10
+
+/**
+ * @brief Function pointer for ::gamGpuReset, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it resets the GPU identified by
+ * \p gpu after a successful ::gamInit, and returns ::GAM_ERROR_INVALID_VALUE when the handle is invalid.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuReset_v10)(GAMgpu gpu);
+
 #ifdef __cplusplus
 }
 #endif

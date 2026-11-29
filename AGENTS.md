@@ -15,8 +15,9 @@ This file is the working guide for changes in this repository:
 ## Layout
 
 - `include/opengam.h` — the public C API. All exported functions are declared here.
-- `include/opengam_typedefs.h` — function-pointer types for loading those entry points dynamically
-  (for example with `dlopen`).
+  Opaque handles such as `GAMgpu` are grouped in a dedicated section of this header.
+- `include/opengam_typedefs.h` — function-pointer types (`PFN_*`) for loading those
+  entry points dynamically (for example with `dlopen`).
 - `src/opengam.cpp` — the shared-library implementation of that ABI.
 - `src/util/` — internal utilities: logging, assertions, and alignment helpers.
   - Built as the static library `libutil.a` (the archive name follows the platform).
@@ -26,7 +27,8 @@ This file is the working guide for changes in this repository:
 - `src/util/settings/` — the internal process settings manager, part of util.
   - Built as the static library `libsettings.a` on top of `libutil.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
-- `src/core/` — internal process-level core types, including `GlobalManager`.
+- `src/core/` — internal process-level core types, including `GlobalManager`, `Gpu`, and
+  `GpuRegistry`.
   - Built as the static library `libcore.a` (the archive name follows the platform).
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -142,7 +144,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Extra arguments are passed through, so `./run_tests.sh --gtest_filter=ModelGetVersionTest.*`
   runs one module.
 - Util coverage lives in `UtilAlignTest`, `UtilLogTest`, and `UtilAssertTest`.
-- Init and settings coverage lives in `GamInitTest` and `SettingsLoadTest`.
+- Init, GPU, and settings coverage lives in `GamInitTest`, `GamGpuTest`, `GpuRegistryTest`,
+  and `SettingsLoadTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -178,15 +181,69 @@ The workflow:
   - `GAM_ERROR_OUT_OF_MEMORY` is 2.
   - `GAM_ERROR_NOT_INITIALIZED` is 3.
   - `GAM_ERROR_DEINITIALIZED` is 4.
+  - `GAM_ERROR_INVALID_HANDLE` is 400.
   - `GAM_ERROR_UNKNOWN` is 999.
 
-- The published entry points are `gamInit` and `gamModelGetVersion`.
+- The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
+  `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`, and
+  `gamGpuReset`.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.
+  It does not register a GPU.
   - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
-  - The call is idempotent: a second successful call does not reload settings.
+  - The call is idempotent: a second successful call does not reload settings or
+    create a GPU.
+  - After `gamDeinit`, `gamInit(0)` may be called again.
 
-- `gamModelGetVersion` stays callable without `gamInit`.
+- `gamDeinit(void)` destroys any remaining registered GPUs and tears down
+  settings and logging.
+  - The call is idempotent: uninitialized or already deinitialized returns
+    `GAM_SUCCESS`.
+  - After deinit, APIs that require init return `GAM_ERROR_DEINITIALIZED`.
+
+- `GAMgpu` is an opaque integer handle for one physical GPU (one PCIe function).
+  Do not assume the value equals an ordinal or any other visible index. Opaque
+  handles are declared together in a dedicated section of `include/opengam.h`.
+- `GAM_MAX_GPUS` is 16, the process-wide software cap on registered GPUs.
+
+- `gamGpuGetCount(int* count)` writes the number of registered physical GPUs.
+  The count is 0 after initialization until a GPU is created, and may also be 0
+  if every GPU has been destroyed while the library is still initialized.
+- `gamGpuGet(GAMgpu* gpu, int ordinal)` writes the handle for the GPU at
+  `ordinal`.
+  - Both require a prior successful `gamInit`.
+  - A null out-pointer, or an ordinal outside `0 .. count-1`, returns
+    `GAM_ERROR_INVALID_VALUE`.
+
+- `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
+  free slot and writes its handle. This is the only way to register a GPU.
+  - Requires a prior successful `gamInit`.
+  - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
+    written.
+  - Reaching `GAM_MAX_GPUS` returns `GAM_ERROR_INVALID_VALUE`.
+  - An allocation failure returns `GAM_ERROR_OUT_OF_MEMORY`.
+  - Destroying every GPU is allowed; the library stays initialized and the
+    count may be 0.
+
+- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU. The handle
+  becomes invalid. Handle value 0, a handle that was never issued, or a handle
+  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This does not
+  deinitialize the library.
+
+- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. The object and handle
+  remain valid. Handle value 0, a handle that was never issued, or a handle
+  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. A valid handle
+  currently returns `GAM_SUCCESS` with no
+  observable state change, because the GPU does not yet own work, memory, or
+  context to release. TODO: Drain and free GPU-owned work, memory, and context
+  through this entry point when the GPU model owns that state. This call is
+  not a substitute for `gamGpuDestroy` or `gamDeinit`.
+
+- `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
+  `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
+  conditions as `gamGpuGetCount` and `gamGpuGet`.
+
+- `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
 - The current model version is 0.1, which is 10.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.
@@ -209,6 +266,9 @@ When adding a new public function, do all of the following in the same change:
    macro in `include/opengam_typedefs.h`.
 
 The `<version>` suffix is the packed model version that introduced the signature.
+
+When adding a new opaque handle type, declare it in the opaque-handle section of
+`include/opengam.h`. Do not place handle typedefs in `include/opengam_typedefs.h`.
 
 Do not change the meaning of existing symbols, result codes, or the version encoding.
 
@@ -272,6 +332,42 @@ In first-party C++ class and struct declarations:
   line immediately above the declaration, then a blank line after it.
 - Those comments are English and factual. Do not put the comment on the same line
   as the declaration.
+
+First-party comments and documentation must use official wording.
+
+- Do not use informal development-phase terms such as "this cut".
+- When later work needs to be noted, use a TODO comment.
+
+In first-party C++ interface function definitions that return or thread a
+`GAMresult`:
+
+- Declare a single `GAMresult result = GAM_SUCCESS;` at the start of the
+  function and reuse it.
+- Do not introduce additional `GAMresult` locals such as `initResult` or
+  `createResult`.
+- Do not use `const` if the variable is reassigned.
+- Do not put a blank line between an assignment to `result` and the
+  immediately following `if` that uses it.
+
+Internal APIs that can fail should return `GAMresult`.
+
+- Object outputs use a `T**` out-parameter named with a leading `p`, such as
+  `ppGpu`.
+
+Every layer's error-return path emits `GAM_LOG_ERROR` at that layer, even if a
+caller or callee will also log the same failure. The log must show which
+location and which step failed.
+
+- Do not suppress an upper-layer log to avoid duplicates.
+- A single function emits one `GAM_LOG_ERROR` for a given error-return path.
+- The message is one fluent, lowercase sentence that describes the failed
+  operation of that interface, followed by `result=%d`.
+- Do not branch on the error code to choose the message. The result value
+  already distinguishes the cause.
+- Warn-and-continue conditions use `GAM_LOG_WARN`.
+- A missing settings file is not an error and stays silent.
+- Do not log logger-internal failures through the logger.
+- `GAM_LOG_*` macros are compiled out in `rel`. Return codes remain the contract.
 
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.

@@ -109,7 +109,7 @@ TEST_F(GamInitTest, NonzeroFlagsLogsOneErrorInDebugBuilds)
     EXPECT_EQ(gamInit(7), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
     EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("flags must be 0, got 7"), std::string::npos);
+    EXPECT_NE(capture.lastError.find("failed to initialize, result=1"), std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
@@ -133,7 +133,7 @@ TEST_F(GamInitTest, NullVersionLogsOneErrorWithoutInit)
     EXPECT_EQ(gamModelGetVersion(nullptr), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
     EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("version is NULL"), std::string::npos);
+    EXPECT_NE(capture.lastError.find("failed to get version, result=1"), std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif

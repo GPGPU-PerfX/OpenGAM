@@ -84,6 +84,7 @@ add_executable(gamUnittests
     tests/gam_log_test.cpp
     tests/gam_assert_test.cpp
     tests/gam_init_test.cpp
+    tests/gam_gpu_test.cpp
     tests/gam_settings_test.cpp
 )
 

@@ -9,12 +9,13 @@
  *
  * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
  * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
- * call is a no-op.
+ * call is a no-op. The manager owns the process `GpuRegistry`. GPUs are created only through `gamGpuCreate`.
  */
 
 #ifndef OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
 #define OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
 
+#include "gam_gpu_registry.h"
 #include "gam_settings.h"
 
 #include <opengam.h>
@@ -32,16 +33,38 @@ public:
     // Return the process singleton, creating it on first use.
     static GlobalManager& instance();
 
-    // Load settings, apply the log destination, and mark the library initialized.
+    // Load settings, register process-exit teardown once, and mark the library initialized.
     GAMresult init();
 
-    // Tear down the library. Safe to call when uninitialized.
+    // Tear down registered GPUs, settings, and logging. Safe to call when uninitialized.
     void deinit();
 
     // Copy the settings from the last successful init into pSettings.
     bool tryGetSettings(util::settings::Settings* pSettings) const;
 
+    // Write the number of registered GPUs into *pCount. Requires initialization.
+    GAMresult gpuGetCount(int* pCount) const;
+
+    // Write the handle for the GPU at enumeration index ordinal into *pGpu. Requires initialization.
+    GAMresult gpuGet(GAMgpu* pGpu, int ordinal) const;
+
+    // Create a software GPU and write its handle into *pGpu. Requires initialization.
+    GAMresult gpuCreate(GAMgpu* pGpu);
+
+    // Destroy the GPU identified by gpu. Requires initialization.
+    GAMresult gpuDestroy(GAMgpu gpu);
+
+    // Reset the GPU identified by gpu. Requires initialization.
+    GAMresult gpuReset(GAMgpu gpu);
+
 private:
+    enum class InitStatus
+    {
+        NotInitialized = 0,
+        Initialized,
+        Deinitialized
+    };
+
     // Construct an uninitialized manager and initialize the mutex.
     GlobalManager();
 
@@ -54,17 +77,23 @@ private:
     // Not assignable.
     GlobalManager& operator=(const GlobalManager&) = delete;
 
+    // Return GAM_SUCCESS when initialized; otherwise log once and return the matching error. Caller holds m_mutex.
+    GAMresult checkInitializedLocked() const;
+
     // Serializes init, deinit, and settings snapshots.
     mutable pthread_mutex_t m_mutex;
 
-    // True after a successful init, until deinit.
-    bool m_initialized;
+    // Current library initialization state.
+    InitStatus m_initStatus;
 
     // True after process-exit teardown has been registered with atexit.
     bool m_atexitRegistered;
 
     // Settings loaded by the last successful init.
     util::settings::Settings m_settings;
+
+    // Process registry of physical GPUs, owned by this manager.
+    GpuRegistry m_gpuRegistry;
 };
 
 } // namespace core
