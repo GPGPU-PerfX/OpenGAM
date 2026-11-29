@@ -8,11 +8,13 @@
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
 #include "gam_context.h"
+#include "gam_device_memory.h"
 #include "gam_global_manager.h"
 #include "gam_gmmu.h"
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
 #include "gam_page_table.h"
+#include "gam_settings.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -31,6 +33,7 @@ const char* kEnvNames[] = {
     "OPENGAM_GPC_COUNT",
     "OPENGAM_TPC_COUNT_PER_GPC",
     "OPENGAM_SM_COUNT_PER_TPC",
+    "OPENGAM_DEVICE_MEMORY_SIZE",
 };
 
 void unsetOpenGamEnv()
@@ -264,7 +267,10 @@ class GamContextTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu), GAM_SUCCESS);
+        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+                  GAM_SUCCESS);
+        ASSERT_NE(m_pDeviceMemory, nullptr);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
         ASSERT_NE(m_pGmmu, nullptr);
         ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu), GAM_SUCCESS);
         ASSERT_NE(m_pCmdProcessor, nullptr);
@@ -276,10 +282,13 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pGmmu;
         m_pGmmu = nullptr;
+        delete m_pDeviceMemory;
+        m_pDeviceMemory = nullptr;
     }
 
-    gam::gmmu::Gmmu*       m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor* m_pCmdProcessor = nullptr;
+    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
+    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
 };
 
 TEST_F(GamContextTest, SixteenContextsSucceedAndSeventeenthFails)
@@ -354,7 +363,10 @@ class GamChannelTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu), GAM_SUCCESS);
+        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+                  GAM_SUCCESS);
+        ASSERT_NE(m_pDeviceMemory, nullptr);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
         ASSERT_NE(m_pGmmu, nullptr);
         ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu), GAM_SUCCESS);
         ASSERT_NE(m_pCmdProcessor, nullptr);
@@ -366,10 +378,13 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pGmmu;
         m_pGmmu = nullptr;
+        delete m_pDeviceMemory;
+        m_pDeviceMemory = nullptr;
     }
 
-    gam::gmmu::Gmmu*       m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor* m_pCmdProcessor = nullptr;
+    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
+    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
 };
 
 TEST_F(GamChannelTest, ThirtyTwoChannelsSucceedAndThirtyThirdFails)
@@ -489,8 +504,13 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     EXPECT_EQ(gam::cp::CmdProcessor::create(&pRejected, nullptr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::cp::CmdProcessor*>(0x1));
 
+    gam::memory::DeviceMemory* pDeviceMemory = nullptr;
+    ASSERT_EQ(gam::memory::DeviceMemory::create(&pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+              GAM_SUCCESS);
+    ASSERT_NE(pDeviceMemory, nullptr);
+
     gam::gmmu::Gmmu* pGmmu = nullptr;
-    ASSERT_EQ(gam::gmmu::Gmmu::create(&pGmmu), GAM_SUCCESS);
+    ASSERT_EQ(gam::gmmu::Gmmu::create(&pGmmu, pDeviceMemory), GAM_SUCCESS);
     ASSERT_NE(pGmmu, nullptr);
 
     EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu), GAM_ERROR_INVALID_VALUE);
@@ -500,6 +520,7 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     ASSERT_NE(pCmdProcessor, nullptr);
     delete pCmdProcessor;
     delete pGmmu;
+    delete pDeviceMemory;
 
     gam::core::Gpu gpu(0,
                        static_cast<GAMgpu>(1),
@@ -508,6 +529,8 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
                        gam::core::kSoftwarePciClassCode);
     EXPECT_EQ(gpu.getCmdProcessor(), nullptr);
     EXPECT_EQ(gpu.createCmdProcessor(), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_ILLEGAL_STATE);
+    ASSERT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
     ASSERT_EQ(gpu.createGmmu(), GAM_SUCCESS);
     ASSERT_EQ(gpu.createCmdProcessor(), GAM_SUCCESS);
     ASSERT_NE(gpu.getCmdProcessor(), nullptr);
@@ -519,7 +542,7 @@ TEST(GamGpuRegistryCmdProcessorTest, SuccessfulCreateRegistersGpuWithCmdProcesso
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pGpu = nullptr;
-    ASSERT_EQ(registry.create(&pGpu, 1, 1, 1), GAM_SUCCESS);
+    ASSERT_EQ(registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->handle(), 1);
     ASSERT_NE(pGpu->getCmdProcessor(), nullptr);
@@ -530,13 +553,13 @@ TEST(GamGpuRegistryCmdProcessorTest, FailedTopologyDoesNotRegisterOrConsumeAHand
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pRejected = reinterpret_cast<gam::core::Gpu*>(0x1);
-    GAMresult              result    = registry.create(&pRejected, 0, 1, 1);
+    GAMresult              result    = registry.create(&pRejected, 0, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::core::Gpu*>(0x1));
     EXPECT_EQ(registry.count(), 0);
 
     gam::core::Gpu* pGpu = nullptr;
-    result               = registry.create(&pGpu, 1, 1, 1);
+    result               = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->handle(), 1);

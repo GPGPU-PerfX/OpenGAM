@@ -24,13 +24,14 @@ namespace settings
 namespace
 {
 
-constexpr const char kEnvConfigDir[]      = "OPENGAM_CONFIG_DIR";
-constexpr const char kEnvSettingsFile[]   = "OPENGAM_SETTINGS_FILE";
-constexpr const char kEnvDumpSettings[]   = "OPENGAM_DUMP_SETTINGS";
-constexpr const char kEnvLogFile[]        = "OPENGAM_LOG_FILE";
-constexpr const char kEnvGpcCount[]       = "OPENGAM_GPC_COUNT";
-constexpr const char kEnvTpcCountPerGpc[] = "OPENGAM_TPC_COUNT_PER_GPC";
-constexpr const char kEnvSmCountPerTpc[]  = "OPENGAM_SM_COUNT_PER_TPC";
+constexpr const char kEnvConfigDir[]        = "OPENGAM_CONFIG_DIR";
+constexpr const char kEnvSettingsFile[]     = "OPENGAM_SETTINGS_FILE";
+constexpr const char kEnvDumpSettings[]     = "OPENGAM_DUMP_SETTINGS";
+constexpr const char kEnvLogFile[]          = "OPENGAM_LOG_FILE";
+constexpr const char kEnvGpcCount[]         = "OPENGAM_GPC_COUNT";
+constexpr const char kEnvTpcCountPerGpc[]   = "OPENGAM_TPC_COUNT_PER_GPC";
+constexpr const char kEnvSmCountPerTpc[]    = "OPENGAM_SM_COUNT_PER_TPC";
+constexpr const char kEnvDeviceMemorySize[] = "OPENGAM_DEVICE_MEMORY_SIZE";
 
 // =====================================================================================================================
 const char* skipSpaces(const char* pBegin)
@@ -115,6 +116,44 @@ bool parseInt(const char* pBegin, const char* pEnd, int* pValue)
 
     *pValue = static_cast<int>(value);
     return true;
+}
+
+// =====================================================================================================================
+bool parseUint64(const char* pBegin, const char* pEnd, std::uint64_t* pValue)
+{
+    if (pValue == nullptr || pBegin == nullptr || pEnd == nullptr || pEnd <= pBegin)
+    {
+        return false;
+    }
+
+    char buffer[32];
+    if (!copyRange(buffer, sizeof(buffer), pBegin, pEnd))
+    {
+        return false;
+    }
+
+    if (buffer[0] == '-')
+    {
+        return false;
+    }
+
+    char* pParseEnd                = nullptr;
+    errno                          = 0;
+    const unsigned long long value = std::strtoull(buffer, &pParseEnd, 10);
+    if ((errno != 0) || (pParseEnd == buffer) || (*pParseEnd != '\0'))
+    {
+        return false;
+    }
+
+    *pValue = static_cast<std::uint64_t>(value);
+    return true;
+}
+
+// =====================================================================================================================
+bool isValidDeviceMemorySize(std::uint64_t size)
+{
+    return (size >= kMinDeviceMemorySize) && (size <= kMaxDeviceMemorySize) &&
+           ((size % kDeviceMemorySizeAlignment) == 0U);
 }
 
 // =====================================================================================================================
@@ -245,6 +284,9 @@ void initializeDefaults(Settings* pSettings)
 
     pSettings->smCountPerTpc       = kDefaultSmCountPerTpc;
     pSettings->smCountPerTpcSource = Source::Default;
+
+    pSettings->deviceMemorySize       = kDefaultDeviceMemorySize;
+    pSettings->deviceMemorySizeSource = Source::Default;
 }
 
 // =====================================================================================================================
@@ -367,6 +409,20 @@ void applyKeyValue(Settings*   pSettings,
 
         pSettings->smCountPerTpc       = value;
         pSettings->smCountPerTpcSource = source;
+        return;
+    }
+
+    if (std::strcmp(key, "DeviceMemorySize") == 0)
+    {
+        std::uint64_t value = 0;
+        if (!parseUint64(pBegin, pEnd, &value) || (!isValidDeviceMemorySize(value)))
+        {
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'DeviceMemorySize'");
+            return;
+        }
+
+        pSettings->deviceMemorySize       = value;
+        pSettings->deviceMemorySizeSource = source;
         return;
     }
 
@@ -513,6 +569,39 @@ void applyEnvInt(const char* pEnvName, int minValue, int maxValue, int* pDest, S
 }
 
 // =====================================================================================================================
+void applyEnvUint64(const char*   pEnvName,
+                    std::uint64_t minValue,
+                    std::uint64_t maxValue,
+                    bool (*pIsValid)(std::uint64_t),
+                    std::uint64_t* pDest,
+                    Source*        pSource)
+{
+    const char* pRaw = std::getenv(pEnvName);
+    if (pRaw == nullptr)
+    {
+        return;
+    }
+
+    const char*   pBegin = skipSpaces(pRaw);
+    const char*   pEnd   = trimEnd(pBegin, pBegin + std::strlen(pBegin));
+    std::uint64_t value  = 0;
+    if (!parseUint64(pBegin, pEnd, &value) || (value < minValue) || (value > maxValue) ||
+        ((pIsValid != nullptr) && (!pIsValid(value))))
+    {
+        log(LogLevel::Warn,
+            __FILE__,
+            __LINE__,
+            __func__,
+            "ignoring invalid %s value; keeping the previous setting",
+            pEnvName);
+        return;
+    }
+
+    *pDest   = value;
+    *pSource = Source::Environment;
+}
+
+// =====================================================================================================================
 void applyEnvironment(Settings* pSettings)
 {
     applyEnvString(pSettings,
@@ -557,6 +646,12 @@ void applyEnvironment(Settings* pSettings)
     applyEnvInt(
         kEnvTpcCountPerGpc, 1, kMaxTpcCountPerGpc, &pSettings->tpcCountPerGpc, &pSettings->tpcCountPerGpcSource);
     applyEnvInt(kEnvSmCountPerTpc, 1, kMaxSmCountPerTpc, &pSettings->smCountPerTpc, &pSettings->smCountPerTpcSource);
+    applyEnvUint64(kEnvDeviceMemorySize,
+                   kMinDeviceMemorySize,
+                   kMaxDeviceMemorySize,
+                   isValidDeviceMemorySize,
+                   &pSettings->deviceMemorySize,
+                   &pSettings->deviceMemorySizeSource);
 }
 
 // =====================================================================================================================
@@ -698,6 +793,13 @@ void dumpEffective(const Settings& settings)
         "SmCountPerTpc=%d (%s)",
         settings.smCountPerTpc,
         sourceName(settings.smCountPerTpcSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "DeviceMemorySize=%llu (%s)",
+        static_cast<unsigned long long>(settings.deviceMemorySize),
+        sourceName(settings.deviceMemorySizeSource));
 }
 
 } // namespace settings

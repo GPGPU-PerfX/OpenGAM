@@ -26,6 +26,7 @@ const char* kEnvNames[] = {
     "OPENGAM_GPC_COUNT",
     "OPENGAM_TPC_COUNT_PER_GPC",
     "OPENGAM_SM_COUNT_PER_TPC",
+    "OPENGAM_DEVICE_MEMORY_SIZE",
 };
 
 void unsetOpenGamEnv()

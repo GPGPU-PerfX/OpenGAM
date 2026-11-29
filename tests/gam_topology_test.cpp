@@ -31,6 +31,7 @@ const char* kEnvNames[] = {
     "OPENGAM_GPC_COUNT",
     "OPENGAM_TPC_COUNT_PER_GPC",
     "OPENGAM_SM_COUNT_PER_TPC",
+    "OPENGAM_DEVICE_MEMORY_SIZE",
 };
 
 void unsetOpenGamEnv()
@@ -294,13 +295,13 @@ TEST(GamGpuRegistryTopologyTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pRejected = reinterpret_cast<gam::core::Gpu*>(0x1);
-    GAMresult              result    = registry.create(&pRejected, 0, 1, 1);
+    GAMresult              result    = registry.create(&pRejected, 0, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::core::Gpu*>(0x1));
     EXPECT_EQ(registry.count(), 0);
 
     gam::core::Gpu* pGpu = nullptr;
-    result               = registry.create(&pGpu, 1, 1, 1);
+    result               = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->handle(), 1);

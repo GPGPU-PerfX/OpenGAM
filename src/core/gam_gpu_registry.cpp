@@ -33,7 +33,11 @@ GpuRegistry::~GpuRegistry()
 }
 
 // =====================================================================================================================
-GAMresult GpuRegistry::create(Gpu** ppGpu, int gpcCount, int tpcCountPerGpc, int smCountPerTpc)
+GAMresult GpuRegistry::create(Gpu**         ppGpu,
+                              int           gpcCount,
+                              int           tpcCountPerGpc,
+                              int           smCountPerTpc,
+                              std::uint64_t deviceMemorySize)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -77,6 +81,14 @@ GAMresult GpuRegistry::create(Gpu** ppGpu, int gpcCount, int tpcCountPerGpc, int
             }
 
             result = pGpu->createTopology(gpcCount, tpcCountPerGpc, smCountPerTpc);
+            if (result != GAM_SUCCESS)
+            {
+                delete pGpu;
+                GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+                return result;
+            }
+
+            result = pGpu->createDeviceMemory(deviceMemorySize);
             if (result != GAM_SUCCESS)
             {
                 delete pGpu;

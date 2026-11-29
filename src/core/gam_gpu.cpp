@@ -26,6 +26,7 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_tpcCountPerGpc(0)
     , m_smCountPerTpc(0)
     , m_pGpcs(nullptr)
+    , m_pDeviceMemory(nullptr)
     , m_pGmmu(nullptr)
     , m_pCmdProcessor(nullptr)
 {
@@ -36,6 +37,7 @@ Gpu::~Gpu()
 {
     destroyCmdProcessor();
     destroyGmmu();
+    destroyDeviceMemory();
     destroyTopology();
 }
 
@@ -171,7 +173,7 @@ int Gpu::smCount() const
 // =====================================================================================================================
 void Gpu::reset()
 {
-    // TODO: Drain and free per-GPU work and memory when the GPU model owns that state.
+    // TODO: Drain and free per-GPU work when the GPU model owns outstanding work.
     if (m_pCmdProcessor != nullptr)
     {
         m_pCmdProcessor->reset();
@@ -182,10 +184,63 @@ void Gpu::reset()
         m_pGmmu->reset();
     }
 
+    if (m_pDeviceMemory != nullptr)
+    {
+        m_pDeviceMemory->reset();
+    }
+
     for (int i = 0; i < m_gpcCount; ++i)
     {
         m_pGpcs[i]->reset();
     }
+}
+
+// =====================================================================================================================
+GAMresult Gpu::createDeviceMemory(std::uint64_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pDeviceMemory != nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu device memory, result=%d", result);
+        return result;
+    }
+
+    memory::DeviceMemory* pDeviceMemory = nullptr;
+    result                              = memory::DeviceMemory::create(&pDeviceMemory, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to create gpu device memory, result=%d", result);
+        return result;
+    }
+
+    m_pDeviceMemory = pDeviceMemory;
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::destroyDeviceMemory()
+{
+    if (m_pDeviceMemory == nullptr)
+    {
+        return;
+    }
+
+    delete m_pDeviceMemory;
+    m_pDeviceMemory = nullptr;
+}
+
+// =====================================================================================================================
+const memory::DeviceMemory* Gpu::getDeviceMemory() const
+{
+    return m_pDeviceMemory;
+}
+
+// =====================================================================================================================
+memory::DeviceMemory* Gpu::getDeviceMemory()
+{
+    return const_cast<memory::DeviceMemory*>(static_cast<const Gpu*>(this)->getDeviceMemory());
 }
 
 // =====================================================================================================================
@@ -200,8 +255,15 @@ GAMresult Gpu::createGmmu()
         return result;
     }
 
+    if (m_pDeviceMemory == nullptr)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
+        return result;
+    }
+
     gmmu::Gmmu* pGmmu = nullptr;
-    result            = gmmu::Gmmu::create(&pGmmu);
+    result            = gmmu::Gmmu::create(&pGmmu, m_pDeviceMemory);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
