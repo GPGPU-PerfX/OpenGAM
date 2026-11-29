@@ -9,6 +9,7 @@
 #include <opengam.h>
 
 #include "gam_global_manager.h"
+#include "gam_log.h"
 
 // =====================================================================================================================
 extern "C" GAMresult GAMAPI gamModelGetVersion(int* version)
@@ -16,6 +17,7 @@ extern "C" GAMresult GAMAPI gamModelGetVersion(int* version)
     /* A null out-parameter is the only failure this call can report. */
     if (version == nullptr)
     {
+        GAM_LOG_ERROR("version is NULL");
         return GAM_ERROR_INVALID_VALUE;
     }
 
@@ -29,6 +31,7 @@ extern "C" GAMresult GAMAPI gamInit(int flags)
 {
     if (flags != 0)
     {
+        GAM_LOG_ERROR("flags must be 0, got %d", flags);
         return GAM_ERROR_INVALID_VALUE;
     }
 

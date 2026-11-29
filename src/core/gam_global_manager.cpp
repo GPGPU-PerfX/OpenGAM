@@ -87,8 +87,10 @@ GAMresult GlobalManager::init()
     {
         if (std::atexit(deinitAtExit) != 0)
         {
+            // Roll back first so the error is reported through the default log destination.
             util::resetLogDestination();
             std::memset(&m_settings, 0, sizeof(m_settings));
+            GAM_LOG_ERROR("could not register process-exit teardown; initialization was rolled back");
             pthread_mutex_unlock(&m_mutex);
             return GAM_ERROR_UNKNOWN;
         }
@@ -125,6 +127,7 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 {
     if (pSettings == nullptr)
     {
+        GAM_LOG_ERROR("pSettings is NULL");
         return false;
     }
 
@@ -135,6 +138,11 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
         *pSettings = m_settings;
     }
     pthread_mutex_unlock(&m_mutex);
+
+    if (!ok)
+    {
+        GAM_LOG_ERROR("the library is not initialized");
+    }
     return ok;
 }
 

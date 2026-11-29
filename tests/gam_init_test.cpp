@@ -6,6 +6,7 @@
 #include <opengam.h>
 
 #include "gam_global_manager.h"
+#include "gam_log.h"
 
 #include <cstdlib>
 #include <fstream>
@@ -46,6 +47,22 @@ std::string readFile(const std::string& path)
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+struct ErrorCapture
+{
+    int         errorCount = 0;
+    std::string lastError;
+};
+
+void captureErrors(gam::util::LogLevel level, const char* pMessage, void* pUser)
+{
+    auto* pCapture = static_cast<ErrorCapture*>(pUser);
+    if (level == gam::util::LogLevel::Error)
+    {
+        ++pCapture->errorCount;
+        pCapture->lastError = pMessage != nullptr ? pMessage : "";
+    }
+}
+
 } // namespace
 
 class GamInitTest : public ::testing::Test
@@ -64,6 +81,7 @@ protected:
 
     void TearDown() override
     {
+        gam::util::unregisterLogCallback();
         gam::core::GlobalManager::instance().deinit();
         unsetOpenGamEnv();
         std::remove((m_dir + "gamModelSettings.cfg").c_str());
@@ -81,6 +99,44 @@ TEST_F(GamInitTest, NonzeroFlagsReturnsInvalidValue)
 {
     EXPECT_EQ(gamInit(1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gamInit(-1), GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamInitTest, NonzeroFlagsLogsOneErrorInDebugBuilds)
+{
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    EXPECT_EQ(gamInit(7), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("flags must be 0, got 7"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+}
+
+TEST_F(GamInitTest, SuccessfulInitLogsNoError)
+{
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    EXPECT_EQ(gamInit(0), GAM_SUCCESS);
+    EXPECT_EQ(gamInit(0), GAM_SUCCESS);
+    EXPECT_EQ(capture.errorCount, 0);
+}
+
+TEST_F(GamInitTest, NullVersionLogsOneErrorWithoutInit)
+{
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    EXPECT_EQ(gamModelGetVersion(nullptr), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("version is NULL"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
 }
 
 TEST_F(GamInitTest, NonzeroFlagsRejectedWhenAlreadyInitialized)
