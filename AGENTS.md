@@ -23,7 +23,12 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-- `src/settings/` — internal process settings and initialization.
+- `src/core/` — internal process-level core types, including `GlobalManager`.
+  - Built as the static library `libcore.a` (the archive name follows the platform).
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+- `src/settings/` — internal process settings manager.
   - Built as the static library `libsettings.a` (the archive name follows the platform).
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -39,6 +44,7 @@ This file is the working guide for changes in this repository:
     directly.
   - Internal settings tests include the headers under `src/settings/` and call that library
     directly.
+  - Tests that use process-level core types include the headers under `src/core/`.
 - `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
 
 - `CMakeLists.txt` — builds `libopengam.so` (soname `libopengam.so.0`) on Linux, and
@@ -46,6 +52,7 @@ This file is the working guide for changes in this repository:
   - Linux and macOS are the only supported platforms for now.
   - `src/util/CMakeLists.txt` builds the internal `util` static library.
   - `src/settings/CMakeLists.txt` builds the internal `settings` static library.
+  - `src/core/CMakeLists.txt` builds the internal `core` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.
 - `run_tests.sh` — runs `build/gamUnittests` against the existing `build/` tree.

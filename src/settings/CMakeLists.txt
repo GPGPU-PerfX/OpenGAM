@@ -1,13 +1,11 @@
 # Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
 # SPDX-License-Identifier: Apache-2.0
 #
-# Internal settings and process-lifetime manager. Linked into
-# libopengam and gamUnittests. Not installed and not part of the
-# public C ABI.
+# Internal settings manager. Linked into libopengam and
+# gamUnittests. Not installed and not part of the public C ABI.
 
 add_library(settings STATIC
     gam_settings.cpp
-    gam_global_manager.cpp
 )
 
 set_target_properties(settings PROPERTIES
@@ -21,7 +19,6 @@ set_target_properties(settings PROPERTIES
 target_include_directories(settings
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>
 )
 
 # The shared library is built with exceptions and RTTI disabled.

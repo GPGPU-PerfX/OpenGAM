@@ -12,8 +12,8 @@
  * call is a no-op.
  */
 
-#ifndef OPENGAM_SETTINGS_GAM_GLOBAL_MANAGER_H
-#define OPENGAM_SETTINGS_GAM_GLOBAL_MANAGER_H
+#ifndef OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
+#define OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
 
 #include "gam_settings.h"
 
@@ -65,4 +65,4 @@ private:
 
 } // namespace gam
 
-#endif /* OPENGAM_SETTINGS_GAM_GLOBAL_MANAGER_H */
+#endif /* OPENGAM_CORE_GAM_GLOBAL_MANAGER_H */
