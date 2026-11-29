@@ -10,6 +10,9 @@ opengam {
     global:
         gamModelGetVersion;
         gamInit;
+        gamDeinit;
+        gamGpuGetCount;
+        gamGpuGet;
     local:
         *;
 };

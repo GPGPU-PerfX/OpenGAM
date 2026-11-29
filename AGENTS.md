@@ -26,7 +26,8 @@ This file is the working guide for changes in this repository:
 - `src/util/settings/` — the internal process settings manager, part of util.
   - Built as the static library `libsettings.a` on top of `libutil.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
-- `src/core/` — internal process-level core types, including `GlobalManager`.
+- `src/core/` — internal process-level core types, including `GlobalManager`, `Gpu`, and
+  `GpuRegistry`.
   - Built as the static library `libcore.a` (the archive name follows the platform).
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -142,7 +143,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Extra arguments are passed through, so `./run_tests.sh --gtest_filter=ModelGetVersionTest.*`
   runs one module.
 - Util coverage lives in `UtilAlignTest`, `UtilLogTest`, and `UtilAssertTest`.
-- Init and settings coverage lives in `GamInitTest` and `SettingsLoadTest`.
+- Init, GPU, and settings coverage lives in `GamInitTest`, `GamGpuTest`, `GpuRegistryTest`,
+  and `SettingsLoadTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -180,13 +182,34 @@ The workflow:
   - `GAM_ERROR_DEINITIALIZED` is 4.
   - `GAM_ERROR_UNKNOWN` is 999.
 
-- The published entry points are `gamInit` and `gamModelGetVersion`.
+- The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
+  `gamGpuGetCount`, and `gamGpuGet`.
 
-- `gamInit(int flags)` loads process settings and applies the log destination.
+- `gamInit(int flags)` loads process settings, applies the log destination, and
+  registers one default software GPU.
   - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
-  - The call is idempotent: a second successful call does not reload settings.
+  - The call is idempotent: a second successful call does not reload settings or
+    create another GPU.
+  - After `gamDeinit`, `gamInit(0)` may be called again.
 
-- `gamModelGetVersion` stays callable without `gamInit`.
+- `gamDeinit(int flags)` destroys registered GPUs and tears down settings and
+  logging.
+  - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
+  - The call is idempotent: uninitialized or already deinitialized returns
+    `GAM_SUCCESS`.
+  - After deinit, APIs that require init return `GAM_ERROR_DEINITIALIZED`.
+
+- `GAMgpu` is an opaque integer handle for one physical GPU (one PCIe function).
+- `GAM_MAX_GPUS` is 16, the process-wide software cap on registered GPUs.
+
+- `gamGpuGetCount(int* count)` writes the number of registered physical GPUs.
+- `gamGpuGet(GAMgpu* gpu, int ordinal)` writes the handle for the GPU at
+  `ordinal`.
+  - Both require a prior successful `gamInit`.
+  - A null out-pointer, or an ordinal outside `0 .. count-1`, returns
+    `GAM_ERROR_INVALID_VALUE`.
+
+- `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
 - The current model version is 0.1, which is 10.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.

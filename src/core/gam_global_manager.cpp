@@ -40,6 +40,19 @@ void deinitAtUnload()
     }
 }
 
+// =====================================================================================================================
+void logInitRequiredError(GAMresult result)
+{
+    if (result == GAM_ERROR_DEINITIALIZED)
+    {
+        GAM_LOG_ERROR("the library has been deinitialized");
+    }
+    else
+    {
+        GAM_LOG_ERROR("the library is not initialized");
+    }
+}
+
 } // namespace
 
 // =====================================================================================================================
@@ -54,6 +67,9 @@ GlobalManager& GlobalManager::instance()
 GlobalManager::GlobalManager()
     : m_initialized(false)
     , m_atexitRegistered(false)
+    , m_deinitialized(false)
+    , m_settings()
+    , m_gpuRegistry()
 {
     pthread_mutex_init(&m_mutex, nullptr);
     std::memset(&m_settings, 0, sizeof(m_settings));
@@ -98,7 +114,17 @@ GAMresult GlobalManager::init()
         m_atexitRegistered = true;
     }
 
-    m_initialized = true;
+    if (m_gpuRegistry.create() == nullptr)
+    {
+        util::resetLogDestination();
+        std::memset(&m_settings, 0, sizeof(m_settings));
+        GAM_LOG_ERROR("could not create the default GPU; initialization was rolled back");
+        pthread_mutex_unlock(&m_mutex);
+        return GAM_ERROR_OUT_OF_MEMORY;
+    }
+
+    m_initialized   = true;
+    m_deinitialized = false;
     pthread_mutex_unlock(&m_mutex);
     return GAM_SUCCESS;
 }
@@ -113,14 +139,14 @@ void GlobalManager::deinit()
         return;
     }
 
-    // Future: retire and drain card and GPU instances, then destroy them. Those steps belong here so teardown of
-    // per-device state still runs while settings and logging are available.
+    // Destroy registered GPUs first, then release settings, then reset logging last.
+    m_gpuRegistry.destroyAll();
 
-    // Release process settings, then close or reset logging last so teardown can still be logged.
     std::memset(&m_settings, 0, sizeof(m_settings));
     util::resetLogDestination();
 
-    m_initialized = false;
+    m_initialized   = false;
+    m_deinitialized = true;
     pthread_mutex_unlock(&m_mutex);
 }
 
@@ -134,19 +160,73 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
     }
 
     pthread_mutex_lock(&m_mutex);
-    const bool ok = m_initialized;
-    if (ok)
+    const GAMresult initResult = checkInitializedLocked();
+    if (initResult == GAM_SUCCESS)
     {
         *pSettings = m_settings;
     }
     pthread_mutex_unlock(&m_mutex);
 
-    if (!ok)
+    if (initResult != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("the library is not initialized");
+        logInitRequiredError(initResult);
+        return false;
     }
 
-    return ok;
+    return true;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuGetCount(int* pCount) const
+{
+    pthread_mutex_lock(&m_mutex);
+    const GAMresult initResult = checkInitializedLocked();
+    if (initResult != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        logInitRequiredError(initResult);
+        return initResult;
+    }
+
+    *pCount = m_gpuRegistry.count();
+    pthread_mutex_unlock(&m_mutex);
+    return GAM_SUCCESS;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
+{
+    pthread_mutex_lock(&m_mutex);
+    const GAMresult initResult = checkInitializedLocked();
+    if (initResult != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        logInitRequiredError(initResult);
+        return initResult;
+    }
+
+    const Gpu* pFound = m_gpuRegistry.gpuAt(ordinal);
+    if (pFound == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("ordinal is out of range, got %d", ordinal);
+        return GAM_ERROR_INVALID_VALUE;
+    }
+
+    *pGpu = static_cast<GAMgpu>(pFound->ordinal());
+    pthread_mutex_unlock(&m_mutex);
+    return GAM_SUCCESS;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::checkInitializedLocked() const
+{
+    if (m_initialized)
+    {
+        return GAM_SUCCESS;
+    }
+
+    return m_deinitialized ? GAM_ERROR_DEINITIALIZED : GAM_ERROR_NOT_INITIALIZED;
 }
 
 } // namespace core

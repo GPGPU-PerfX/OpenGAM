@@ -15,10 +15,10 @@
  * All currently exported functions return a ::GAMresult and use the ::GAMAPI calling convention, as in `GAMresult
  * GAMAPI gamModelGetVersion(int* version)`.
  *
- * The currently published entry points are ::gamInit and ::gamModelGetVersion. Additional functions will be added to
- * this header without changing the meaning of existing symbols, result codes, or version encoding. New public functions
- * must also be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in
- * `opengam_typedefs.h`.
+ * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount, and
+ * ::gamGpuGet. Additional functions will be added to this header without changing the meaning of existing symbols,
+ * result codes, or version encoding. New public functions must also be added to `opengam.def`, to
+ * `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -95,25 +95,27 @@ typedef enum GAMresult_enum
 
     /**
      * One or more parameters are not within an acceptable range of values. This includes a required pointer that is
-     * null, and a non-zero flags value passed to ::gamInit.
+     * null, a non-zero flags value passed to ::gamInit or ::gamDeinit, and an out-of-range ordinal passed to
+     * ::gamGpuGet.
      */
     GAM_ERROR_INVALID_VALUE = 1,
 
     /**
-     * The call could not allocate the memory it needed. Reserved for entry points that allocate.
-     * The currently published functions do not return this code.
+     * The call could not allocate the memory it needed. ::gamInit returns this code when the default GPU cannot be
+     * created, and the library is left uninitialized.
      */
     GAM_ERROR_OUT_OF_MEMORY = 2,
 
     /**
-     * The library has not been initialized. Reserved for entry points that require a prior successful ::gamInit.
-     * ::gamModelGetVersion does not return this code.
+     * The library has not been initialized. Entry points that require a prior successful ::gamInit return this code
+     * when init has never succeeded in this process. ::gamModelGetVersion does not return this code.
      */
     GAM_ERROR_NOT_INITIALIZED = 3,
 
     /**
-     * The library has been deinitialized. Reserved for entry points that require a live initialized state after
-     * teardown. ::gamModelGetVersion does not return this code and remains callable.
+     * The library has been deinitialized. Entry points that require a live initialized state return this code after
+     * teardown, until a later successful ::gamInit. ::gamModelGetVersion does not return this code and remains
+     * callable.
      */
     GAM_ERROR_DEINITIALIZED = 4,
 
@@ -147,10 +149,11 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
 /**
  * @brief Initializes the OpenGAM library.
  *
- * Loads process settings and applies the log output destination. \p flags must be 0. Any other value returns
- * ::GAM_ERROR_INVALID_VALUE, including when the library is already initialized.
+ * Loads process settings, applies the log output destination, and registers one default software GPU. \p flags must be
+ * 0. Any other value returns ::GAM_ERROR_INVALID_VALUE, including when the library is already initialized.
  *
- * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings.
+ * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings or create
+ * another GPU. After ::gamDeinit, a later call with \p flags 0 starts a new initialized session.
  *
  * ::gamModelGetVersion does not require this call and remains usable before initialization and after teardown.
  *
@@ -159,9 +162,89 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
  * @return
  * ::GAM_SUCCESS,
  * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_OUT_OF_MEMORY,
  * ::GAM_ERROR_UNKNOWN
  */
 GAMresult GAMAPI gamInit(int flags);
+
+/**
+ * @brief Deinitializes the OpenGAM library.
+ *
+ * Destroys registered GPUs and tears down process settings and logging. \p flags must be 0. Any other value returns
+ * ::GAM_ERROR_INVALID_VALUE, including when the library is not initialized.
+ *
+ * The call is idempotent: if the library is uninitialized or already deinitialized, the function returns
+ * ::GAM_SUCCESS. After a successful deinit, entry points that require initialization return
+ * ::GAM_ERROR_DEINITIALIZED. A subsequent ::gamInit(0) is allowed and starts a new initialized session.
+ *
+ * ::gamModelGetVersion does not require initialization and remains usable after teardown.
+ *
+ * @param flags Must be 0.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE
+ */
+GAMresult GAMAPI gamDeinit(int flags);
+
+/**
+ * @defgroup GAM_GPU Physical GPU enumeration
+ *
+ * After a successful ::gamInit, the library registers one default software GPU. ::gamGpuGetCount and ::gamGpuGet
+ * enumerate physical GPUs. A ::GAMgpu handle identifies one physical GPU, corresponding to a single PCIe function, and
+ * must be treated as opaque.
+ *
+ * @{
+ */
+
+/**
+ * Maximum number of physical GPUs this process may register. This is an OpenGAM policy cap, not a PCIe protocol limit.
+ */
+#define GAM_MAX_GPUS 16
+
+/**
+ * @brief Opaque integer handle for one physical GPU.
+ *
+ * A physical GPU corresponds to a single PCIe function. Obtain a handle from ::gamGpuGet after a successful
+ * ::gamInit. Do not assume the value equals an ordinal or any other visible index.
+ */
+typedef int GAMgpu;
+
+/**
+ * @brief Returns the number of registered physical GPUs.
+ *
+ * Writes the number of physical GPUs into \p *count. A prior successful ::gamInit is required. A null \p count is
+ * rejected; on failure \p *count is not written.
+ *
+ * @param count Returns the number of registered GPUs. Must be non-null.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuGetCount(int* count);
+
+/**
+ * @brief Returns a handle for the physical GPU at \p ordinal.
+ *
+ * Writes a ::GAMgpu handle into \p *gpu. \p ordinal must be in the range 0 to count-1, where count is the value
+ * returned by ::gamGpuGetCount. A prior successful ::gamInit is required. A null \p gpu, or an out-of-range
+ * \p ordinal, returns ::GAM_ERROR_INVALID_VALUE. On failure \p *gpu is not written.
+ *
+ * @param gpu Returns the GPU handle. Must be non-null.
+ * @param ordinal Index of the GPU to return, in the range 0 to count-1.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal);
+
+/** @} */
 
 #if defined(__GNUC__) && defined(GAM_BUILD_LIBRARY)
 #pragma GCC visibility pop

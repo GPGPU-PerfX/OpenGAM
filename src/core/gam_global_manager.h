@@ -9,12 +9,14 @@
  *
  * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
  * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
- * call is a no-op.
+ * call is a no-op. The manager owns the process `GpuRegistry` and creates one default software GPU on a successful
+ * init.
  */
 
 #ifndef OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
 #define OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
 
+#include "gam_gpu_registry.h"
 #include "gam_settings.h"
 
 #include <opengam.h>
@@ -32,14 +34,20 @@ public:
     // Return the process singleton, creating it on first use.
     static GlobalManager& instance();
 
-    // Load settings, apply the log destination, and mark the library initialized.
+    // Load settings, create the default GPU, and mark the library initialized.
     GAMresult init();
 
-    // Tear down the library. Safe to call when uninitialized.
+    // Tear down registered GPUs, settings, and logging. Safe to call when uninitialized.
     void deinit();
 
     // Copy the settings from the last successful init into pSettings.
     bool tryGetSettings(util::settings::Settings* pSettings) const;
+
+    // Write the number of registered GPUs into *pCount. Requires initialization.
+    GAMresult gpuGetCount(int* pCount) const;
+
+    // Write the handle for the GPU at enumeration index ordinal into *pGpu. Requires initialization.
+    GAMresult gpuGet(GAMgpu* pGpu, int ordinal) const;
 
 private:
     // Construct an uninitialized manager and initialize the mutex.
@@ -54,6 +62,9 @@ private:
     // Not assignable.
     GlobalManager& operator=(const GlobalManager&) = delete;
 
+    // Return GAM_SUCCESS when initialized, or the matching not-initialized error. Caller holds m_mutex.
+    GAMresult checkInitializedLocked() const;
+
     // Serializes init, deinit, and settings snapshots.
     mutable pthread_mutex_t m_mutex;
 
@@ -63,8 +74,14 @@ private:
     // True after process-exit teardown has been registered with atexit.
     bool m_atexitRegistered;
 
+    // True after a successful deinit, until the next successful init.
+    bool m_deinitialized;
+
     // Settings loaded by the last successful init.
     util::settings::Settings m_settings;
+
+    // Process registry of physical GPUs, owned by this manager.
+    GpuRegistry m_gpuRegistry;
 };
 
 } // namespace core

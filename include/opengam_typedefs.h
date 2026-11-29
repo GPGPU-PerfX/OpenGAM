@@ -55,9 +55,53 @@ typedef GAMresult GAMAPI (*PFN_gamModelGetVersion_v10)(int* version);
  * @brief Function pointer for ::gamInit, introduced in OpenGAM 0.1.
  *
  * The pointed-to function has the same contract as the declaration in `opengam.h`: \p flags must be 0, a successful
- * call is idempotent, and the function returns ::GAM_SUCCESS, ::GAM_ERROR_INVALID_VALUE, or ::GAM_ERROR_UNKNOWN.
+ * call is idempotent, and the function returns ::GAM_SUCCESS, ::GAM_ERROR_INVALID_VALUE, ::GAM_ERROR_OUT_OF_MEMORY, or
+ * ::GAM_ERROR_UNKNOWN.
  */
 typedef GAMresult GAMAPI (*PFN_gamInit_v10)(int flags);
+
+/**
+ * @def PFN_gamDeinit
+ * @brief Latest function-pointer type for ::gamDeinit.
+ */
+#define PFN_gamDeinit PFN_gamDeinit_v10
+
+/**
+ * @brief Function pointer for ::gamDeinit, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: \p flags must be 0, a successful
+ * call is idempotent, and the function returns ::GAM_SUCCESS or ::GAM_ERROR_INVALID_VALUE.
+ */
+typedef GAMresult GAMAPI (*PFN_gamDeinit_v10)(int flags);
+
+/**
+ * @def PFN_gamGpuGetCount
+ * @brief Latest function-pointer type for ::gamGpuGetCount.
+ */
+#define PFN_gamGpuGetCount PFN_gamGpuGetCount_v10
+
+/**
+ * @brief Function pointer for ::gamGpuGetCount, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it writes the registered GPU count
+ * to `*count` after a successful ::gamInit, and returns ::GAM_ERROR_INVALID_VALUE when \p count is null.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuGetCount_v10)(int* count);
+
+/**
+ * @def PFN_gamGpuGet
+ * @brief Latest function-pointer type for ::gamGpuGet.
+ */
+#define PFN_gamGpuGet PFN_gamGpuGet_v10
+
+/**
+ * @brief Function pointer for ::gamGpuGet, introduced in OpenGAM 0.1.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it writes a ::GAMgpu handle to
+ * `*gpu` for a valid \p ordinal after a successful ::gamInit, and returns ::GAM_ERROR_INVALID_VALUE when \p gpu is
+ * null or \p ordinal is out of range.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuGet_v10)(GAMgpu* gpu, int ordinal);
 
 #ifdef __cplusplus
 }
