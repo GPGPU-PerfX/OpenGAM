@@ -178,6 +178,11 @@ void CmdProcessor::destroyAllContexts()
         if (m_pContexts[i] != nullptr)
         {
             const int asid = m_pContexts[i]->getAsid();
+            if ((m_pGmmu != nullptr) && (asid >= 0) && (asid < gmmu::kAsidCount))
+            {
+                m_pGmmu->invalidateAsid(asid);
+            }
+
             delete m_pContexts[i];
             m_pContexts[i] = nullptr;
             --m_contextCount;
@@ -247,6 +252,16 @@ GAMresult CmdProcessor::destroyContext(Context* pContext)
     }
 
     const int asid = pContext->getAsid();
+    if ((m_pGmmu != nullptr) && (asid >= 0) && (asid < gmmu::kAsidCount))
+    {
+        result = m_pGmmu->invalidateAsid(asid);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to destroy context, result=%d", result);
+            return result;
+        }
+    }
+
     delete pContext;
     m_pContexts[index] = nullptr;
     --m_contextCount;

@@ -132,6 +132,59 @@ GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va,
     return GAM_ERROR_UNKNOWN;
 }
 
+// Return the physical address of the leaf PTE for va in asid. This is a test helper, not a GMMU
+// hardware interface.
+GAMresult leafEntryPhysAddr(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va, std::uint64_t* pEntryPhysAddr)
+{
+    if ((pGmmu == nullptr) || (pEntryPhysAddr == nullptr) || (!gam::gmmu::isVirtualAddressInRange(va)))
+    {
+        return GAM_ERROR_INVALID_VALUE;
+    }
+
+    const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->getAddressSpace(asid);
+    if ((pAddressSpace == nullptr) || (!pAddressSpace->hasPageTableRoot()))
+    {
+        return GAM_ERROR_INVALID_VALUE;
+    }
+
+    std::uint64_t tablePhysAddr = pAddressSpace->pageTableRoot();
+    std::uint64_t entryPhysAddr = 0;
+    for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
+    {
+        entryPhysAddr = tablePhysAddr + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(va, level)) *
+                                         gam::gmmu::kPageTableEntrySize);
+        if (level == (gam::gmmu::kPageTableLevelCount - 1))
+        {
+            *pEntryPhysAddr = entryPhysAddr;
+            return GAM_SUCCESS;
+        }
+
+        std::uint64_t   entry = 0;
+        const GAMresult read  = pGmmu->readTableEntry(entryPhysAddr, &entry);
+        if ((read != GAM_SUCCESS) || (!gam::gmmu::pageTableEntryIsValid(entry)))
+        {
+            return GAM_ERROR_INVALID_VALUE;
+        }
+
+        tablePhysAddr = gam::gmmu::pageTableEntryAddress(entry);
+    }
+
+    return GAM_ERROR_UNKNOWN;
+}
+
+// Overwrite the leaf PTE for va in asid. This does not invalidate the TLB.
+GAMresult writeLeaf(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va, std::uint64_t physAddr)
+{
+    std::uint64_t   entryPhysAddr = 0;
+    const GAMresult result        = leafEntryPhysAddr(pGmmu, asid, va, &entryPhysAddr);
+    if (result != GAM_SUCCESS)
+    {
+        return result;
+    }
+
+    return pGmmu->writeTableEntry(entryPhysAddr, gam::gmmu::makePageTableEntry(physAddr));
+}
+
 } // namespace
 
 class GamGmmuTest : public ::testing::Test
@@ -377,6 +430,7 @@ TEST_F(GamGmmuWalkTest, InvalidOrMissingPteFailsTranslate)
     }
 
     ASSERT_EQ(m_pGmmu->writeTableEntry(entryPhysAddr, 0), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->invalidatePage(4, va), GAM_SUCCESS);
     EXPECT_EQ(m_pGmmu->translate(4, va, &physAddr), GAM_ERROR_INVALID_VALUE);
 
     const std::uint64_t missingVa = va + gam::gmmu::kPageSize;
@@ -430,6 +484,283 @@ TEST_F(GamGmmuWalkTest, SequentialTablePagesStartAtZero)
         ASSERT_EQ(m_pGmmu->allocateTablePage(&pages[i]), GAM_SUCCESS);
         EXPECT_EQ(pages[i], static_cast<std::uint64_t>(i) * gam::gmmu::kPageSize);
     }
+}
+
+class GamGmmuTlbTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+                  GAM_SUCCESS);
+        ASSERT_NE(m_pDeviceMemory, nullptr);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
+        ASSERT_NE(m_pGmmu, nullptr);
+    }
+
+    void TearDown() override
+    {
+        delete m_pGmmu;
+        m_pGmmu = nullptr;
+        delete m_pDeviceMemory;
+        m_pDeviceMemory = nullptr;
+    }
+
+    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
+};
+
+TEST_F(GamGmmuTlbTest, HitReturnsCachedTranslationWithoutInvalidate)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 16);
+    ASSERT_EQ(m_pGmmu->translate(0, page + 32, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 32);
+
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 3 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 16);
+    ASSERT_EQ(m_pGmmu->translate(0, page + 48, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 48);
+}
+
+TEST_F(GamGmmuTlbTest, InvalidatePageThenTranslateSeesUpdatedLeaf)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 16);
+
+    ASSERT_EQ(m_pGmmu->invalidatePage(0, page + 16), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 5 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (5 * page) + 16);
+
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 6 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page + 32, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (5 * page) + 32);
+}
+
+TEST_F(GamGmmuTlbTest, InvalidateAsidDoesNotDropOtherAsidHits)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, 1, page, 7 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+    ASSERT_EQ(m_pGmmu->translate(1, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 7 * page);
+
+    ASSERT_EQ(m_pGmmu->invalidateAsid(0), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 3 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 1, page, 9 * page), GAM_SUCCESS);
+
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 3 * page);
+    ASSERT_EQ(m_pGmmu->translate(1, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 7 * page);
+}
+
+TEST_F(GamGmmuTlbTest, InvalidatePageAffectsOnlyThatPage)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, 2 * page, 3 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+    ASSERT_EQ(m_pGmmu->translate(0, 2 * page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 3 * page);
+
+    ASSERT_EQ(m_pGmmu->invalidatePage(0, page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 8 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, 2 * page, 9 * page), GAM_SUCCESS);
+
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 8 * page);
+    ASSERT_EQ(m_pGmmu->translate(0, 2 * page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 3 * page);
+}
+
+TEST_F(GamGmmuTlbTest, InvalidateAsidForcesBothPagesToRewalk)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, 2 * page, 3 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, 2 * page, &physAddr), GAM_SUCCESS);
+
+    ASSERT_EQ(m_pGmmu->invalidateAsid(0), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 8 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, 2 * page, 9 * page), GAM_SUCCESS);
+
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 8 * page);
+    ASSERT_EQ(m_pGmmu->translate(0, 2 * page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 9 * page);
+}
+
+TEST_F(GamGmmuTlbTest, DeviceMemoryWriteDoesNotInvalidateTlb)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 16);
+
+    std::uint64_t entryPhysAddr = 0;
+    ASSERT_EQ(leafEntryPhysAddr(m_pGmmu, 0, page, &entryPhysAddr), GAM_SUCCESS);
+    const std::uint64_t newEntry = gam::gmmu::makePageTableEntry(4 * page);
+    ASSERT_EQ(m_pDeviceMemory->write(entryPhysAddr, &newEntry, sizeof(newEntry)), GAM_SUCCESS);
+
+    ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 16);
+}
+
+TEST_F(GamGmmuTlbTest, InvalidateAllAsidsClearsTlbAndKeepsRoots)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+
+    const std::uint64_t root = m_pGmmu->getAddressSpace(0)->pageTableRoot();
+    m_pGmmu->invalidateAllAsids();
+    EXPECT_TRUE(m_pGmmu->getAddressSpace(0)->hasPageTableRoot());
+    EXPECT_EQ(m_pGmmu->getAddressSpace(0)->pageTableRoot(), root);
+
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 5 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 5 * page);
+}
+
+TEST_F(GamGmmuTlbTest, ResetClearsTlbAndRoots)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+
+    m_pGmmu->reset();
+    EXPECT_FALSE(m_pGmmu->getAddressSpace(0)->hasPageTableRoot());
+    EXPECT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamGmmuTlbTest, FifoEvictionWalksTheEvictedPageAndHitsAResidentPage)
+{
+    const std::uint64_t page           = gam::gmmu::kPageSize;
+    const std::uint64_t pageNumbers[5] = {0, 8, 16, 24, 32};
+    for (int i = 0; i < 5; ++i)
+    {
+        const std::uint64_t va   = pageNumbers[i] * page;
+        const std::uint64_t leaf = (64 + static_cast<std::uint64_t>(i)) * page;
+        ASSERT_EQ(installTranslation(m_pGmmu, 0, va, leaf), GAM_SUCCESS) << "i=" << i;
+        std::uint64_t physAddr = 0;
+        ASSERT_EQ(m_pGmmu->translate(0, va, &physAddr), GAM_SUCCESS) << "i=" << i;
+        EXPECT_EQ(physAddr, leaf) << "i=" << i;
+    }
+
+    // Change both leaves first. Translate the still-resident page before the
+    // evicted page; a successful walk of the evicted page would fill the TLB
+    // and evict the next FIFO victim.
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, 0, 200 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, 8 * page, 201 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, 8 * page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 65 * page);
+    ASSERT_EQ(m_pGmmu->translate(0, 0, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 200 * page);
+}
+
+TEST_F(GamGmmuTlbTest, SetPageTableRootInvalidatesEvenWhenRootIsUnchanged)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+
+    const std::uint64_t root = m_pGmmu->getAddressSpace(0)->pageTableRoot();
+    ASSERT_EQ(m_pGmmu->setPageTableRoot(0, root), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 5 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 5 * page);
+}
+
+TEST_F(GamGmmuTlbTest, SetPageTableRootToANewRootDropsTheCachedTranslation)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+
+    std::uint64_t newRoot = 0;
+    ASSERT_EQ(m_pGmmu->allocateTablePage(&newRoot), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->setPageTableRoot(0, newRoot), GAM_SUCCESS);
+    EXPECT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_ERROR_INVALID_VALUE);
+
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 9 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 9 * page);
+}
+
+TEST_F(GamGmmuTlbTest, FailedSetPageTableRootDoesNotTouchTheTlb)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+
+    const std::uint64_t root = m_pGmmu->getAddressSpace(0)->pageTableRoot();
+    EXPECT_EQ(m_pGmmu->setPageTableRoot(0, root + 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->getAddressSpace(0)->pageTableRoot(), root);
+
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 5 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+}
+
+TEST_F(GamGmmuTlbTest, InvalidateRejectsBadAsidAndVaAbove48Bits)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, 0, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+
+    EXPECT_EQ(m_pGmmu->invalidateAsid(-1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->invalidateAsid(gam::gmmu::kAsidCount), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->invalidatePage(-1, page), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->invalidatePage(gam::gmmu::kAsidCount, page), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->invalidatePage(0, 1ULL << 48), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->invalidatePage(0, page | (1ULL << 48)), GAM_ERROR_INVALID_VALUE);
+
+    ASSERT_EQ(m_pGmmu->invalidatePage(0, 3 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 5 * page), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
 }
 
 TEST(GamGmmuCreateTest, RejectsNullOutPointerAndSecondCreateOnGpu)

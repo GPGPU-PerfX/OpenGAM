@@ -56,11 +56,16 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/gmmu/` — internal GPU Memory Management Unit types, including
-  `gam::gmmu::Gmmu` and `gam::gmmu::AddressSpace`.
+  `gam::gmmu::Gmmu`, `gam::gmmu::AddressSpace`, and `gam::gmmu::Tlb`.
   - The GMMU is a page-table walker. It owns 16 internal address spaces
     (ASIDs 0 through 15) and holds a non-owning pointer to the GPU's device
     memory. The walker reads page-table entries from that memory by physical
     address.
+  - Each GMMU owns one shared ASID-tagged TLB. A TLB hit returns the cached
+    leaf page plus the page offset. A miss walks the page tables and fills
+    the TLB on success. The TLB is not coherent with device-memory
+    page-table writes. After a page-table change, software must invalidate,
+    or a later translate may return a stale translation.
   - Built as the static library `libgmmu.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -208,8 +213,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Init, GPU, settings, and topology coverage lives in `GamInitTest`, `GamGpuTest`,
   `GamGpuRegistryTest`, `GamUtilSettingsLoadTest`, `GamTopologyTest`, `GamGpuTopologyTest`,
   `GamGpuRegistryTopologyTest`, and `GamGpcTpcCreateTest`.
-- GMMU coverage lives in `GamGmmuTest`, `GamGmmuWalkTest`, `GamGmmuCreateTest`,
-  and `GamGpuRegistryGmmuTest`.
+- GMMU coverage lives in `GamGmmuTest`, `GamGmmuWalkTest`, `GamGmmuTlbTest`,
+  `GamTlbTest`, `GamGmmuCreateTest`, and `GamGpuRegistryGmmuTest`.
 - Device-memory coverage lives in `GamDeviceMemoryTest`,
   `GamDeviceMemoryCreateTest`, and `GamGpuDeviceMemoryTest`.
 - Command-processor coverage lives in `GamCmdProcessorTest`,
@@ -306,19 +311,20 @@ The workflow:
 
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first resets the
   command processor, which destroys all channels and contexts and releases
-  ASID assignments, then clears programmed GMMU page-table roots, then resets
-  device memory (releases touched pages and frees all heap allocations), and
-  then walks the GPC, TPC, and SM tree, calling `reset()` on each node. It
-  does not destroy or rebuild the tree, the device memory, the command
-  processor, the GMMU, or the 16 address-space objects, and it does not
-  change the device-memory size or topology counts. The object and handle
-  remain valid. Handle value 0, a handle that was never issued, or a handle
-  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. Translation
-  state is internal and is cleared by reset. Context, channel, and
-  device-memory contents are also internal and are cleared by reset. A valid
-  handle currently returns `GAM_SUCCESS`. TODO: Drain and free GPU-owned work
-  through this entry point when the GPU model owns outstanding work. This
-  call is not a substitute for `gamGpuDestroy` or `gamDeinit`.
+  ASID assignments, then clears the GMMU TLB and programmed page-table roots,
+  then resets device memory (releases touched pages and frees all heap
+  allocations), and then walks the GPC, TPC, and SM tree, calling `reset()`
+  on each node. It does not destroy or rebuild the tree, the device memory,
+  the command processor, the GMMU, or the 16 address-space objects, and it
+  does not change the device-memory size or topology counts. The object and
+  handle remain valid. Handle value 0, a handle that was never issued, or a
+  handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`.
+  Translation state, including TLB contents, is internal and is cleared by
+  reset. Context, channel, and device-memory contents are also internal and
+  are cleared by reset. A valid handle currently returns `GAM_SUCCESS`.
+  TODO: Drain and free GPU-owned work through this entry point when the GPU
+  model owns outstanding work. This call is not a substitute for
+  `gamGpuDestroy` or `gamDeinit`.
 
 - `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
   `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
@@ -356,14 +362,33 @@ The workflow:
   - The size is read from process settings when a GPU is created and is fixed
     for that GPU's device memory.
 - OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, ASID,
-  command-processor, context, channel, or device-memory handles, and it does
-  not provide a public map or unmap ABI.
+  TLB, command-processor, context, channel, or device-memory handles, and it
+  does not provide a public map, unmap, or TLB invalidate ABI.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
 - `gamGpuCreate` also creates one device-memory object, one GMMU under the
   GPU, and one command processor. The GMMU is a page-table walker and owns 16
   internal address spaces, ASIDs 0 through 15. All 16 are equivalent walked
-  spaces.
+  spaces. Each GMMU also owns one shared ASID-tagged TLB. The TLB is tagged
+  by `(ASID, virtual page)`. It has 8 sets and 4 ways. The set index is
+  virtual address bits 14:12. These capacities are internal constants, not
+  process settings, and are not declared in `include/opengam.h`. A hit
+  returns the cached leaf physical page plus the page offset. A miss walks
+  the page tables and, on success, fills the TLB. Replacement in a full set
+  is deterministic FIFO per set. A hit does not update replacement state. A
+  fill of an existing `(ASID, virtual page)` updates the leaf physical page
+  in place and does not update replacement state.
+- The TLB is not coherent with device-memory page-table writes. After a
+  page-table change made through `writeTableEntry` or a direct device-memory
+  write, software must invalidate, or a later translate may return a stale
+  translation. A successful `setPageTableRoot` invalidates that ASID in the
+  TLB, even when the new root equals the old root. Destroying a context
+  invalidates that ASID and leaves the programmed root in place. Destroying
+  a channel does not invalidate. `invalidateAllAsids` clears every TLB
+  entry for every ASID and leaves programmed roots and device memory
+  unchanged. It is a full TLB shootdown, not a GPU reset. These invalidate
+  operations are internal. OpenGAM does not expose a public TLB handle or
+  public invalidate entry points.
 - The command processor binds a context to one free ASID and that ASID's
   address space. A channel is created under a context and inherits that
   context's ASID. Multiple channels may share one context. Translation for a
@@ -399,12 +424,13 @@ The workflow:
   the GMMU, and the device memory with the GPU.
 - `gamGpuReset` first calls `reset()` on the command processor, then on the
   GMMU, then on device memory, and then on each GPC, TPC, and SM. The
-  command-processor reset destroys all channels and contexts and releases
-  ASID assignments. The GMMU reset clears programmed page-table roots. The
-  device-memory reset releases touched pages and frees all heap allocations.
-  Reset does not destroy or rebuild the tree, the device memory, the command
-  processor, the GMMU, or the 16 address-space objects, and it does not
-  change the device-memory size or topology counts.
+  command-processor reset destroys all channels and contexts, releases ASID
+  assignments, and invalidates each released ASID in the TLB. The GMMU reset
+  clears the TLB and programmed page-table roots. The device-memory reset
+  releases touched pages and frees all heap allocations. Reset does not
+  destroy or rebuild the tree, the device memory, the command processor, the
+  GMMU, or the 16 address-space objects, and it does not change the
+  device-memory size or topology counts.
 
 When adding a new public function, do all of the following in the same change:
 

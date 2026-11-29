@@ -94,6 +94,7 @@ add_executable(gamUnittests
     tests/gam_settings_test.cpp
     tests/gam_topology_test.cpp
     tests/gam_gmmu_test.cpp
+    tests/gam_tlb_test.cpp
     tests/gam_cmd_processor_test.cpp
     tests/gam_device_memory_test.cpp
 )
