@@ -8,8 +8,8 @@
  * @brief Internal representation of one physical software GPU.
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
- * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree and one GMMU with 16
- * address spaces. It does not model BAR MMIO or execute work.
+ * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one GMMU with 16
+ * address spaces, and one command processor. It does not model BAR MMIO or execute work.
  *
  * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
  */
@@ -17,6 +17,7 @@
 #ifndef OPENGAM_CORE_GAM_GPU_H
 #define OPENGAM_CORE_GAM_GPU_H
 
+#include "gam_cmd_processor.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
 
@@ -40,7 +41,7 @@ public:
     // Construct a software GPU with a stable ordinal, an issued handle, and the given PCI identity fields.
     Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
 
-    // Destroy the GMMU and the GPC, TPC, and SM tree owned by this GPU.
+    // Destroy the command processor, the GMMU, and the GPC, TPC, and SM tree owned by this GPU.
     ~Gpu();
 
     // Not copyable.
@@ -88,7 +89,17 @@ public:
     // Return the mutable GMMU owned by this GPU, or null if none has been created.
     gmmu::Gmmu* getGmmu();
 
-    // Reset GMMU translation state and walk owned GPCs. The object, handle, topology, and GMMU remain valid.
+    // Create the command processor bound to this GPU's GMMU. On failure, leave this GPU with no command processor.
+    GAMresult createCmdProcessor();
+
+    // Return the command processor owned by this GPU, or null if none has been created.
+    const cp::CmdProcessor* getCmdProcessor() const;
+
+    // Return the mutable command processor owned by this GPU, or null if none has been created.
+    cp::CmdProcessor* getCmdProcessor();
+
+    // Reset the command processor, GMMU translation state, and walk owned GPCs. The object, handle, topology,
+    // command processor, and GMMU remain valid.
     void reset();
 
 private:
@@ -97,6 +108,9 @@ private:
 
     // Destroy the owned GMMU.
     void destroyGmmu();
+
+    // Destroy the owned command processor.
+    void destroyCmdProcessor();
 
     // Stable ordinal assigned by the registry for the lifetime of this GPU.
     int m_ordinal;
@@ -127,6 +141,9 @@ private:
 
     // Owned GMMU, or null when this GPU has no GMMU.
     gmmu::Gmmu* m_pGmmu;
+
+    // Owned command processor, or null when this GPU has no command processor.
+    cp::CmdProcessor* m_pCmdProcessor;
 };
 
 } // namespace core
