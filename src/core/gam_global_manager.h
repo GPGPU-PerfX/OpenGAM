@@ -29,39 +29,41 @@ namespace core
 class GlobalManager
 {
 public:
+    // Return the process singleton, creating it on first use.
     static GlobalManager& instance();
 
-    /**
-     * Load settings, apply the log destination, register process-exit teardown, and mark the library initialized.
-     * The call is thread-safe and idempotent: a second successful call does not reload settings.
-     *
-     * @return ::GAM_SUCCESS, or ::GAM_ERROR_UNKNOWN if process-exit teardown cannot be registered.
-     */
+    // Load settings, apply the log destination, and mark the library initialized.
     GAMresult init();
 
-    /**
-     * Tear down the library. Safe to call when uninitialized. The mutex is held for the whole teardown so a concurrent
-     * init cannot interleave with it.
-     */
+    // Tear down the library. Safe to call when uninitialized.
     void deinit();
 
-    /**
-     * Copy the settings loaded by the last successful init into @p pSettings.
-     *
-     * @return false if @p pSettings is null or the library is not initialized.
-     */
+    // Copy the settings from the last successful init into pSettings.
     bool tryGetSettings(util::settings::Settings* pSettings) const;
 
 private:
+    // Construct an uninitialized manager and initialize the mutex.
     GlobalManager();
+
+    // Tear down if still initialized, then clear the process pointer.
     ~GlobalManager();
 
-    GlobalManager(const GlobalManager&)            = delete;
+    // Not copyable.
+    GlobalManager(const GlobalManager&) = delete;
+
+    // Not assignable.
     GlobalManager& operator=(const GlobalManager&) = delete;
 
-    mutable pthread_mutex_t  m_mutex;
-    bool                     m_initialized;
-    bool                     m_atexitRegistered;
+    // Serializes init, deinit, and settings snapshots.
+    mutable pthread_mutex_t m_mutex;
+
+    // True after a successful init, until deinit.
+    bool m_initialized;
+
+    // True after process-exit teardown has been registered with atexit.
+    bool m_atexitRegistered;
+
+    // Settings loaded by the last successful init.
     util::settings::Settings m_settings;
 };
 

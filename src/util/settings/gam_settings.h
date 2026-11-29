@@ -49,16 +49,28 @@ enum class Source
  */
 struct Settings
 {
-    char   configDir[PATH_MAX];
+    // Config directory used to discover the settings file.
+    char configDir[PATH_MAX];
+
+    // Origin of configDir.
     Source configDirSource;
 
-    char   settingsFile[PATH_MAX];
+    // Explicit settings file path, or empty if none was selected.
+    char settingsFile[PATH_MAX];
+
+    // Origin of settingsFile.
     Source settingsFileSource;
 
-    bool   dumpSettings;
+    // When true, the effective settings are written to the logger at init.
+    bool dumpSettings;
+
+    // Origin of dumpSettings.
     Source dumpSettingsSource;
 
-    char   logFile[PATH_MAX];
+    // Log destination: stderr, stdout, a path, or empty for both stderr and stdout.
+    char logFile[PATH_MAX];
+
+    // Origin of logFile.
     Source logFileSource;
 };
 

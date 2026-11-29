@@ -264,6 +264,15 @@ root.
 - Pointer stars attach to the type, as in `void*` and `int*`.
 - Do not format files under `third_party/`.
 
+In first-party C++ class and struct declarations:
+
+- Every member variable has exactly one clear comment line immediately above the
+  declaration, then a blank line after the declaration.
+- Every member-function declaration is documented the same way: one clear comment
+  line immediately above the declaration, then a blank line after it.
+- Those comments are English and factual. Do not put the comment on the same line
+  as the declaration.
+
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.
 
