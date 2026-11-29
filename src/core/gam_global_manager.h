@@ -58,6 +58,13 @@ public:
     GAMresult gpuReset(GAMgpu gpu);
 
 private:
+    enum class InitStatus
+    {
+        NotInitialized = 0,
+        Initialized,
+        Deinitialized
+    };
+
     // Construct an uninitialized manager and initialize the mutex.
     GlobalManager();
 
@@ -76,14 +83,11 @@ private:
     // Serializes init, deinit, and settings snapshots.
     mutable pthread_mutex_t m_mutex;
 
-    // True after a successful init, until deinit.
-    bool m_initialized;
+    // Current library initialization state.
+    InitStatus m_initStatus;
 
     // True after process-exit teardown has been registered with atexit.
     bool m_atexitRegistered;
-
-    // True after a successful deinit, until the next successful init.
-    bool m_deinitialized;
 
     // Settings loaded by the last successful init.
     util::settings::Settings m_settings;

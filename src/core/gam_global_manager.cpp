@@ -52,9 +52,8 @@ GlobalManager& GlobalManager::instance()
 
 // =====================================================================================================================
 GlobalManager::GlobalManager()
-    : m_initialized(false)
+    : m_initStatus(InitStatus::NotInitialized)
     , m_atexitRegistered(false)
-    , m_deinitialized(false)
     , m_settings()
     , m_gpuRegistry()
 {
@@ -73,7 +72,7 @@ GlobalManager::~GlobalManager()
 GAMresult GlobalManager::init()
 {
     pthread_mutex_lock(&m_mutex);
-    if (m_initialized)
+    if (m_initStatus == InitStatus::Initialized)
     {
         pthread_mutex_unlock(&m_mutex);
         return GAM_SUCCESS;
@@ -101,8 +100,7 @@ GAMresult GlobalManager::init()
         m_atexitRegistered = true;
     }
 
-    m_initialized   = true;
-    m_deinitialized = false;
+    m_initStatus = InitStatus::Initialized;
     pthread_mutex_unlock(&m_mutex);
     return GAM_SUCCESS;
 }
@@ -111,7 +109,7 @@ GAMresult GlobalManager::init()
 void GlobalManager::deinit()
 {
     pthread_mutex_lock(&m_mutex);
-    if (!m_initialized)
+    if (m_initStatus != InitStatus::Initialized)
     {
         pthread_mutex_unlock(&m_mutex);
         return;
@@ -123,8 +121,7 @@ void GlobalManager::deinit()
     std::memset(&m_settings, 0, sizeof(m_settings));
     util::resetLogDestination();
 
-    m_initialized   = false;
-    m_deinitialized = true;
+    m_initStatus = InitStatus::Deinitialized;
     pthread_mutex_unlock(&m_mutex);
 }
 
@@ -280,15 +277,19 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
 // =====================================================================================================================
 GAMresult GlobalManager::checkInitializedLocked() const
 {
-    if (m_initialized)
+    switch (m_initStatus)
     {
+    case InitStatus::Initialized: {
         return GAM_SUCCESS;
     }
-
-    if (m_deinitialized)
-    {
+    case InitStatus::Deinitialized: {
         GAM_LOG_ERROR("the library has been deinitialized");
         return GAM_ERROR_DEINITIALIZED;
+    }
+    case InitStatus::NotInitialized: {
+        GAM_LOG_ERROR("the library is not initialized");
+        return GAM_ERROR_NOT_INITIALIZED;
+    }
     }
 
     GAM_LOG_ERROR("the library is not initialized");
