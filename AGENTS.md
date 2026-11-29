@@ -23,16 +23,19 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+- `src/util/settings/` — the internal process settings manager, part of util.
+  - Built as the static library `libsettings.a` on top of `libutil.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
 - `src/core/` — internal process-level core types, including `GlobalManager`.
   - Built as the static library `libcore.a` (the archive name follows the platform).
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-- `src/settings/` — internal process settings manager.
-  - Built as the static library `libsettings.a` (the archive name follows the platform).
-  - Linked privately into `libopengam` and into `gamUnittests`.
-  - Headers are not installed.
-  - Symbols are not exported from the shared library.
+- Internal C++ namespaces mirror the directory layout:
+  - `gam::util` in `src/util/`.
+  - `gam::util::settings` in `src/util/settings/`.
+  - `gam::core` in `src/core/`.
+  - Each future hardware block gets its own namespace and directory.
 - `opengam.def` — the public export list on Linux (GNU version script).
 - `opengam_macos.exports` — the public export list on macOS (ld64 exported-symbols list).
   Names use the leading underscore the Mach-O linker expects.
@@ -42,8 +45,8 @@ This file is the working guide for changes in this repository:
     `opengam_typedefs.h`).
   - Internal util tests include the headers under `src/util/` and call that library
     directly.
-  - Internal settings tests include the headers under `src/settings/` and call that library
-    directly.
+  - Internal settings tests include the headers under `src/util/settings/` and call that
+    library directly.
   - Tests that use process-level core types include the headers under `src/core/`.
 - `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
 
@@ -51,7 +54,7 @@ This file is the working guide for changes in this repository:
   `libopengam.dylib` on macOS.
   - Linux and macOS are the only supported platforms for now.
   - `src/util/CMakeLists.txt` builds the internal `util` static library.
-  - `src/settings/CMakeLists.txt` builds the internal `settings` static library.
+  - `src/util/settings/CMakeLists.txt` builds the internal `settings` static library.
   - `src/core/CMakeLists.txt` builds the internal `core` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.

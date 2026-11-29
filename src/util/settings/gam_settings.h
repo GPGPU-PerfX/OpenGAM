@@ -12,13 +12,15 @@
  * variable. A missing configuration file is not an error. Unknown keys and invalid values are reported and skipped.
  */
 
-#ifndef OPENGAM_SETTINGS_GAM_SETTINGS_H
-#define OPENGAM_SETTINGS_GAM_SETTINGS_H
+#ifndef OPENGAM_UTIL_SETTINGS_GAM_SETTINGS_H
+#define OPENGAM_UTIL_SETTINGS_GAM_SETTINGS_H
 
 #include <cstddef>
 #include <limits.h>
 
 namespace gam
+{
+namespace util
 {
 namespace settings
 {
@@ -72,11 +74,12 @@ void load(Settings* pSettings);
 void dumpEffective(const Settings& settings);
 
 /**
- * Source of the string returned by ::gam::settings::sourceName, for tests and dump output.
+ * Source of the string returned by ::gam::util::settings::sourceName, for tests and dump output.
  */
 const char* sourceName(Source source);
 
 } // namespace settings
+} // namespace util
 } // namespace gam
 
-#endif /* OPENGAM_SETTINGS_GAM_SETTINGS_H */
+#endif /* OPENGAM_UTIL_SETTINGS_GAM_SETTINGS_H */

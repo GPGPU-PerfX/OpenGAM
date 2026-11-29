@@ -23,7 +23,6 @@ endif()
 
 # Internal static libraries. Not installed and not part of the public C ABI.
 add_subdirectory(src/util)
-add_subdirectory(src/settings)
 add_subdirectory(src/core)
 
 add_library(opengam SHARED src/opengam.cpp)

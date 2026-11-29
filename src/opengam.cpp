@@ -32,5 +32,5 @@ extern "C" GAMresult GAMAPI gamInit(int flags)
         return GAM_ERROR_INVALID_VALUE;
     }
 
-    return gam::GlobalManager::instance().init();
+    return gam::core::GlobalManager::instance().init();
 }

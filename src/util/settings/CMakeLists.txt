@@ -1,8 +1,10 @@
 # Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
 # SPDX-License-Identifier: Apache-2.0
 #
-# Internal settings manager. Linked into libopengam and
-# gamUnittests. Not installed and not part of the public C ABI.
+# Internal settings manager (namespace gam::util::settings). Layered on
+# top of util: settings links util, and util never links settings.
+# Linked into libopengam and gamUnittests. Not installed and not part
+# of the public C ABI.
 
 add_library(settings STATIC
     gam_settings.cpp

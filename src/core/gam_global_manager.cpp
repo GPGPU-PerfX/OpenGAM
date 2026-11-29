@@ -12,6 +12,8 @@
 
 namespace gam
 {
+namespace core
+{
 namespace
 {
 
@@ -74,18 +76,18 @@ GAMresult GlobalManager::init()
         return GAM_SUCCESS;
     }
 
-    settings::load(&m_settings);
-    gam::util::setLogDestination(m_settings.logFile);
+    util::settings::load(&m_settings);
+    util::setLogDestination(m_settings.logFile);
     if (m_settings.dumpSettings)
     {
-        settings::dumpEffective(m_settings);
+        util::settings::dumpEffective(m_settings);
     }
 
     if (!m_atexitRegistered)
     {
         if (std::atexit(deinitAtExit) != 0)
         {
-            gam::util::resetLogDestination();
+            util::resetLogDestination();
             std::memset(&m_settings, 0, sizeof(m_settings));
             pthread_mutex_unlock(&m_mutex);
             return GAM_ERROR_UNKNOWN;
@@ -113,13 +115,13 @@ void GlobalManager::deinit()
 
     // Release process settings, then close or reset logging last so teardown can still be logged.
     std::memset(&m_settings, 0, sizeof(m_settings));
-    gam::util::resetLogDestination();
+    util::resetLogDestination();
     m_initialized = false;
     pthread_mutex_unlock(&m_mutex);
 }
 
 // =====================================================================================================================
-bool GlobalManager::tryGetSettings(settings::Settings* pSettings) const
+bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 {
     if (pSettings == nullptr)
     {
@@ -136,4 +138,5 @@ bool GlobalManager::tryGetSettings(settings::Settings* pSettings) const
     return ok;
 }
 
+} // namespace core
 } // namespace gam

@@ -16,6 +16,8 @@
 
 namespace gam
 {
+namespace util
+{
 namespace settings
 {
 namespace
@@ -205,8 +207,7 @@ void applyKeyValue(Settings*   pSettings,
     char key[64];
     if (!copyRange(key, sizeof(key), pKeyBegin, pKeyEnd))
     {
-        gam::util::log(
-            gam::util::LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting with an invalid key");
+        log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting with an invalid key");
         return;
     }
 
@@ -214,8 +215,7 @@ void applyKeyValue(Settings*   pSettings,
     const char* pEnd   = pValueEnd;
     if (!stripQuotes(&pBegin, &pEnd))
     {
-        gam::util::log(
-            gam::util::LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting '%s'", key);
+        log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting '%s'", key);
         return;
     }
 
@@ -223,11 +223,7 @@ void applyKeyValue(Settings*   pSettings,
     {
         if (!isValidPath(pBegin, pEnd) || !copyRange(pSettings->configDir, sizeof(pSettings->configDir), pBegin, pEnd))
         {
-            gam::util::log(gam::util::LogLevel::Warn,
-                           __FILE__,
-                           __LINE__,
-                           __func__,
-                           "ignoring invalid value for setting 'ConfigDir'");
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'ConfigDir'");
             return;
         }
         pSettings->configDirSource = source;
@@ -239,11 +235,7 @@ void applyKeyValue(Settings*   pSettings,
         if (!isValidPath(pBegin, pEnd) ||
             !copyRange(pSettings->settingsFile, sizeof(pSettings->settingsFile), pBegin, pEnd))
         {
-            gam::util::log(gam::util::LogLevel::Warn,
-                           __FILE__,
-                           __LINE__,
-                           __func__,
-                           "ignoring invalid value for setting 'SettingsFile'");
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'SettingsFile'");
             return;
         }
         pSettings->settingsFileSource = source;
@@ -255,11 +247,7 @@ void applyKeyValue(Settings*   pSettings,
         bool value = false;
         if (!parseBool(pBegin, pEnd, &value))
         {
-            gam::util::log(gam::util::LogLevel::Warn,
-                           __FILE__,
-                           __LINE__,
-                           __func__,
-                           "ignoring invalid value for setting 'DumpSettings'");
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'DumpSettings'");
             return;
         }
         pSettings->dumpSettings       = value;
@@ -277,18 +265,14 @@ void applyKeyValue(Settings*   pSettings,
         }
         if (!isValidPath(pBegin, pEnd) || !copyRange(pSettings->logFile, sizeof(pSettings->logFile), pBegin, pEnd))
         {
-            gam::util::log(gam::util::LogLevel::Warn,
-                           __FILE__,
-                           __LINE__,
-                           __func__,
-                           "ignoring invalid value for setting 'LogFile'");
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'LogFile'");
             return;
         }
         pSettings->logFileSource = source;
         return;
     }
 
-    gam::util::log(gam::util::LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring unknown setting '%s'", key);
+    log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring unknown setting '%s'", key);
 }
 
 // =====================================================================================================================
@@ -308,8 +292,7 @@ void applyLine(Settings* pSettings, const char* pLine, Source source)
     }
     if (pSep == pEnd)
     {
-        gam::util::log(
-            gam::util::LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting line without a separator");
+        log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting line without a separator");
         return;
     }
 
@@ -318,7 +301,7 @@ void applyLine(Settings* pSettings, const char* pLine, Source source)
     const char* pValueEnd   = trimEnd(pValueBegin, pEnd);
     if (pBegin == pKeyEnd)
     {
-        gam::util::log(gam::util::LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting with an empty key");
+        log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting with an empty key");
         return;
     }
 
@@ -338,8 +321,7 @@ void applyConfigFile(Settings* pSettings, const char* pPath)
     {
         if (errno != ENOENT)
         {
-            gam::util::log(
-                gam::util::LogLevel::Warn, __FILE__, __LINE__, __func__, "could not open settings file '%s'", pPath);
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "could not open settings file '%s'", pPath);
         }
         return;
     }
@@ -389,12 +371,12 @@ void applyEnvString(Settings*   pSettings,
 
     if (!isValidPath(pBegin, pEnd) || !copyRange(pDest, destSize, pBegin, pEnd))
     {
-        gam::util::log(gam::util::LogLevel::Warn,
-                       __FILE__,
-                       __LINE__,
-                       __func__,
-                       "ignoring invalid %s value; keeping the previous setting",
-                       pEnvName);
+        log(LogLevel::Warn,
+            __FILE__,
+            __LINE__,
+            __func__,
+            "ignoring invalid %s value; keeping the previous setting",
+            pEnvName);
         return;
     }
 
@@ -431,12 +413,12 @@ void applyEnvironment(Settings* pSettings)
         }
         else
         {
-            gam::util::log(gam::util::LogLevel::Warn,
-                           __FILE__,
-                           __LINE__,
-                           __func__,
-                           "ignoring invalid %s value; keeping the previous setting",
-                           kEnvDumpSettings);
+            log(LogLevel::Warn,
+                __FILE__,
+                __LINE__,
+                __func__,
+                "ignoring invalid %s value; keeping the previous setting",
+                kEnvDumpSettings);
         }
     }
 
@@ -459,12 +441,12 @@ void discoverConfigPath(char* pPath, std::size_t size)
             return;
         }
 
-        gam::util::log(gam::util::LogLevel::Warn,
-                       __FILE__,
-                       __LINE__,
-                       __func__,
-                       "ignoring invalid %s; falling back to the config directory",
-                       kEnvSettingsFile);
+        log(LogLevel::Warn,
+            __FILE__,
+            __LINE__,
+            __func__,
+            "ignoring invalid %s; falling back to the config directory",
+            kEnvSettingsFile);
     }
 
     const char* pDir    = kDefaultConfigDir;
@@ -481,13 +463,13 @@ void discoverConfigPath(char* pPath, std::size_t size)
         }
         else
         {
-            gam::util::log(gam::util::LogLevel::Warn,
-                           __FILE__,
-                           __LINE__,
-                           __func__,
-                           "ignoring invalid %s; falling back to '%s'",
-                           kEnvConfigDir,
-                           kDefaultConfigDir);
+            log(LogLevel::Warn,
+                __FILE__,
+                __LINE__,
+                __func__,
+                "ignoring invalid %s; falling back to '%s'",
+                kEnvConfigDir,
+                kDefaultConfigDir);
         }
     }
 
@@ -534,35 +516,36 @@ void load(Settings* pSettings)
 // =====================================================================================================================
 void dumpEffective(const Settings& settings)
 {
-    gam::util::log(gam::util::LogLevel::Info,
-                   __FILE__,
-                   __LINE__,
-                   __func__,
-                   "ConfigDir=%s (%s)",
-                   settings.configDir,
-                   sourceName(settings.configDirSource));
-    gam::util::log(gam::util::LogLevel::Info,
-                   __FILE__,
-                   __LINE__,
-                   __func__,
-                   "SettingsFile=%s (%s)",
-                   settings.settingsFile,
-                   sourceName(settings.settingsFileSource));
-    gam::util::log(gam::util::LogLevel::Info,
-                   __FILE__,
-                   __LINE__,
-                   __func__,
-                   "DumpSettings=%s (%s)",
-                   settings.dumpSettings ? "true" : "false",
-                   sourceName(settings.dumpSettingsSource));
-    gam::util::log(gam::util::LogLevel::Info,
-                   __FILE__,
-                   __LINE__,
-                   __func__,
-                   "LogFile=%s (%s)",
-                   settings.logFile,
-                   sourceName(settings.logFileSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "ConfigDir=%s (%s)",
+        settings.configDir,
+        sourceName(settings.configDirSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "SettingsFile=%s (%s)",
+        settings.settingsFile,
+        sourceName(settings.settingsFileSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "DumpSettings=%s (%s)",
+        settings.dumpSettings ? "true" : "false",
+        sourceName(settings.dumpSettingsSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "LogFile=%s (%s)",
+        settings.logFile,
+        sourceName(settings.logFileSource));
 }
 
 } // namespace settings
+} // namespace util
 } // namespace gam

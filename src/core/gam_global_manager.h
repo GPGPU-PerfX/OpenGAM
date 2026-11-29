@@ -7,8 +7,8 @@
  * @file gam_global_manager.h
  * @brief Internal process singleton that owns OpenGAM initialization and teardown.
  *
- * `gamInit` calls ::gam::GlobalManager::init. Teardown is performed by ::gam::GlobalManager::deinit, which is
- * registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
+ * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
+ * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
  * call is a no-op.
  */
 
@@ -22,6 +22,8 @@
 #include <pthread.h>
 
 namespace gam
+{
+namespace core
 {
 
 class GlobalManager
@@ -48,7 +50,7 @@ public:
      *
      * @return false if @p pSettings is null or the library is not initialized.
      */
-    bool tryGetSettings(settings::Settings* pSettings) const;
+    bool tryGetSettings(util::settings::Settings* pSettings) const;
 
 private:
     GlobalManager();
@@ -57,12 +59,13 @@ private:
     GlobalManager(const GlobalManager&)            = delete;
     GlobalManager& operator=(const GlobalManager&) = delete;
 
-    mutable pthread_mutex_t m_mutex;
-    bool                    m_initialized;
-    bool                    m_atexitRegistered;
-    settings::Settings      m_settings;
+    mutable pthread_mutex_t  m_mutex;
+    bool                     m_initialized;
+    bool                     m_atexitRegistered;
+    util::settings::Settings m_settings;
 };
 
+} // namespace core
 } // namespace gam
 
 #endif /* OPENGAM_CORE_GAM_GLOBAL_MANAGER_H */
