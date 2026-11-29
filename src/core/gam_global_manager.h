@@ -31,7 +31,7 @@ class GlobalManager
 {
 public:
     // Return the process singleton, creating it on first use.
-    static GlobalManager& instance();
+    static GlobalManager& getInstance();
 
     // Load settings, register process-exit teardown once, and mark the library initialized.
     GAMresult init();

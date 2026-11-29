@@ -71,10 +71,10 @@ public:
     int gpcCount() const;
 
     // Return the GPC at index in the range 0 .. gpcCount()-1, or null.
-    const gpc::Gpc* gpcAt(int index) const;
+    const gpc::Gpc* getGpc(int index) const;
 
     // Return the mutable GPC at index in the range 0 .. gpcCount()-1, or null.
-    gpc::Gpc* gpcAt(int index);
+    gpc::Gpc* getGpc(int index);
 
     // Return the total number of SMs in the tree, gpcCount * tpcCountPerGpc * smCountPerTpc.
     int smCount() const;
@@ -83,10 +83,10 @@ public:
     GAMresult createGmmu();
 
     // Return the GMMU owned by this GPU, or null if none has been created.
-    const gmmu::Gmmu* gmmu() const;
+    const gmmu::Gmmu* getGmmu() const;
 
     // Return the mutable GMMU owned by this GPU, or null if none has been created.
-    gmmu::Gmmu* gmmu();
+    gmmu::Gmmu* getGmmu();
 
     // Reset GMMU translation state and walk owned GPCs. The object, handle, topology, and GMMU remain valid.
     void reset();

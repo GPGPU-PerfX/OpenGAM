@@ -44,10 +44,10 @@ public:
     int tpcCount() const;
 
     // Return the TPC at index in the range 0 .. tpcCount()-1, or null.
-    const tpc::Tpc* tpcAt(int index) const;
+    const tpc::Tpc* getTpc(int index) const;
 
     // Return the mutable TPC at index in the range 0 .. tpcCount()-1, or null.
-    tpc::Tpc* tpcAt(int index);
+    tpc::Tpc* getTpc(int index);
 
     // Reset per-GPC state and walk owned TPCs. The object and TPC tree remain valid.
     void reset();

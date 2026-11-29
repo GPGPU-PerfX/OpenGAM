@@ -139,7 +139,7 @@ int Gpc::tpcCount() const
 }
 
 // =====================================================================================================================
-const tpc::Tpc* Gpc::tpcAt(int index) const
+const tpc::Tpc* Gpc::getTpc(int index) const
 {
     if ((index < 0) || (index >= m_tpcCount) || (m_pTpcs == nullptr))
     {
@@ -150,9 +150,9 @@ const tpc::Tpc* Gpc::tpcAt(int index) const
 }
 
 // =====================================================================================================================
-tpc::Tpc* Gpc::tpcAt(int index)
+tpc::Tpc* Gpc::getTpc(int index)
 {
-    return const_cast<tpc::Tpc*>(static_cast<const Gpc*>(this)->tpcAt(index));
+    return const_cast<tpc::Tpc*>(static_cast<const Gpc*>(this)->getTpc(index));
 }
 
 // =====================================================================================================================

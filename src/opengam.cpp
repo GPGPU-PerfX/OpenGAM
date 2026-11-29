@@ -41,7 +41,7 @@ extern "C" GAMresult GAMAPI gamInit(int flags)
         return result;
     }
 
-    result = gam::core::GlobalManager::instance().init();
+    result = gam::core::GlobalManager::getInstance().init();
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to initialize, result=%d", result);
@@ -56,7 +56,7 @@ extern "C" GAMresult GAMAPI gamDeinit(void)
 {
     GAMresult result = GAM_SUCCESS;
 
-    gam::core::GlobalManager::instance().deinit();
+    gam::core::GlobalManager::getInstance().deinit();
     return result;
 }
 
@@ -72,7 +72,7 @@ extern "C" GAMresult GAMAPI gamGpuGetCount(int* count)
         return result;
     }
 
-    result = gam::core::GlobalManager::instance().gpuGetCount(count);
+    result = gam::core::GlobalManager::getInstance().gpuGetCount(count);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to get gpu count, result=%d", result);
@@ -94,7 +94,7 @@ extern "C" GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal)
         return result;
     }
 
-    result = gam::core::GlobalManager::instance().gpuGet(gpu, ordinal);
+    result = gam::core::GlobalManager::getInstance().gpuGet(gpu, ordinal);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to get gpu, result=%d", result);
@@ -123,7 +123,7 @@ extern "C" GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags)
         return result;
     }
 
-    result = gam::core::GlobalManager::instance().gpuCreate(gpu);
+    result = gam::core::GlobalManager::getInstance().gpuCreate(gpu);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu, result=%d", result);
@@ -138,7 +138,7 @@ extern "C" GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu)
 {
     GAMresult result = GAM_SUCCESS;
 
-    result = gam::core::GlobalManager::instance().gpuDestroy(gpu);
+    result = gam::core::GlobalManager::getInstance().gpuDestroy(gpu);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to destroy gpu, result=%d", result);
@@ -153,7 +153,7 @@ extern "C" GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
 {
     GAMresult result = GAM_SUCCESS;
 
-    result = gam::core::GlobalManager::instance().gpuReset(gpu);
+    result = gam::core::GlobalManager::getInstance().gpuReset(gpu);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to reset gpu, result=%d", result);

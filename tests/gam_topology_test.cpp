@@ -54,30 +54,30 @@ void expectUniformTree(const gam::core::Gpu* pGpu, int gpcCount, int tpcCountPer
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->gpcCount(), gpcCount);
     EXPECT_EQ(pGpu->smCount(), gpcCount * tpcCountPerGpc * smCountPerTpc);
-    EXPECT_EQ(pGpu->gpcAt(-1), nullptr);
-    EXPECT_EQ(pGpu->gpcAt(gpcCount), nullptr);
+    EXPECT_EQ(pGpu->getGpc(-1), nullptr);
+    EXPECT_EQ(pGpu->getGpc(gpcCount), nullptr);
 
     for (int g = 0; g < gpcCount; ++g)
     {
-        const gam::gpc::Gpc* pGpc = pGpu->gpcAt(g);
+        const gam::gpc::Gpc* pGpc = pGpu->getGpc(g);
         ASSERT_NE(pGpc, nullptr);
         EXPECT_EQ(pGpc->index(), g);
         EXPECT_EQ(pGpc->tpcCount(), tpcCountPerGpc);
-        EXPECT_EQ(pGpc->tpcAt(-1), nullptr);
-        EXPECT_EQ(pGpc->tpcAt(tpcCountPerGpc), nullptr);
+        EXPECT_EQ(pGpc->getTpc(-1), nullptr);
+        EXPECT_EQ(pGpc->getTpc(tpcCountPerGpc), nullptr);
 
         for (int t = 0; t < tpcCountPerGpc; ++t)
         {
-            const gam::tpc::Tpc* pTpc = pGpc->tpcAt(t);
+            const gam::tpc::Tpc* pTpc = pGpc->getTpc(t);
             ASSERT_NE(pTpc, nullptr);
             EXPECT_EQ(pTpc->index(), t);
             EXPECT_EQ(pTpc->smCount(), smCountPerTpc);
-            EXPECT_EQ(pTpc->smAt(-1), nullptr);
-            EXPECT_EQ(pTpc->smAt(smCountPerTpc), nullptr);
+            EXPECT_EQ(pTpc->getSm(-1), nullptr);
+            EXPECT_EQ(pTpc->getSm(smCountPerTpc), nullptr);
 
             for (int s = 0; s < smCountPerTpc; ++s)
             {
-                const gam::sm::Sm* pSm = pTpc->smAt(s);
+                const gam::sm::Sm* pSm = pTpc->getSm(s);
                 ASSERT_NE(pSm, nullptr);
                 EXPECT_EQ(pSm->index(), s);
             }
@@ -92,7 +92,7 @@ class GamTopologyTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        gam::core::GlobalManager::instance().deinit();
+        gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         m_cfg = m_dir + "opengam-topology-settings.cfg";
@@ -102,7 +102,7 @@ protected:
 
     void TearDown() override
     {
-        gam::core::GlobalManager::instance().deinit();
+        gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
         std::remove(m_cfg.c_str());
     }
@@ -118,7 +118,7 @@ TEST_F(GamTopologyTest, InitDoesNotCreateAGpuOrATree)
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
     EXPECT_EQ(count, 0);
-    EXPECT_EQ(gam::core::GlobalManager::instance().findGpuByHandle(1), nullptr);
+    EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(1), nullptr);
 }
 
 TEST_F(GamTopologyTest, CreateBuildsDefaultTree)
@@ -128,7 +128,7 @@ TEST_F(GamTopologyTest, CreateBuildsDefaultTree)
     GAMgpu gpu = -1;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
 
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::instance().findGpuByHandle(gpu);
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     ASSERT_NE(pGpu, nullptr);
     expectUniformTree(pGpu, 1, 1, 1);
 }
@@ -142,7 +142,7 @@ TEST_F(GamTopologyTest, ConfigFileOverridesDefaultCounts)
     GAMgpu gpu = -1;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
 
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::instance().findGpuByHandle(gpu);
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     ASSERT_NE(pGpu, nullptr);
     expectUniformTree(pGpu, 2, 3, 4);
 }
@@ -159,7 +159,7 @@ TEST_F(GamTopologyTest, EnvironmentOverridesConfigFileCounts)
     GAMgpu gpu = -1;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
 
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::instance().findGpuByHandle(gpu);
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     ASSERT_NE(pGpu, nullptr);
     expectUniformTree(pGpu, 3, 1, 2);
 }
@@ -180,7 +180,7 @@ TEST_F(GamTopologyTest, InvalidAndAboveCapCountsKeepDefaults)
     GAMgpu gpu = -1;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
 
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::instance().findGpuByHandle(gpu);
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     ASSERT_NE(pGpu, nullptr);
     expectUniformTree(pGpu, 1, 1, 1);
 }
@@ -195,7 +195,7 @@ TEST_F(GamTopologyTest, ResetPreservesTreeAndCounts)
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuReset(gpu), GAM_SUCCESS);
 
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::instance().findGpuByHandle(gpu);
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     ASSERT_NE(pGpu, nullptr);
     expectUniformTree(pGpu, 2, 2, 3);
     EXPECT_EQ(pGpu->handle(), gpu);
@@ -216,13 +216,13 @@ TEST_F(GamTopologyTest, DestroyThenCreateBuildsANewTree)
     GAMgpu first = -1;
     ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
-    EXPECT_EQ(gam::core::GlobalManager::instance().findGpuByHandle(first), nullptr);
+    EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(first), nullptr);
 
     GAMgpu second = -1;
     ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
     EXPECT_NE(second, first);
 
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::instance().findGpuByHandle(second);
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(second);
     ASSERT_NE(pGpu, nullptr);
     expectUniformTree(pGpu, 1, 1, 1);
 }
@@ -236,16 +236,16 @@ TEST(GamGpuTopologyTest, LookupsReturnNullWhenOutOfRange)
                        gam::core::kSoftwarePciClassCode);
     EXPECT_EQ(gpu.gpcCount(), 0);
     EXPECT_EQ(gpu.smCount(), 0);
-    EXPECT_EQ(gpu.gpcAt(0), nullptr);
+    EXPECT_EQ(gpu.getGpc(0), nullptr);
 
     ASSERT_EQ(gpu.createTopology(2, 3, 1), GAM_SUCCESS);
     expectUniformTree(&gpu, 2, 3, 1);
-    EXPECT_EQ(gpu.gpcAt(-1), nullptr);
-    EXPECT_EQ(gpu.gpcAt(2), nullptr);
-    EXPECT_EQ(gpu.gpcAt(0)->tpcAt(-1), nullptr);
-    EXPECT_EQ(gpu.gpcAt(0)->tpcAt(3), nullptr);
-    EXPECT_EQ(gpu.gpcAt(0)->tpcAt(0)->smAt(-1), nullptr);
-    EXPECT_EQ(gpu.gpcAt(0)->tpcAt(0)->smAt(1), nullptr);
+    EXPECT_EQ(gpu.getGpc(-1), nullptr);
+    EXPECT_EQ(gpu.getGpc(2), nullptr);
+    EXPECT_EQ(gpu.getGpc(0)->getTpc(-1), nullptr);
+    EXPECT_EQ(gpu.getGpc(0)->getTpc(3), nullptr);
+    EXPECT_EQ(gpu.getGpc(0)->getTpc(0)->getSm(-1), nullptr);
+    EXPECT_EQ(gpu.getGpc(0)->getTpc(0)->getSm(1), nullptr);
 }
 
 TEST(GamGpuTopologyTest, CreateTopologyRejectsInvalidCounts)
@@ -258,7 +258,7 @@ TEST(GamGpuTopologyTest, CreateTopologyRejectsInvalidCounts)
     EXPECT_EQ(gpu.createTopology(0, 1, 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu.gpcCount(), 0);
     EXPECT_EQ(gpu.smCount(), 0);
-    EXPECT_EQ(gpu.gpcAt(0), nullptr);
+    EXPECT_EQ(gpu.getGpc(0), nullptr);
 
     EXPECT_EQ(gpu.createTopology(1, 0, 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu.createTopology(1, 1, 0), GAM_ERROR_INVALID_VALUE);
