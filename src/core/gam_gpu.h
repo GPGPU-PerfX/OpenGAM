@@ -8,8 +8,8 @@
  * @brief Internal representation of one physical software GPU.
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
- * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree and does not model BAR
- * MMIO or execute work.
+ * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree and one GMMU with 16
+ * address spaces. It does not model BAR MMIO or execute work.
  *
  * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
  */
@@ -17,6 +17,7 @@
 #ifndef OPENGAM_CORE_GAM_GPU_H
 #define OPENGAM_CORE_GAM_GPU_H
 
+#include "gam_gmmu.h"
 #include "gam_gpc.h"
 
 #include <opengam.h>
@@ -39,7 +40,7 @@ public:
     // Construct a software GPU with a stable ordinal, an issued handle, and the given PCI identity fields.
     Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
 
-    // Destroy the GPC, TPC, and SM tree owned by this GPU.
+    // Destroy the GMMU and the GPC, TPC, and SM tree owned by this GPU.
     ~Gpu();
 
     // Not copyable.
@@ -78,12 +79,24 @@ public:
     // Return the total number of SMs in the tree, gpcCount * tpcCountPerGpc * smCountPerTpc.
     int smCount() const;
 
-    // Reset per-GPU state and walk owned GPCs. The object, handle, and topology remain valid.
+    // Create the GMMU and its 16 address spaces. On failure, leave this GPU with no GMMU.
+    GAMresult createGmmu();
+
+    // Return the GMMU owned by this GPU, or null if none has been created.
+    const gmmu::Gmmu* gmmu() const;
+
+    // Return the mutable GMMU owned by this GPU, or null if none has been created.
+    gmmu::Gmmu* gmmu();
+
+    // Reset GMMU translation state and walk owned GPCs. The object, handle, topology, and GMMU remain valid.
     void reset();
 
 private:
     // Destroy owned GPCs and release the GPC array.
     void destroyTopology();
+
+    // Destroy the owned GMMU.
+    void destroyGmmu();
 
     // Stable ordinal assigned by the registry for the lifetime of this GPU.
     int m_ordinal;
@@ -111,6 +124,9 @@ private:
 
     // Owned GPC pointers, or null when this GPU has no GPC array.
     gpc::Gpc** m_pGpcs;
+
+    // Owned GMMU, or null when this GPU has no GMMU.
+    gmmu::Gmmu* m_pGmmu;
 };
 
 } // namespace core
