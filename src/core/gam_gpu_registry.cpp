@@ -18,7 +18,7 @@ namespace core
 // =====================================================================================================================
 GpuRegistry::GpuRegistry()
     : m_count(0)
-    , m_nextHandle(1)
+    , m_gpuHandleCounter(1)
 {
     for (int i = 0; i < GAM_MAX_GPUS; ++i)
     {
@@ -51,9 +51,9 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
         return result;
     }
 
-    // Handles start at 1 and increment only after a successful create. A stored 0 means INT_MAX was already issued
-    // and no further handle can be assigned without wrapping.
-    if (m_nextHandle < 1)
+    // The handle counter starts at 1 and increments only after a successful create. A stored 0 means INT_MAX was
+    // already issued and no further handle can be assigned without wrapping.
+    if (m_gpuHandleCounter < 1)
     {
         result = GAM_ERROR_UNKNOWN;
         GAM_LOG_ERROR("failed to create gpu, result=%d", result);
@@ -65,7 +65,7 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
         if (m_pGpus[i] == nullptr)
         {
             Gpu* pGpu = new (std::nothrow) Gpu(i,
-                                               static_cast<GAMgpu>(m_nextHandle),
+                                               static_cast<GAMgpu>(m_gpuHandleCounter),
                                                kSoftwarePciVendorId,
                                                kSoftwarePciDeviceId,
                                                kSoftwarePciClassCode);
@@ -78,13 +78,13 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
 
             m_pGpus[i] = pGpu;
             ++m_count;
-            if (m_nextHandle == INT_MAX)
+            if (m_gpuHandleCounter == INT_MAX)
             {
-                m_nextHandle = 0;
+                m_gpuHandleCounter = 0;
             }
             else
             {
-                ++m_nextHandle;
+                ++m_gpuHandleCounter;
             }
 
             *ppGpu = pGpu;

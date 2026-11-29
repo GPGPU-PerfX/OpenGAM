@@ -69,8 +69,8 @@ private:
     // Number of currently registered GPUs.
     int m_count;
 
-    // Next handle to issue. Starts at 1, increments on successful create, and is never reset.
-    int m_nextHandle;
+    // Monotonic GPU handle counter. Starts at 1, increments on successful create, never reset, and is 0 after INT_MAX.
+    int m_gpuHandleCounter;
 };
 
 } // namespace core
