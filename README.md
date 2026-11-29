@@ -72,9 +72,10 @@ git submodule update --init
 This configures a Release build and produces `build/libopengam.so` on Linux, or
 `build/libopengam.dylib` on macOS. A fresh build tree uses Ninja when `ninja` is on PATH. The build
 also produces internal static libraries, `build/libutil.a`, `build/libsettings.a`,
-`build/libsm.a`, `build/libtpc.a`, `build/libgpc.a`, `build/libgmmu.a`, and
-`build/libcore.a`, used by the shared library and the unit tests. They are not
-installed and are not part of the public C ABI. GoogleTest is compiled into the CMake
+`build/libsm.a`, `build/libtpc.a`, `build/libgpc.a`, `build/libgmmu.a`,
+`build/libcp.a`, and `build/libcore.a`, used by the shared library and the unit
+tests. They are not installed and are not part of the public C ABI. GoogleTest is
+compiled into the CMake
 build directory (`build/googletest` by default), not into `third_party/`. Other modes:
 
 ```bash
@@ -91,7 +92,7 @@ To install somewhere other than `./install`, pass an absolute `--prefix`:
 ```
 
 `./build.sh install` does not install GoogleTest or the internal `util`, `settings`,
-`sm`, `tpc`, `gpc`, `gmmu`, and `core` static libraries.
+`sm`, `tpc`, `gpc`, `gmmu`, `cp`, and `core` static libraries.
 Logging and assertions in `util` are enabled for `dbg` and `dbg_asan`, and compiled out for
 `rel`. `./build.sh --help` lists the same options. Arguments may appear in any order. You can also
 invoke CMake directly:

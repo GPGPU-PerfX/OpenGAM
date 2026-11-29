@@ -56,6 +56,16 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+- `src/cp/` — internal command-processor types, including
+  `gam::cp::CmdProcessor`, `gam::cp::Context`, and `gam::cp::Channel`.
+  - The command processor is owned by a GPU. It creates contexts bound to
+    GMMU address spaces and channels that inherit a context's ASID.
+  - A context is bound to one internal ASID in the range 0 through 15.
+    Creating a 17th context fails. A GPU may have at most 32 channels.
+  - Built as the static library `libcp.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
 - Internal C++ namespaces mirror the directory layout:
   - `gam::util` in `src/util/`.
   - `gam::util::settings` in `src/util/settings/`.
@@ -64,9 +74,10 @@ This file is the working guide for changes in this repository:
   - `gam::tpc` in `src/tpc/`.
   - `gam::sm` in `src/sm/`.
   - `gam::gmmu` in `src/gmmu/`.
+  - `gam::cp` in `src/cp/`.
   - Each hardware block has its own namespace and directory. The GPC, TPC, SM,
-    and GMMU namespaces stay flat; ownership is expressed by object membership,
-    not by nested namespaces.
+    GMMU, and command-processor namespaces stay flat; ownership is expressed by
+    object membership, not by nested namespaces.
 - `opengam.def` — the public export list on Linux (GNU version script).
 - `opengam_macos.exports` — the public export list on macOS (ld64 exported-symbols list).
   Names use the leading underscore the Mach-O linker expects.
@@ -82,6 +93,7 @@ This file is the working guide for changes in this repository:
   - Tests that use GPC, TPC, or SM types include the headers under `src/gpc/`,
     `src/tpc/`, and `src/sm/`.
   - Tests that use GMMU types include the headers under `src/gmmu/`.
+  - Tests that use command-processor types include the headers under `src/cp/`.
 - `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
 
 - `CMakeLists.txt` — builds `libopengam.so` (soname `libopengam.so.0`) on Linux, and
@@ -94,6 +106,7 @@ This file is the working guide for changes in this repository:
   - `src/tpc/CMakeLists.txt` builds the internal `tpc` static library.
   - `src/sm/CMakeLists.txt` builds the internal `sm` static library.
   - `src/gmmu/CMakeLists.txt` builds the internal `gmmu` static library.
+  - `src/cp/CMakeLists.txt` builds the internal `cp` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.
 - `run_tests.sh` — runs `build/gamUnittests` against the existing `build/` tree.
@@ -185,6 +198,9 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
   `GamGpuRegistryTopologyTest`, and `GamGpcTpcCreateTest`.
 - GMMU coverage lives in `GamGmmuTest`, `GamGmmuWalkTest`, `GamGmmuCreateTest`,
   and `GamGpuRegistryGmmuTest`.
+- Command-processor coverage lives in `GamCmdProcessorTest`,
+  `GamContextTest`, `GamChannelTest`, `GamCmdProcessorCreateTest`, and
+  `GamGpuRegistryCmdProcessorTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -256,8 +272,8 @@ The workflow:
 
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
   free slot, builds its GPC, TPC, and SM tree from process settings, creates a
-  GMMU with 16 internal address spaces, and writes its handle. This is the
-  only way to register a GPU.
+  GMMU with 16 internal address spaces, creates a command processor, and
+  writes its handle. This is the only way to register a GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
     written, no GPU is registered, and no handle is consumed.
@@ -266,22 +282,25 @@ The workflow:
   - Destroying every GPU is allowed; the library stays initialized and the
     count may be 0.
 
-- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its GMMU, and
-  its GPC, TPC, and SM tree. The handle becomes invalid. Handle value 0, a
-  handle that was never issued, or a handle that was already destroyed returns
-  `GAM_ERROR_INVALID_HANDLE`. This does not deinitialize the library.
+- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its command
+  processor, its GMMU, and its GPC, TPC, and SM tree. The handle becomes
+  invalid. Handle value 0, a handle that was never issued, or a handle that
+  was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This does not
+  deinitialize the library.
 
-- `gamGpuReset(GAMgpu gpu)` resets that GPU's state, clears GMMU translation
-  state, and walks the GPC, TPC, and SM tree, calling `reset()` on each node.
-  It does not destroy or rebuild the tree, the GMMU, or the 16 address-space
-  objects, and it does not change counts. The object and handle remain valid.
-  Handle value 0, a handle that was never issued, or a handle that was already
-  destroyed returns `GAM_ERROR_INVALID_HANDLE`. Translation state is internal
-  and is cleared by reset. A valid handle currently returns `GAM_SUCCESS`. The
-  GPU does not yet own work or context to release. TODO: Drain and free
-  GPU-owned work, memory, and context through this entry point when the GPU
-  model owns that state. This call is not a substitute for `gamGpuDestroy` or
-  `gamDeinit`.
+- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first resets the
+  command processor, which destroys all channels and contexts and releases
+  ASID assignments, then clears GMMU translation state, and walks the GPC,
+  TPC, and SM tree, calling `reset()` on each node. It does not destroy or
+  rebuild the tree, the command processor, the GMMU, or the 16 address-space
+  objects, and it does not change topology counts. The object and handle
+  remain valid. Handle value 0, a handle that was never issued, or a handle
+  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. Translation
+  state is internal and is cleared by reset. Context and channel state is also
+  internal and is cleared by reset. A valid handle currently returns
+  `GAM_SUCCESS`. TODO: Drain and free GPU-owned work and memory through this
+  entry point when the GPU model owns that state. This call is not a
+  substitute for `gamGpuDestroy` or `gamDeinit`.
 
 - `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
   `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
@@ -310,13 +329,20 @@ The workflow:
     per GPU, 16 TPCs per GPC, and 16 SMs per TPC.
   - A valid value is in `[1, cap]`. `0` or a value above the cap is invalid and
     is skipped at load.
-- OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, or ASID
-  handles, and it does not provide a public map or unmap ABI.
+- OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, ASID,
+  command-processor, context, or channel handles, and it does not provide a
+  public map or unmap ABI.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
-- `gamGpuCreate` also creates one GMMU under the GPU. The GMMU is a page-table
-  walker and owns 16 internal address spaces, ASIDs 0 through 15. All 16 are
-  equivalent walked spaces.
+- `gamGpuCreate` also creates one GMMU under the GPU and one command
+  processor. The GMMU is a page-table walker and owns 16 internal address
+  spaces, ASIDs 0 through 15. All 16 are equivalent walked spaces.
+- The command processor binds a context to one free ASID and that ASID's
+  address space. A channel is created under a context and inherits that
+  context's ASID. Multiple channels may share one context. Translation for a
+  channel uses the command processor, which looks up the channel's ASID and
+  calls the GMMU walker. The internal caps, not declared in
+  `include/opengam.h`, are 16 contexts per GPU and 32 channels per GPU.
 - Each address space holds a programmed page-table root. The walker reads
   8-byte entries from GMMU-owned table memory.
 - OpenGAM uses a 48-bit virtual address and a 4-level, 4 KiB page table:
@@ -332,11 +358,15 @@ The workflow:
     (PDE) or of the translated leaf page (PTE).
 - The internal cap on page-table pages in one GMMU is 1024. That cap is not
   declared in `include/opengam.h`.
-- `gamGpuDestroy` and `gamDeinit` destroy the tree and the GMMU with the GPU.
-- `gamGpuReset` calls `reset()` on the GMMU and on each GPC, TPC, and SM. It
+- `gamGpuDestroy` and `gamDeinit` destroy the tree, the command processor,
+  and the GMMU with the GPU.
+- `gamGpuReset` first calls `reset()` on the command processor, then on the
+  GMMU, and on each GPC, TPC, and SM. The command-processor reset destroys
+  all channels and contexts and releases ASID assignments. The GMMU reset
   clears programmed translation state (page-table roots and table-memory
-  contents) and does not destroy or rebuild the tree, the GMMU, or the 16
-  address-space objects, and it does not change counts.
+  contents). Reset does not destroy or rebuild the tree, the command
+  processor, the GMMU, or the 16 address-space objects, and it does not
+  change topology counts.
 
 When adding a new public function, do all of the following in the same change:
 
@@ -414,6 +444,13 @@ In first-party C++ class and struct declarations:
   line immediately above the declaration, then a blank line after it.
 - Those comments are English and factual. Do not put the comment on the same line
   as the declaration.
+
+Do not use C++ `friend` declarations.
+
+- A class must not grant another class or function access to its private or
+  protected members with `friend`.
+- If a class has a static `create` factory, keep the constructor private and
+  make the factory public so callers do not need friend access.
 
 First-party comments and documentation must use official wording.
 

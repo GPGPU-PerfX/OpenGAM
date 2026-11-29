@@ -27,12 +27,14 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_smCountPerTpc(0)
     , m_pGpcs(nullptr)
     , m_pGmmu(nullptr)
+    , m_pCmdProcessor(nullptr)
 {
 }
 
 // =====================================================================================================================
 Gpu::~Gpu()
 {
+    destroyCmdProcessor();
     destroyGmmu();
     destroyTopology();
 }
@@ -169,7 +171,12 @@ int Gpu::smCount() const
 // =====================================================================================================================
 void Gpu::reset()
 {
-    // TODO: Drain and free per-GPU work, memory, and context when the GPU model owns that state.
+    // TODO: Drain and free per-GPU work and memory when the GPU model owns that state.
+    if (m_pCmdProcessor != nullptr)
+    {
+        m_pCmdProcessor->reset();
+    }
+
     if (m_pGmmu != nullptr)
     {
         m_pGmmu->reset();
@@ -215,6 +222,54 @@ void Gpu::destroyGmmu()
 
     delete m_pGmmu;
     m_pGmmu = nullptr;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::createCmdProcessor()
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((m_pCmdProcessor != nullptr) || (m_pGmmu == nullptr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
+        return result;
+    }
+
+    cp::CmdProcessor* pCmdProcessor = nullptr;
+    result                          = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
+        return result;
+    }
+
+    m_pCmdProcessor = pCmdProcessor;
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::destroyCmdProcessor()
+{
+    if (m_pCmdProcessor == nullptr)
+    {
+        return;
+    }
+
+    delete m_pCmdProcessor;
+    m_pCmdProcessor = nullptr;
+}
+
+// =====================================================================================================================
+const cp::CmdProcessor* Gpu::getCmdProcessor() const
+{
+    return m_pCmdProcessor;
+}
+
+// =====================================================================================================================
+cp::CmdProcessor* Gpu::getCmdProcessor()
+{
+    return const_cast<cp::CmdProcessor*>(static_cast<const Gpu*>(this)->getCmdProcessor());
 }
 
 // =====================================================================================================================
