@@ -43,7 +43,7 @@ void deinitAtUnload()
 } // namespace
 
 // =====================================================================================================================
-GlobalManager& GlobalManager::instance()
+GlobalManager& GlobalManager::getInstance()
 {
     static GlobalManager manager;
     g_pGlobalManager = &manager;
@@ -190,7 +190,7 @@ GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
         return result;
     }
 
-    const Gpu* pFound = m_gpuRegistry.gpuAt(ordinal);
+    const Gpu* pFound = m_gpuRegistry.getGpu(ordinal);
     if (pFound == nullptr)
     {
         pthread_mutex_unlock(&m_mutex);

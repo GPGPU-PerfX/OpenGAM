@@ -138,7 +138,7 @@ int Tpc::smCount() const
 }
 
 // =====================================================================================================================
-const sm::Sm* Tpc::smAt(int index) const
+const sm::Sm* Tpc::getSm(int index) const
 {
     if ((index < 0) || (index >= m_smCount) || (m_pSms == nullptr))
     {
@@ -149,9 +149,9 @@ const sm::Sm* Tpc::smAt(int index) const
 }
 
 // =====================================================================================================================
-sm::Sm* Tpc::smAt(int index)
+sm::Sm* Tpc::getSm(int index)
 {
-    return const_cast<sm::Sm*>(static_cast<const Tpc*>(this)->smAt(index));
+    return const_cast<sm::Sm*>(static_cast<const Tpc*>(this)->getSm(index));
 }
 
 // =====================================================================================================================

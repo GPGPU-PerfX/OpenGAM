@@ -51,7 +51,7 @@ public:
     int count() const;
 
     // Return the GPU at dense enumeration index index in the range 0 .. count()-1, or null.
-    const Gpu* gpuAt(int index) const;
+    const Gpu* getGpu(int index) const;
 
     // Return the GPU with this stable ordinal, or null if that slot is empty.
     const Gpu* findGpuByOrdinal(int ordinal) const;

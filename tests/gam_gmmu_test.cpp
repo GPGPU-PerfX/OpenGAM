@@ -55,7 +55,7 @@ void expectSixteenAddressSpaces(const gam::gmmu::Gmmu* pGmmu)
 void expectGpuGmmu(const gam::core::Gpu* pGpu)
 {
     ASSERT_NE(pGpu, nullptr);
-    expectSixteenAddressSpaces(pGpu->gmmu());
+    expectSixteenAddressSpaces(pGpu->getGmmu());
 }
 
 // Write directory pages and a leaf PTE for one 4 KiB translation. This is a test helper, not a GMMU
@@ -136,7 +136,7 @@ class GamGmmuTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        gam::core::GlobalManager::instance().deinit();
+        gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
@@ -144,7 +144,7 @@ protected:
 
     void TearDown() override
     {
-        gam::core::GlobalManager::instance().deinit();
+        gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
     }
 
@@ -158,7 +158,7 @@ TEST_F(GamGmmuTest, CreateBuildsGmmuWithSixteenAddressSpaces)
     GAMgpu gpu = -1;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
 
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::instance().findGpuByHandle(gpu);
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     expectGpuGmmu(pGpu);
 }
 
@@ -169,10 +169,10 @@ TEST_F(GamGmmuTest, ResetClearsTranslationStateAndKeepsGmmuAndAddressSpaces)
     GAMgpu gpu = -1;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
 
-    gam::core::Gpu* pGpu = const_cast<gam::core::Gpu*>(gam::core::GlobalManager::instance().findGpuByHandle(gpu));
+    gam::core::Gpu* pGpu = const_cast<gam::core::Gpu*>(gam::core::GlobalManager::getInstance().findGpuByHandle(gpu));
     expectGpuGmmu(pGpu);
 
-    gam::gmmu::Gmmu*               pGmmu                                 = pGpu->gmmu();
+    gam::gmmu::Gmmu*               pGmmu                                 = pGpu->getGmmu();
     const gam::gmmu::AddressSpace* pAddressSpaces[gam::gmmu::kAsidCount] = {};
     for (int asid = 0; asid < gam::gmmu::kAsidCount; ++asid)
     {
@@ -191,13 +191,13 @@ TEST_F(GamGmmuTest, ResetClearsTranslationStateAndKeepsGmmuAndAddressSpaces)
 
     ASSERT_EQ(gamGpuReset(gpu), GAM_SUCCESS);
 
-    const gam::core::Gpu* pGpuAfter = gam::core::GlobalManager::instance().findGpuByHandle(gpu);
+    const gam::core::Gpu* pGpuAfter = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     ASSERT_EQ(pGpuAfter, static_cast<const gam::core::Gpu*>(pGpu));
-    EXPECT_EQ(pGpuAfter->gmmu(), pGmmu);
+    EXPECT_EQ(pGpuAfter->getGmmu(), pGmmu);
     EXPECT_EQ(pGpuAfter->handle(), gpu);
     for (int asid = 0; asid < gam::gmmu::kAsidCount; ++asid)
     {
-        EXPECT_EQ(pGpuAfter->gmmu()->getAddressSpace(asid), pAddressSpaces[asid]) << "asid=" << asid;
+        EXPECT_EQ(pGpuAfter->getGmmu()->getAddressSpace(asid), pAddressSpaces[asid]) << "asid=" << asid;
         EXPECT_FALSE(pAddressSpaces[asid]->hasPageTableRoot()) << "asid=" << asid;
     }
 
@@ -215,20 +215,20 @@ TEST_F(GamGmmuTest, DestroyThenCreateBuildsANewGmmu)
 
     GAMgpu first = -1;
     ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
-    const gam::core::Gpu* pFirst = gam::core::GlobalManager::instance().findGpuByHandle(first);
+    const gam::core::Gpu* pFirst = gam::core::GlobalManager::getInstance().findGpuByHandle(first);
     expectGpuGmmu(pFirst);
     ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
-    EXPECT_EQ(gam::core::GlobalManager::instance().findGpuByHandle(first), nullptr);
+    EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(first), nullptr);
 
     GAMgpu second = -1;
     ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
     EXPECT_NE(second, first);
 
-    const gam::core::Gpu* pSecond = gam::core::GlobalManager::instance().findGpuByHandle(second);
+    const gam::core::Gpu* pSecond = gam::core::GlobalManager::getInstance().findGpuByHandle(second);
     expectGpuGmmu(pSecond);
 
     std::uint64_t physAddr = 0;
-    EXPECT_EQ(pSecond->gmmu()->translate(0, gam::gmmu::kPageSize, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(pSecond->getGmmu()->translate(0, gam::gmmu::kPageSize, &physAddr), GAM_ERROR_INVALID_VALUE);
 }
 
 class GamGmmuWalkTest : public ::testing::Test
@@ -432,11 +432,11 @@ TEST(GamGmmuCreateTest, RejectsNullOutPointerAndSecondCreateOnGpu)
                        gam::core::kSoftwarePciVendorId,
                        gam::core::kSoftwarePciDeviceId,
                        gam::core::kSoftwarePciClassCode);
-    EXPECT_EQ(gpu.gmmu(), nullptr);
+    EXPECT_EQ(gpu.getGmmu(), nullptr);
     ASSERT_EQ(gpu.createGmmu(), GAM_SUCCESS);
     expectGpuGmmu(&gpu);
     EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_INVALID_VALUE);
-    ASSERT_NE(gpu.gmmu(), nullptr);
+    ASSERT_NE(gpu.getGmmu(), nullptr);
 }
 
 TEST(GamGpuRegistryGmmuTest, SuccessfulCreateRegistersGpuWithGmmu)

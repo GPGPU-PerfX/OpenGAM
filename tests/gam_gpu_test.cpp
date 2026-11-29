@@ -73,7 +73,7 @@ protected:
     void SetUp() override
     {
         ::testing::FLAGS_gtest_death_test_style = "threadsafe";
-        gam::core::GlobalManager::instance().deinit();
+        gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
@@ -82,7 +82,7 @@ protected:
     void TearDown() override
     {
         gam::util::unregisterLogCallback();
-        gam::core::GlobalManager::instance().deinit();
+        gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
     }
 
@@ -898,7 +898,7 @@ TEST(GamGpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
     EXPECT_EQ(pGpu->pciVendorId(), 0x0824);
     EXPECT_EQ(pGpu->pciDeviceId(), 0x1978);
     EXPECT_EQ(pGpu->pciClassCode(), 0x030200);
-    EXPECT_EQ(registry.gpuAt(0), pGpu);
+    EXPECT_EQ(registry.getGpu(0), pGpu);
     EXPECT_EQ(registry.findGpuByOrdinal(0), pGpu);
     EXPECT_EQ(registry.findGpuByHandle(pGpu->handle()), pGpu);
 }
@@ -927,7 +927,7 @@ TEST(GamGpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
     EXPECT_EQ(registry.count(), 1);
     EXPECT_EQ(registry.findGpuByOrdinal(0), nullptr);
     EXPECT_EQ(registry.findGpuByOrdinal(1), pSecond);
-    EXPECT_EQ(registry.gpuAt(0), pSecond);
+    EXPECT_EQ(registry.getGpu(0), pSecond);
     EXPECT_EQ(registry.findGpuByHandle(firstHandle), nullptr);
     EXPECT_EQ(registry.findGpuByHandle(secondHandle), pSecond);
 
@@ -941,8 +941,8 @@ TEST(GamGpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
     EXPECT_EQ(registry.count(), 2);
     EXPECT_EQ(registry.findGpuByOrdinal(0), pReused);
     EXPECT_EQ(registry.findGpuByHandle(pReused->handle()), pReused);
-    EXPECT_EQ(registry.gpuAt(0), pReused);
-    EXPECT_EQ(registry.gpuAt(1), pSecond);
+    EXPECT_EQ(registry.getGpu(0), pReused);
+    EXPECT_EQ(registry.getGpu(1), pSecond);
 }
 
 TEST(GamGpuRegistryTest, CreateFailsAtMaxGpus)
@@ -965,7 +965,7 @@ TEST(GamGpuRegistryTest, CreateFailsAtMaxGpus)
 
     registry.destroyAll();
     EXPECT_EQ(registry.count(), 0);
-    EXPECT_EQ(registry.gpuAt(0), nullptr);
+    EXPECT_EQ(registry.getGpu(0), nullptr);
 
     gam::core::Gpu* pGpu = nullptr;
     result               = registry.create(&pGpu, 1, 1, 1);

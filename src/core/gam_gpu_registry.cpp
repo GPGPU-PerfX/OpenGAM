@@ -151,7 +151,7 @@ int GpuRegistry::count() const
 }
 
 // =====================================================================================================================
-const Gpu* GpuRegistry::gpuAt(int index) const
+const Gpu* GpuRegistry::getGpu(int index) const
 {
     if ((index < 0) || (index >= m_count))
     {

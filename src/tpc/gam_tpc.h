@@ -44,10 +44,10 @@ public:
     int smCount() const;
 
     // Return the SM at index in the range 0 .. smCount()-1, or null.
-    const sm::Sm* smAt(int index) const;
+    const sm::Sm* getSm(int index) const;
 
     // Return the mutable SM at index in the range 0 .. smCount()-1, or null.
-    sm::Sm* smAt(int index);
+    sm::Sm* getSm(int index);
 
     // Reset per-TPC state and walk owned SMs. The object and SM tree remain valid.
     void reset();

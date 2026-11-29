@@ -144,7 +144,7 @@ int Gpu::gpcCount() const
 }
 
 // =====================================================================================================================
-const gpc::Gpc* Gpu::gpcAt(int index) const
+const gpc::Gpc* Gpu::getGpc(int index) const
 {
     if ((index < 0) || (index >= m_gpcCount) || (m_pGpcs == nullptr))
     {
@@ -155,9 +155,9 @@ const gpc::Gpc* Gpu::gpcAt(int index) const
 }
 
 // =====================================================================================================================
-gpc::Gpc* Gpu::gpcAt(int index)
+gpc::Gpc* Gpu::getGpc(int index)
 {
-    return const_cast<gpc::Gpc*>(static_cast<const Gpu*>(this)->gpcAt(index));
+    return const_cast<gpc::Gpc*>(static_cast<const Gpu*>(this)->getGpc(index));
 }
 
 // =====================================================================================================================
@@ -218,15 +218,15 @@ void Gpu::destroyGmmu()
 }
 
 // =====================================================================================================================
-const gmmu::Gmmu* Gpu::gmmu() const
+const gmmu::Gmmu* Gpu::getGmmu() const
 {
     return m_pGmmu;
 }
 
 // =====================================================================================================================
-gmmu::Gmmu* Gpu::gmmu()
+gmmu::Gmmu* Gpu::getGmmu()
 {
-    return const_cast<gmmu::Gmmu*>(static_cast<const Gpu*>(this)->gmmu());
+    return const_cast<gmmu::Gmmu*>(static_cast<const Gpu*>(this)->getGmmu());
 }
 
 } // namespace core
