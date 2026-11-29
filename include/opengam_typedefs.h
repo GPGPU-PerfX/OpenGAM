@@ -68,10 +68,10 @@ typedef GAMresult GAMAPI (*PFN_gamInit_v10)(int flags);
 /**
  * @brief Function pointer for ::gamDeinit, introduced in OpenGAM 0.1.
  *
- * The pointed-to function has the same contract as the declaration in `opengam.h`: \p flags must be 0, a successful
- * call is idempotent, and the function returns ::GAM_SUCCESS or ::GAM_ERROR_INVALID_VALUE.
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: a successful call is idempotent
+ * and returns ::GAM_SUCCESS.
  */
-typedef GAMresult GAMAPI (*PFN_gamDeinit_v10)(int flags);
+typedef GAMresult GAMAPI (*PFN_gamDeinit_v10)(void);
 
 /**
  * @def PFN_gamGpuGetCount

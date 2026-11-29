@@ -673,7 +673,7 @@ TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
 
     GAMgpu oldGpu = -1;
     ASSERT_EQ(gamGpuCreate(&oldGpu, 0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
+    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
 
     int count = -1;
     EXPECT_EQ(gamGpuGetCount(&count), GAM_ERROR_DEINITIALIZED);
@@ -693,7 +693,7 @@ TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
 TEST_F(GamGpuTest, ApisAfterDeinitLogOneErrorInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
+    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
 
     ErrorCapture capture;
     gam::util::registerLogCallback(captureErrors, &capture);
@@ -752,44 +752,15 @@ TEST_F(GamGpuTest, ApisAfterDeinitLogOneErrorInDebugBuilds)
 
 TEST_F(GamGpuTest, DeinitIsIdempotent)
 {
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
+    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
 
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
+    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
 
     int count = -1;
     EXPECT_EQ(gamGpuGetCount(&count), GAM_ERROR_DEINITIALIZED);
-}
-
-TEST_F(GamGpuTest, NonzeroDeinitFlagsReturnInvalidValue)
-{
-    EXPECT_EQ(gamDeinit(1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamDeinit(-1), GAM_ERROR_INVALID_VALUE);
-
-    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(1), GAM_ERROR_INVALID_VALUE);
-
-    int count = -1;
-    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    EXPECT_EQ(count, 0);
-
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
-}
-
-TEST_F(GamGpuTest, NonzeroDeinitFlagsLogOneErrorInDebugBuilds)
-{
-    ErrorCapture capture;
-    gam::util::registerLogCallback(captureErrors, &capture);
-
-    EXPECT_EQ(gamDeinit(7), GAM_ERROR_INVALID_VALUE);
-#if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("flags must be 0, got 7"), std::string::npos);
-#else
-    EXPECT_EQ(capture.errorCount, 0);
-#endif
 }
 
 TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
@@ -798,7 +769,7 @@ TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
 
     GAMgpu oldGpu = -1;
     ASSERT_EQ(gamGpuCreate(&oldGpu, 0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
+    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
 
     EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_DEINITIALIZED);
     EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_DEINITIALIZED);
@@ -825,7 +796,7 @@ TEST_F(GamGpuTest, GetVersionWorksWithoutInitAndAfterDeinit)
     EXPECT_EQ(version, GAM_MODEL_VERSION);
 
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
+    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
 
     version = -1;
     ASSERT_EQ(gamModelGetVersion(&version), GAM_SUCCESS);
@@ -837,10 +808,10 @@ TEST_F(GamGpuTest, DeinitSuccessLogsNoError)
     ErrorCapture capture;
     gam::util::registerLogCallback(captureErrors, &capture);
 
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
+    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
+    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
     EXPECT_EQ(capture.errorCount, 0);
 }
 

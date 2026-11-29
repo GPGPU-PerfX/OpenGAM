@@ -95,8 +95,8 @@ typedef enum GAMresult_enum
 
     /**
      * One or more parameters are not within an acceptable range of values. This includes a required pointer that is
-     * null, a non-zero flags value passed to ::gamInit, ::gamDeinit, or ::gamGpuCreate, an out-of-range ordinal passed
-     * to ::gamGpuGet, a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered, and an invalid handle
+     * null, a non-zero flags value passed to ::gamInit or ::gamGpuCreate, an out-of-range ordinal passed to
+     * ::gamGpuGet, a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered, and an invalid handle
      * passed to ::gamGpuDestroy or ::gamGpuReset.
      */
     GAM_ERROR_INVALID_VALUE = 1,
@@ -172,8 +172,7 @@ GAMresult GAMAPI gamInit(int flags);
 /**
  * @brief Deinitializes the OpenGAM library.
  *
- * Destroys any remaining registered GPUs and tears down process settings and logging. \p flags must be 0. Any other
- * value returns ::GAM_ERROR_INVALID_VALUE, including when the library is not initialized.
+ * Destroys any remaining registered GPUs and tears down process settings and logging.
  *
  * The call is idempotent: if the library is uninitialized or already deinitialized, the function returns
  * ::GAM_SUCCESS. After a successful deinit, entry points that require initialization return
@@ -181,13 +180,10 @@ GAMresult GAMAPI gamInit(int flags);
  *
  * ::gamModelGetVersion does not require initialization and remains usable after teardown.
  *
- * @param flags Must be 0.
- *
  * @return
- * ::GAM_SUCCESS,
- * ::GAM_ERROR_INVALID_VALUE
+ * ::GAM_SUCCESS
  */
-GAMresult GAMAPI gamDeinit(int flags);
+GAMresult GAMAPI gamDeinit(void);
 
 /**
  * @defgroup GAM_GPU Physical GPU enumeration

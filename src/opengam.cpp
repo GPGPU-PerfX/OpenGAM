@@ -39,14 +39,8 @@ extern "C" GAMresult GAMAPI gamInit(int flags)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamDeinit(int flags)
+extern "C" GAMresult GAMAPI gamDeinit(void)
 {
-    if (flags != 0)
-    {
-        GAM_LOG_ERROR("flags must be 0, got %d", flags);
-        return GAM_ERROR_INVALID_VALUE;
-    }
-
     gam::core::GlobalManager::instance().deinit();
     return GAM_SUCCESS;
 }

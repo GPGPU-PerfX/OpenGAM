@@ -193,9 +193,8 @@ The workflow:
     create a GPU.
   - After `gamDeinit`, `gamInit(0)` may be called again.
 
-- `gamDeinit(int flags)` destroys any remaining registered GPUs and tears down
+- `gamDeinit(void)` destroys any remaining registered GPUs and tears down
   settings and logging.
-  - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
   - The call is idempotent: uninitialized or already deinitialized returns
     `GAM_SUCCESS`.
   - After deinit, APIs that require init return `GAM_ERROR_DEINITIALIZED`.
