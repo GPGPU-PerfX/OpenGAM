@@ -77,17 +77,17 @@ inline bool isPageAligned(std::uint64_t value)
     return (value & (kPageSize - 1U)) == 0U;
 }
 
-// Return true if va fits in the implemented 48-bit virtual-address width.
-inline bool isVirtualAddressInRange(std::uint64_t va)
+// Return true if virtAddr fits in the implemented 48-bit virtual-address width.
+inline bool isVirtualAddressInRange(std::uint64_t virtAddr)
 {
-    return (va & ~kVirtualAddressMask) == 0U;
+    return (virtAddr & ~kVirtualAddressMask) == 0U;
 }
 
-// Return the 9-bit index at the given page-table level for va. Level 0 is the root.
-inline int pageTableIndex(std::uint64_t va, int level)
+// Return the 9-bit index at the given page-table level for virtAddr. Level 0 is the root.
+inline int pageTableIndex(std::uint64_t virtAddr, int level)
 {
     const int shift = kPageShift + (kPageTableIndexBits * (kPageTableLevelCount - 1 - level));
-    return static_cast<int>((va >> shift) & kPageTableIndexMask);
+    return static_cast<int>((virtAddr >> shift) & kPageTableIndexMask);
 }
 
 // Build a valid OpenGAM PDE or PTE that points at the given page-aligned physical address.

@@ -69,8 +69,8 @@ public:
     // Return the number of channels currently owned under pContext.
     int getChannelCount(const Context* pContext) const;
 
-    // Look up the ASID for pChannel and write the GMMU translation of va to *pPhysAddr.
-    GAMresult translate(const Channel* pChannel, std::uint64_t va, std::uint64_t* pPhysAddr) const;
+    // Look up the ASID for pChannel and write the GMMU translation of virtAddr to *pPhysAddr.
+    GAMresult translate(const Channel* pChannel, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
 
     // Destroy all channels and then all contexts, and release ASID assignments. The command processor remains valid.
     void reset();
