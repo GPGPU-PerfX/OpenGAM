@@ -26,12 +26,14 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_tpcCountPerGpc(0)
     , m_smCountPerTpc(0)
     , m_pGpcs(nullptr)
+    , m_pGmmu(nullptr)
 {
 }
 
 // =====================================================================================================================
 Gpu::~Gpu()
 {
+    destroyGmmu();
     destroyTopology();
 }
 
@@ -168,10 +170,63 @@ int Gpu::smCount() const
 void Gpu::reset()
 {
     // TODO: Drain and free per-GPU work, memory, and context when the GPU model owns that state.
+    if (m_pGmmu != nullptr)
+    {
+        m_pGmmu->reset();
+    }
+
     for (int i = 0; i < m_gpcCount; ++i)
     {
         m_pGpcs[i]->reset();
     }
+}
+
+// =====================================================================================================================
+GAMresult Gpu::createGmmu()
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pGmmu != nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
+        return result;
+    }
+
+    gmmu::Gmmu* pGmmu = nullptr;
+    result            = gmmu::Gmmu::create(&pGmmu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
+        return result;
+    }
+
+    m_pGmmu = pGmmu;
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::destroyGmmu()
+{
+    if (m_pGmmu == nullptr)
+    {
+        return;
+    }
+
+    delete m_pGmmu;
+    m_pGmmu = nullptr;
+}
+
+// =====================================================================================================================
+const gmmu::Gmmu* Gpu::gmmu() const
+{
+    return m_pGmmu;
+}
+
+// =====================================================================================================================
+gmmu::Gmmu* Gpu::gmmu()
+{
+    return const_cast<gmmu::Gmmu*>(static_cast<const Gpu*>(this)->gmmu());
 }
 
 } // namespace core

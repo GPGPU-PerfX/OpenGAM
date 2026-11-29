@@ -26,6 +26,7 @@ add_subdirectory(src/util)
 add_subdirectory(src/sm)
 add_subdirectory(src/tpc)
 add_subdirectory(src/gpc)
+add_subdirectory(src/gmmu)
 add_subdirectory(src/core)
 
 add_library(opengam SHARED src/opengam.cpp)
@@ -90,6 +91,7 @@ add_executable(gamUnittests
     tests/gam_gpu_test.cpp
     tests/gam_settings_test.cpp
     tests/gam_topology_test.cpp
+    tests/gam_gmmu_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE
