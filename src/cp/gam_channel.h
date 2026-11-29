@@ -23,11 +23,12 @@ namespace gam
 namespace cp
 {
 
-class CmdProcessor;
-
 class Channel
 {
 public:
+    // Create a channel under pContext and write the object to *ppChannel.
+    static GAMresult create(Channel** ppChannel, Context* pContext);
+
     // Destroy this channel.
     ~Channel();
 
@@ -47,11 +48,6 @@ public:
     Context* getContext();
 
 private:
-    friend class CmdProcessor;
-
-    // Create a channel under pContext and write the object to *ppChannel.
-    static GAMresult create(Channel** ppChannel, Context* pContext);
-
     // Construct a channel owned by pContext.
     explicit Channel(Context* pContext);
 

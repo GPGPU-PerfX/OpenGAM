@@ -19,7 +19,6 @@ namespace cp
 Context::Context(int asid, gmmu::AddressSpace* pAddressSpace)
     : m_asid(asid)
     , m_pAddressSpace(pAddressSpace)
-    , m_channelCount(0)
 {
 }
 
@@ -66,27 +65,6 @@ const gmmu::AddressSpace* Context::getAddressSpace() const
 gmmu::AddressSpace* Context::getAddressSpace()
 {
     return const_cast<gmmu::AddressSpace*>(static_cast<const Context*>(this)->getAddressSpace());
-}
-
-// =====================================================================================================================
-int Context::channelCount() const
-{
-    return m_channelCount;
-}
-
-// =====================================================================================================================
-void Context::incrementChannelCount()
-{
-    ++m_channelCount;
-}
-
-// =====================================================================================================================
-void Context::decrementChannelCount()
-{
-    if (m_channelCount > 0)
-    {
-        --m_channelCount;
-    }
 }
 
 } // namespace cp

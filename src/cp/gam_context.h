@@ -24,11 +24,12 @@ namespace gam
 namespace cp
 {
 
-class CmdProcessor;
-
 class Context
 {
 public:
+    // Create a context bound to asid and pAddressSpace and write the object to *ppContext.
+    static GAMresult create(Context** ppContext, int asid, gmmu::AddressSpace* pAddressSpace);
+
     // Destroy this context.
     ~Context();
 
@@ -47,32 +48,15 @@ public:
     // Return the mutable address space bound to this context.
     gmmu::AddressSpace* getAddressSpace();
 
-    // Return the number of channels currently created under this context.
-    int channelCount() const;
-
 private:
-    friend class CmdProcessor;
-
-    // Create a context bound to asid and pAddressSpace and write the object to *ppContext.
-    static GAMresult create(Context** ppContext, int asid, gmmu::AddressSpace* pAddressSpace);
-
-    // Construct a context bound to asid and pAddressSpace, with no channels.
+    // Construct a context bound to asid and pAddressSpace.
     Context(int asid, gmmu::AddressSpace* pAddressSpace);
-
-    // Increase the number of channels created under this context by one.
-    void incrementChannelCount();
-
-    // Decrease the number of channels created under this context by one.
-    void decrementChannelCount();
 
     // ASID bound to this context, in the range 0 .. kAsidCount-1.
     int m_asid;
 
     // Address space bound to this context.
     gmmu::AddressSpace* m_pAddressSpace;
-
-    // Number of channels currently created under this context.
-    int m_channelCount;
 };
 
 } // namespace cp

@@ -332,12 +332,12 @@ TEST_F(GamContextTest, DestroyContextFailsWhileChannelsRemainAndReusesAsid)
     gam::cp::Channel* pChannel = nullptr;
     ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
     ASSERT_NE(pChannel, nullptr);
-    EXPECT_EQ(pContext->channelCount(), 1);
+    EXPECT_EQ(m_pCmdProcessor->channelCount(pContext), 1);
     EXPECT_EQ(m_pCmdProcessor->destroyContext(pContext), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(pContext->channelCount(), 1);
+    EXPECT_EQ(m_pCmdProcessor->channelCount(pContext), 1);
 
     ASSERT_EQ(m_pCmdProcessor->destroyChannel(pChannel), GAM_SUCCESS);
-    EXPECT_EQ(pContext->channelCount(), 0);
+    EXPECT_EQ(m_pCmdProcessor->channelCount(pContext), 0);
     ASSERT_EQ(m_pCmdProcessor->destroyContext(pContext), GAM_SUCCESS);
 
     gam::cp::Context* pReused = nullptr;
@@ -387,7 +387,7 @@ TEST_F(GamChannelTest, ThirtyTwoChannelsSucceedAndThirtyThirdFails)
         EXPECT_EQ(pChannels[i]->getContext(), pContext) << "channel=" << i;
     }
 
-    EXPECT_EQ(pContext->channelCount(), gam::cp::kMaxChannelCount);
+    EXPECT_EQ(m_pCmdProcessor->channelCount(pContext), gam::cp::kMaxChannelCount);
 
     gam::cp::Channel* pRejected = reinterpret_cast<gam::cp::Channel*>(0x1);
     EXPECT_EQ(m_pCmdProcessor->createChannel(pContext, &pRejected), GAM_ERROR_INVALID_VALUE);

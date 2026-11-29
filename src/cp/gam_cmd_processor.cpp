@@ -136,20 +136,36 @@ int CmdProcessor::findFreeChannelSlot() const
 }
 
 // =====================================================================================================================
+int CmdProcessor::channelCount(const Context* pContext) const
+{
+    int count = 0;
+
+    if (pContext == nullptr)
+    {
+        return count;
+    }
+
+    for (int i = 0; i < kMaxChannelCount; ++i)
+    {
+        if ((m_pChannels[i] != nullptr) && (m_pChannels[i]->getContext() == pContext))
+        {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+// =====================================================================================================================
 void CmdProcessor::destroyAllChannels()
 {
     for (int i = 0; i < kMaxChannelCount; ++i)
     {
         if (m_pChannels[i] != nullptr)
         {
-            Context* pContext = m_pChannels[i]->getContext();
             delete m_pChannels[i];
             m_pChannels[i] = nullptr;
             --m_channelCount;
-            if (pContext != nullptr)
-            {
-                pContext->decrementChannelCount();
-            }
         }
     }
 }
@@ -223,7 +239,7 @@ GAMresult CmdProcessor::destroyContext(Context* pContext)
     GAMresult result = GAM_SUCCESS;
 
     const int index = findContextIndex(pContext);
-    if ((index < 0) || (pContext->channelCount() != 0))
+    if ((index < 0) || (channelCount(pContext) != 0))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to destroy context, result=%d", result);
@@ -271,7 +287,6 @@ GAMresult CmdProcessor::createChannel(Context* pContext, Channel** ppChannel)
     }
 
     m_pChannels[slot] = pChannel;
-    pContext->incrementChannelCount();
     ++m_channelCount;
     *ppChannel = pChannel;
     return result;
@@ -290,14 +305,9 @@ GAMresult CmdProcessor::destroyChannel(Channel* pChannel)
         return result;
     }
 
-    Context* pContext = pChannel->getContext();
     delete pChannel;
     m_pChannels[index] = nullptr;
     --m_channelCount;
-    if (pContext != nullptr)
-    {
-        pContext->decrementChannelCount();
-    }
 
     return result;
 }

@@ -445,6 +445,13 @@ In first-party C++ class and struct declarations:
 - Those comments are English and factual. Do not put the comment on the same line
   as the declaration.
 
+Do not use C++ `friend` declarations.
+
+- A class must not grant another class or function access to its private or
+  protected members with `friend`.
+- If a class has a static `create` factory, keep the constructor private and
+  make the factory public so callers do not need friend access.
+
 First-party comments and documentation must use official wording.
 
 - Do not use informal development-phase terms such as "this cut".
