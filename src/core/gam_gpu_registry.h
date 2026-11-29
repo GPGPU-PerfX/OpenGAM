@@ -38,8 +38,8 @@ public:
     // Not assignable.
     GpuRegistry& operator=(const GpuRegistry&) = delete;
 
-    // Create a software GPU at the lowest free slot and issue a handle, or return null and set *pResult.
-    Gpu* create(GAMresult* pResult);
+    // Create a software GPU at the lowest free slot, issue a handle, and write the GPU to *ppGpu.
+    GAMresult create(Gpu** ppGpu);
 
     // Unregister and destroy pGpu if it is owned by this registry. Null is a no-op.
     void destroy(Gpu* pGpu);

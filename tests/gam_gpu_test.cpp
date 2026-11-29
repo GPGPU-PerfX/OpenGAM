@@ -824,9 +824,10 @@ TEST(GpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
-    gam::core::Gpu*        pGpu   = registry.create(&result);
+    gam::core::Gpu*        pGpu   = nullptr;
+    result                        = registry.create(&pGpu);
+    ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
-    EXPECT_EQ(result, GAM_SUCCESS);
     EXPECT_EQ(registry.count(), 1);
     EXPECT_EQ(pGpu->ordinal(), 0);
     EXPECT_EQ(pGpu->pciVendorId(), gam::core::kSoftwarePciVendorId);
@@ -844,8 +845,12 @@ TEST(GpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result  = GAM_SUCCESS;
-    gam::core::Gpu*        pFirst  = registry.create(&result);
-    gam::core::Gpu*        pSecond = registry.create(&result);
+    gam::core::Gpu*        pFirst  = nullptr;
+    gam::core::Gpu*        pSecond = nullptr;
+    result                         = registry.create(&pFirst);
+    ASSERT_EQ(result, GAM_SUCCESS);
+    result = registry.create(&pSecond);
+    ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pFirst, nullptr);
     ASSERT_NE(pSecond, nullptr);
     EXPECT_EQ(pFirst->ordinal(), 0);
@@ -864,9 +869,10 @@ TEST(GpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
     EXPECT_EQ(registry.findGpuByHandle(firstHandle), nullptr);
     EXPECT_EQ(registry.findGpuByHandle(secondHandle), pSecond);
 
-    gam::core::Gpu* pReused = registry.create(&result);
+    gam::core::Gpu* pReused = nullptr;
+    result                  = registry.create(&pReused);
+    ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pReused, nullptr);
-    EXPECT_EQ(result, GAM_SUCCESS);
     EXPECT_EQ(pReused->ordinal(), 0);
     EXPECT_NE(pReused->handle(), firstHandle);
     EXPECT_NE(pReused->handle(), secondHandle);
@@ -883,21 +889,26 @@ TEST(GpuRegistryTest, CreateFailsAtMaxGpus)
     GAMresult              result = GAM_SUCCESS;
     for (int i = 0; i < GAM_MAX_GPUS; ++i)
     {
-        ASSERT_NE(registry.create(&result), nullptr) << "failed to create GPU " << i;
-        EXPECT_EQ(result, GAM_SUCCESS);
+        gam::core::Gpu* pGpu = nullptr;
+        result               = registry.create(&pGpu);
+        ASSERT_EQ(result, GAM_SUCCESS) << "failed to create GPU " << i;
+        ASSERT_NE(pGpu, nullptr) << "failed to create GPU " << i;
     }
 
     EXPECT_EQ(registry.count(), GAM_MAX_GPUS);
-    EXPECT_EQ(registry.create(&result), nullptr);
+    gam::core::Gpu* pRejected = nullptr;
+    result                    = registry.create(&pRejected);
     EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(pRejected, nullptr);
 
     registry.destroyAll();
     EXPECT_EQ(registry.count(), 0);
     EXPECT_EQ(registry.gpuAt(0), nullptr);
 
-    gam::core::Gpu* pGpu = registry.create(&result);
+    gam::core::Gpu* pGpu = nullptr;
+    result               = registry.create(&pGpu);
+    ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
-    EXPECT_EQ(result, GAM_SUCCESS);
     EXPECT_EQ(pGpu->ordinal(), 0);
 }
 
@@ -905,7 +916,9 @@ TEST(GpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
-    gam::core::Gpu*        pGpu   = registry.create(&result);
+    gam::core::Gpu*        pGpu   = nullptr;
+    result                        = registry.create(&pGpu);
+    ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     const GAMgpu firstHandle = pGpu->handle();
 
@@ -915,9 +928,20 @@ TEST(GpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
     EXPECT_EQ(registry.count(), 0);
     EXPECT_EQ(registry.findGpuByHandle(firstHandle), nullptr);
 
-    pGpu = registry.create(&result);
+    pGpu   = nullptr;
+    result = registry.create(&pGpu);
+    ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_NE(pGpu->handle(), firstHandle);
+}
+
+TEST(GpuRegistryTest, CreateRejectsNullOutPointer)
+{
+    gam::core::GpuRegistry registry;
+    GAMresult              result = GAM_SUCCESS;
+    result                        = registry.create(nullptr);
+    EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(registry.count(), 0);
 }
 
 TEST(GpuRegistryTest, FindGpuByHandleRejectsUnusedValues)

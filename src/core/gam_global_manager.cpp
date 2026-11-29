@@ -213,8 +213,9 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
         return result;
     }
 
-    Gpu* pCreated = m_gpuRegistry.create(&result);
-    if (pCreated == nullptr)
+    Gpu* pCreated = nullptr;
+    result        = m_gpuRegistry.create(&pCreated);
+    if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
         if (result == GAM_ERROR_INVALID_VALUE)

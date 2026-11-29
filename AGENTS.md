@@ -345,6 +345,11 @@ In first-party C++ interface function definitions that return or thread a
 - Do not put a blank line between an assignment to `result` and the
   immediately following `if` that uses it.
 
+Internal APIs that can fail should return `GAMresult`.
+
+- Object outputs use a `T**` out-parameter named with a leading `p`, such as
+  `ppGpu`.
+
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.
 

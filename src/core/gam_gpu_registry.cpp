@@ -5,6 +5,8 @@
 
 #include "gam_gpu_registry.h"
 
+#include "gam_log.h"
+
 #include <climits>
 #include <new>
 
@@ -31,18 +33,21 @@ GpuRegistry::~GpuRegistry()
 }
 
 // =====================================================================================================================
-Gpu* GpuRegistry::create(GAMresult* pResult)
+GAMresult GpuRegistry::create(Gpu** ppGpu)
 {
     GAMresult result = GAM_SUCCESS;
+
+    if (ppGpu == nullptr)
+    {
+        GAM_LOG_ERROR("ppGpu is NULL");
+        result = GAM_ERROR_INVALID_VALUE;
+        return result;
+    }
 
     if (m_count >= GAM_MAX_GPUS)
     {
         result = GAM_ERROR_INVALID_VALUE;
-        if (pResult != nullptr)
-        {
-            *pResult = result;
-        }
-        return nullptr;
+        return result;
     }
 
     // Handles start at 1 and increment only after a successful create. A stored 0 means INT_MAX was already issued
@@ -50,11 +55,7 @@ Gpu* GpuRegistry::create(GAMresult* pResult)
     if (m_nextHandle < 1)
     {
         result = GAM_ERROR_UNKNOWN;
-        if (pResult != nullptr)
-        {
-            *pResult = result;
-        }
-        return nullptr;
+        return result;
     }
 
     for (int i = 0; i < GAM_MAX_GPUS; ++i)
@@ -69,11 +70,7 @@ Gpu* GpuRegistry::create(GAMresult* pResult)
             if (pGpu == nullptr)
             {
                 result = GAM_ERROR_OUT_OF_MEMORY;
-                if (pResult != nullptr)
-                {
-                    *pResult = result;
-                }
-                return nullptr;
+                return result;
             }
 
             m_pGpus[i] = pGpu;
@@ -87,20 +84,13 @@ Gpu* GpuRegistry::create(GAMresult* pResult)
                 ++m_nextHandle;
             }
 
-            if (pResult != nullptr)
-            {
-                *pResult = result;
-            }
-            return pGpu;
+            *ppGpu = pGpu;
+            return result;
         }
     }
 
     result = GAM_ERROR_UNKNOWN;
-    if (pResult != nullptr)
-    {
-        *pResult = result;
-    }
-    return nullptr;
+    return result;
 }
 
 // =====================================================================================================================
