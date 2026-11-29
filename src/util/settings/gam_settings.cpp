@@ -8,6 +8,7 @@
 #include "gam_log.h"
 
 #include <cctype>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +28,9 @@ constexpr const char kEnvConfigDir[]    = "OPENGAM_CONFIG_DIR";
 constexpr const char kEnvSettingsFile[] = "OPENGAM_SETTINGS_FILE";
 constexpr const char kEnvDumpSettings[] = "OPENGAM_DUMP_SETTINGS";
 constexpr const char kEnvLogFile[]      = "OPENGAM_LOG_FILE";
+constexpr const char kEnvGpcCount[]     = "OPENGAM_GPC_COUNT";
+constexpr const char kEnvTpcPerGpc[]    = "OPENGAM_TPC_PER_GPC";
+constexpr const char kEnvSmPerTpc[]     = "OPENGAM_SM_PER_TPC";
 
 // =====================================================================================================================
 const char* skipSpaces(const char* pBegin)
@@ -80,6 +84,37 @@ bool copyCString(char* pDest, std::size_t destSize, const char* pSource)
     }
 
     return copyRange(pDest, destSize, pSource, pSource + std::strlen(pSource));
+}
+
+// =====================================================================================================================
+bool parseInt(const char* pBegin, const char* pEnd, int* pValue)
+{
+    if (pValue == nullptr || pBegin == nullptr || pEnd == nullptr || pEnd <= pBegin)
+    {
+        return false;
+    }
+
+    char buffer[32];
+    if (!copyRange(buffer, sizeof(buffer), pBegin, pEnd))
+    {
+        return false;
+    }
+
+    char* pParseEnd  = nullptr;
+    errno            = 0;
+    const long value = std::strtol(buffer, &pParseEnd, 10);
+    if ((errno != 0) || (pParseEnd == buffer) || (*pParseEnd != '\0'))
+    {
+        return false;
+    }
+
+    if ((value < static_cast<long>(INT_MIN)) || (value > static_cast<long>(INT_MAX)))
+    {
+        return false;
+    }
+
+    *pValue = static_cast<int>(value);
+    return true;
 }
 
 // =====================================================================================================================
@@ -201,6 +236,15 @@ void initializeDefaults(Settings* pSettings)
 
     pSettings->logFile[0]    = '\0';
     pSettings->logFileSource = Source::Default;
+
+    pSettings->gpcCount       = kDefaultGpcCount;
+    pSettings->gpcCountSource = Source::Default;
+
+    pSettings->tpcPerGpc       = kDefaultTpcPerGpc;
+    pSettings->tpcPerGpcSource = Source::Default;
+
+    pSettings->smPerTpc       = kDefaultSmPerTpc;
+    pSettings->smPerTpcSource = Source::Default;
 }
 
 // =====================================================================================================================
@@ -281,6 +325,48 @@ void applyKeyValue(Settings*   pSettings,
         }
 
         pSettings->logFileSource = source;
+        return;
+    }
+
+    if (std::strcmp(key, "GpcCount") == 0)
+    {
+        int value = 0;
+        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxGpcCount))
+        {
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'GpcCount'");
+            return;
+        }
+
+        pSettings->gpcCount       = value;
+        pSettings->gpcCountSource = source;
+        return;
+    }
+
+    if (std::strcmp(key, "TpcPerGpc") == 0)
+    {
+        int value = 0;
+        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxTpcPerGpc))
+        {
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'TpcPerGpc'");
+            return;
+        }
+
+        pSettings->tpcPerGpc       = value;
+        pSettings->tpcPerGpcSource = source;
+        return;
+    }
+
+    if (std::strcmp(key, "SmPerTpc") == 0)
+    {
+        int value = 0;
+        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxSmPerTpc))
+        {
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'SmPerTpc'");
+            return;
+        }
+
+        pSettings->smPerTpc       = value;
+        pSettings->smPerTpcSource = source;
         return;
     }
 
@@ -400,6 +486,33 @@ void applyEnvString(Settings*   pSettings,
 }
 
 // =====================================================================================================================
+void applyEnvInt(const char* pEnvName, int minValue, int maxValue, int* pDest, Source* pSource)
+{
+    const char* pRaw = std::getenv(pEnvName);
+    if (pRaw == nullptr)
+    {
+        return;
+    }
+
+    const char* pBegin = skipSpaces(pRaw);
+    const char* pEnd   = trimEnd(pBegin, pBegin + std::strlen(pBegin));
+    int         value  = 0;
+    if (!parseInt(pBegin, pEnd, &value) || (value < minValue) || (value > maxValue))
+    {
+        log(LogLevel::Warn,
+            __FILE__,
+            __LINE__,
+            __func__,
+            "ignoring invalid %s value; keeping the previous setting",
+            pEnvName);
+        return;
+    }
+
+    *pDest   = value;
+    *pSource = Source::Environment;
+}
+
+// =====================================================================================================================
 void applyEnvironment(Settings* pSettings)
 {
     applyEnvString(pSettings,
@@ -439,6 +552,10 @@ void applyEnvironment(Settings* pSettings)
 
     applyEnvString(
         pSettings, kEnvLogFile, "LogFile", pSettings->logFile, sizeof(pSettings->logFile), &pSettings->logFileSource);
+
+    applyEnvInt(kEnvGpcCount, 1, kMaxGpcCount, &pSettings->gpcCount, &pSettings->gpcCountSource);
+    applyEnvInt(kEnvTpcPerGpc, 1, kMaxTpcPerGpc, &pSettings->tpcPerGpc, &pSettings->tpcPerGpcSource);
+    applyEnvInt(kEnvSmPerTpc, 1, kMaxSmPerTpc, &pSettings->smPerTpc, &pSettings->smPerTpcSource);
 }
 
 // =====================================================================================================================
@@ -559,6 +676,27 @@ void dumpEffective(const Settings& settings)
         "LogFile=%s (%s)",
         settings.logFile,
         sourceName(settings.logFileSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "GpcCount=%d (%s)",
+        settings.gpcCount,
+        sourceName(settings.gpcCountSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "TpcPerGpc=%d (%s)",
+        settings.tpcPerGpc,
+        sourceName(settings.tpcPerGpcSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "SmPerTpc=%d (%s)",
+        settings.smPerTpc,
+        sourceName(settings.smPerTpcSource));
 }
 
 } // namespace settings

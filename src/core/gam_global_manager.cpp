@@ -219,7 +219,7 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
     }
 
     Gpu* pCreated = nullptr;
-    result        = m_gpuRegistry.create(&pCreated);
+    result        = m_gpuRegistry.create(&pCreated, m_settings.gpcCount, m_settings.tpcPerGpc, m_settings.smPerTpc);
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
@@ -286,6 +286,19 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
     pFound->reset();
     pthread_mutex_unlock(&m_mutex);
     return result;
+}
+
+// =====================================================================================================================
+const Gpu* GlobalManager::findGpuByHandle(GAMgpu handle) const
+{
+    pthread_mutex_lock(&m_mutex);
+    const Gpu* pGpu = nullptr;
+    if (m_initStatus == InitStatus::Initialized)
+    {
+        pGpu = m_gpuRegistry.findGpuByHandle(handle);
+    }
+    pthread_mutex_unlock(&m_mutex);
+    return pGpu;
 }
 
 // =====================================================================================================================

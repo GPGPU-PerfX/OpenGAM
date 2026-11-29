@@ -23,6 +23,9 @@ const char* kEnvNames[] = {
     "OPENGAM_SETTINGS_FILE",
     "OPENGAM_DUMP_SETTINGS",
     "OPENGAM_LOG_FILE",
+    "OPENGAM_GPC_COUNT",
+    "OPENGAM_TPC_PER_GPC",
+    "OPENGAM_SM_PER_TPC",
 };
 
 void unsetOpenGamEnv()
@@ -218,6 +221,9 @@ TEST_F(GamInitTest, DumpSettingsAndLogFileAreApplied)
     EXPECT_NE(contents.find("DumpSettings=true"), std::string::npos);
     EXPECT_NE(contents.find("(environment)"), std::string::npos);
     EXPECT_NE(contents.find("LogFile=" + path), std::string::npos);
+    EXPECT_NE(contents.find("GpcCount=1 (default)"), std::string::npos);
+    EXPECT_NE(contents.find("TpcPerGpc=1 (default)"), std::string::npos);
+    EXPECT_NE(contents.find("SmPerTpc=1 (default)"), std::string::npos);
     std::remove(path.c_str());
 }
 

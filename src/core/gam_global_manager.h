@@ -57,6 +57,9 @@ public:
     // Reset the GPU identified by gpu. Requires initialization.
     GAMresult gpuReset(GAMgpu gpu);
 
+    // Return the registered GPU with this issued handle, or null.
+    const Gpu* findGpuByHandle(GAMgpu handle) const;
+
 private:
     enum class InitStatus
     {

@@ -33,7 +33,7 @@ GpuRegistry::~GpuRegistry()
 }
 
 // =====================================================================================================================
-GAMresult GpuRegistry::create(Gpu** ppGpu)
+GAMresult GpuRegistry::create(Gpu** ppGpu, int gpcCount, int tpcPerGpc, int smPerTpc)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -72,6 +72,14 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
             if (pGpu == nullptr)
             {
                 result = GAM_ERROR_OUT_OF_MEMORY;
+                GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+                return result;
+            }
+
+            result = pGpu->createTopology(gpcCount, tpcPerGpc, smPerTpc);
+            if (result != GAM_SUCCESS)
+            {
+                delete pGpu;
                 GAM_LOG_ERROR("failed to create gpu, result=%d", result);
                 return result;
             }

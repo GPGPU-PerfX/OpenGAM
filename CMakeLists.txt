@@ -23,6 +23,9 @@ endif()
 
 # Internal static libraries. Not installed and not part of the public C ABI.
 add_subdirectory(src/util)
+add_subdirectory(src/sm)
+add_subdirectory(src/tpc)
+add_subdirectory(src/gpc)
 add_subdirectory(src/core)
 
 add_library(opengam SHARED src/opengam.cpp)
@@ -86,6 +89,7 @@ add_executable(gamUnittests
     tests/gam_init_test.cpp
     tests/gam_gpu_test.cpp
     tests/gam_settings_test.cpp
+    tests/gam_topology_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE
