@@ -54,19 +54,19 @@ public:
     AddressSpace* getAddressSpace(int asid);
 
     // Program the page-table root for asid to the given page-aligned physical address.
-    GAMresult setPageTableRoot(int asid, std::uint64_t rootPa);
+    GAMresult setPageTableRoot(int asid, std::uint64_t rootPhysAddr);
 
-    // Walk the page tables for asid and write the translated physical address of va to *pPa.
-    GAMresult translate(int asid, std::uint64_t va, std::uint64_t* pPa) const;
+    // Walk the page tables for asid and write the translated physical address of va to *pPhysAddr.
+    GAMresult translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) const;
 
-    // Allocate a 4 KiB page-table page from this GMMU's table memory and write its physical address to *pPa.
-    GAMresult allocateTablePage(std::uint64_t* pPa);
+    // Allocate a 4 KiB page-table page from this GMMU's table memory and write its physical address to *pPhysAddr.
+    GAMresult allocateTablePage(std::uint64_t* pPhysAddr);
 
-    // Write an 8-byte page-table entry at physical address pa in this GMMU's table memory.
-    GAMresult writeTableEntry(std::uint64_t pa, std::uint64_t entry);
+    // Write an 8-byte page-table entry at physical address physAddr in this GMMU's table memory.
+    GAMresult writeTableEntry(std::uint64_t physAddr, std::uint64_t entry);
 
-    // Read the 8-byte page-table entry at physical address pa in this GMMU's table memory and write it to *pEntry.
-    GAMresult readTableEntry(std::uint64_t pa, std::uint64_t* pEntry) const;
+    // Read the 8-byte page-table entry at physical address physAddr and write it to *pEntry.
+    GAMresult readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const;
 
     // Clear programmed page-table roots and table-memory contents. The GMMU and address-space objects remain valid.
     void reset();

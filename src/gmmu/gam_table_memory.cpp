@@ -112,26 +112,26 @@ void TableMemory::destroyStorage()
 }
 
 // =====================================================================================================================
-bool TableMemory::containsEntry(std::uint64_t pa) const
+bool TableMemory::containsEntry(std::uint64_t physAddr) const
 {
-    if ((m_pStorage == nullptr) || ((pa % kPageTableEntrySize) != 0U) ||
-        (pa >= (static_cast<std::uint64_t>(kMaxTablePageCount) * kPageSize)))
+    if ((m_pStorage == nullptr) || ((physAddr % kPageTableEntrySize) != 0U) ||
+        (physAddr >= (static_cast<std::uint64_t>(kMaxTablePageCount) * kPageSize)))
     {
         return false;
     }
 
-    const int pageIndex = static_cast<int>(pa / kPageSize);
+    const int pageIndex = static_cast<int>(physAddr / kPageSize);
     return m_allocated[pageIndex];
 }
 
 // =====================================================================================================================
-GAMresult TableMemory::allocatePage(std::uint64_t* pPa)
+GAMresult TableMemory::allocatePage(std::uint64_t* pPhysAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((pPa == nullptr) || (m_pStorage == nullptr))
+    if ((pPhysAddr == nullptr) || (m_pStorage == nullptr))
     {
-        result = (pPa == nullptr) ? GAM_ERROR_INVALID_VALUE : GAM_ERROR_UNKNOWN;
+        result = (pPhysAddr == nullptr) ? GAM_ERROR_INVALID_VALUE : GAM_ERROR_UNKNOWN;
         GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
         return result;
     }
@@ -160,44 +160,44 @@ GAMresult TableMemory::allocatePage(std::uint64_t* pPa)
         return result;
     }
 
-    const std::uint64_t pagePa       = static_cast<std::uint64_t>(pageIndex) * kPageSize;
+    const std::uint64_t pagePhysAddr = static_cast<std::uint64_t>(pageIndex) * kPageSize;
     const std::size_t   storageIndex = static_cast<std::size_t>(pageIndex) * static_cast<std::size_t>(kEntriesPerTable);
     std::memset(&m_pStorage[storageIndex], 0, static_cast<std::size_t>(kPageSize));
     m_allocated[pageIndex] = true;
     ++m_allocatedCount;
-    *pPa = pagePa;
+    *pPhysAddr = pagePhysAddr;
     return result;
 }
 
 // =====================================================================================================================
-GAMresult TableMemory::writeEntry(std::uint64_t pa, std::uint64_t entry)
+GAMresult TableMemory::writeEntry(std::uint64_t physAddr, std::uint64_t entry)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (!containsEntry(pa))
+    if (!containsEntry(physAddr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
         return result;
     }
 
-    m_pStorage[pa / kPageTableEntrySize] = entry;
+    m_pStorage[physAddr / kPageTableEntrySize] = entry;
     return result;
 }
 
 // =====================================================================================================================
-GAMresult TableMemory::readEntry(std::uint64_t pa, std::uint64_t* pEntry) const
+GAMresult TableMemory::readEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((pEntry == nullptr) || (!containsEntry(pa)))
+    if ((pEntry == nullptr) || (!containsEntry(physAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);
         return result;
     }
 
-    *pEntry = m_pStorage[pa / kPageTableEntrySize];
+    *pEntry = m_pStorage[physAddr / kPageTableEntrySize];
     return result;
 }
 

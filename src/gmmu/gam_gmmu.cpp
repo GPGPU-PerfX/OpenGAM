@@ -147,7 +147,7 @@ AddressSpace* Gmmu::getAddressSpace(int asid)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPa)
+GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPhysAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -159,7 +159,7 @@ GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPa)
         return result;
     }
 
-    result = pAddressSpace->setPageTableRoot(rootPa);
+    result = pAddressSpace->setPageTableRoot(rootPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to set page table root, result=%d", result);
@@ -170,12 +170,12 @@ GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPa)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPa) const
+GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) const
 {
     GAMresult result = GAM_SUCCESS;
 
     const AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if ((pPa == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(va)) ||
+    if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(va)) ||
         (!pAddressSpace->hasPageTableRoot()) || (m_pTableMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -183,13 +183,13 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPa) const
         return result;
     }
 
-    std::uint64_t tablePa = pAddressSpace->pageTableRoot();
+    std::uint64_t tablePhysAddr = pAddressSpace->pageTableRoot();
     for (int level = 0; level < kPageTableLevelCount; ++level)
     {
-        const std::uint64_t entryPa =
-            tablePa + (static_cast<std::uint64_t>(pageTableIndex(va, level)) * kPageTableEntrySize);
+        const std::uint64_t entryPhysAddr =
+            tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(va, level)) * kPageTableEntrySize);
         std::uint64_t entry = 0;
-        result              = m_pTableMemory->readEntry(entryPa, &entry);
+        result              = m_pTableMemory->readEntry(entryPhysAddr, &entry);
         if ((result != GAM_SUCCESS) || (!pageTableEntryIsValid(entry)))
         {
             result = GAM_ERROR_INVALID_VALUE;
@@ -197,15 +197,15 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPa) const
             return result;
         }
 
-        tablePa = pageTableEntryAddress(entry);
+        tablePhysAddr = pageTableEntryAddress(entry);
     }
 
-    *pPa = tablePa + (va & (kPageSize - 1U));
+    *pPhysAddr = tablePhysAddr + (va & (kPageSize - 1U));
     return result;
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::allocateTablePage(std::uint64_t* pPa)
+GAMresult Gmmu::allocateTablePage(std::uint64_t* pPhysAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -216,7 +216,7 @@ GAMresult Gmmu::allocateTablePage(std::uint64_t* pPa)
         return result;
     }
 
-    result = m_pTableMemory->allocatePage(pPa);
+    result = m_pTableMemory->allocatePage(pPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
@@ -227,7 +227,7 @@ GAMresult Gmmu::allocateTablePage(std::uint64_t* pPa)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::writeTableEntry(std::uint64_t pa, std::uint64_t entry)
+GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -238,7 +238,7 @@ GAMresult Gmmu::writeTableEntry(std::uint64_t pa, std::uint64_t entry)
         return result;
     }
 
-    result = m_pTableMemory->writeEntry(pa, entry);
+    result = m_pTableMemory->writeEntry(physAddr, entry);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
@@ -249,7 +249,7 @@ GAMresult Gmmu::writeTableEntry(std::uint64_t pa, std::uint64_t entry)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::readTableEntry(std::uint64_t pa, std::uint64_t* pEntry) const
+GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -260,7 +260,7 @@ GAMresult Gmmu::readTableEntry(std::uint64_t pa, std::uint64_t* pEntry) const
         return result;
     }
 
-    result = m_pTableMemory->readEntry(pa, pEntry);
+    result = m_pTableMemory->readEntry(physAddr, pEntry);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);

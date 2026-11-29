@@ -41,7 +41,7 @@ public:
     AddressSpace& operator=(const AddressSpace&) = delete;
 
     // Program the page-table root to the given page-aligned physical address.
-    GAMresult setPageTableRoot(std::uint64_t rootPa);
+    GAMresult setPageTableRoot(std::uint64_t rootPhysAddr);
 
     // Return true if a page-table root has been programmed.
     bool hasPageTableRoot() const;

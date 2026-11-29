@@ -49,18 +49,18 @@ GAMresult AddressSpace::create(AddressSpace** ppAddressSpace)
 }
 
 // =====================================================================================================================
-GAMresult AddressSpace::setPageTableRoot(std::uint64_t rootPa)
+GAMresult AddressSpace::setPageTableRoot(std::uint64_t rootPhysAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (!isPageAligned(rootPa))
+    if (!isPageAligned(rootPhysAddr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to set page table root, result=%d", result);
         return result;
     }
 
-    m_pageTableRoot    = rootPa;
+    m_pageTableRoot    = rootPhysAddr;
     m_hasPageTableRoot = true;
     return result;
 }

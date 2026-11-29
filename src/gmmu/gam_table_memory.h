@@ -44,14 +44,14 @@ public:
     // Not assignable.
     TableMemory& operator=(const TableMemory&) = delete;
 
-    // Allocate a 4 KiB zeroed table page and write its physical address to *pPa.
-    GAMresult allocatePage(std::uint64_t* pPa);
+    // Allocate a 4 KiB zeroed table page and write its physical address to *pPhysAddr.
+    GAMresult allocatePage(std::uint64_t* pPhysAddr);
 
-    // Write an 8-byte page-table entry at physical address pa.
-    GAMresult writeEntry(std::uint64_t pa, std::uint64_t entry);
+    // Write an 8-byte page-table entry at physical address physAddr.
+    GAMresult writeEntry(std::uint64_t physAddr, std::uint64_t entry);
 
-    // Read the 8-byte page-table entry at physical address pa and write it to *pEntry.
-    GAMresult readEntry(std::uint64_t pa, std::uint64_t* pEntry) const;
+    // Read the 8-byte page-table entry at physical address physAddr and write it to *pEntry.
+    GAMresult readEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const;
 
     // Release all allocated table pages and clear their contents. The table-memory object remains valid.
     void reset();
@@ -66,8 +66,8 @@ private:
     // Destroy the backing storage and release every allocated page.
     void destroyStorage();
 
-    // Return true if pa is 8-byte aligned and lies in an allocated table page.
-    bool containsEntry(std::uint64_t pa) const;
+    // Return true if physAddr is 8-byte aligned and lies in an allocated table page.
+    bool containsEntry(std::uint64_t physAddr) const;
 
     // Backing storage for kMaxTablePageCount table pages, or null when this object has no storage.
     std::uint64_t* m_pStorage;
