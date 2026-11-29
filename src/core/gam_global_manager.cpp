@@ -40,19 +40,6 @@ void deinitAtUnload()
     }
 }
 
-// =====================================================================================================================
-void logInitRequiredError(GAMresult result)
-{
-    if (result == GAM_ERROR_DEINITIALIZED)
-    {
-        GAM_LOG_ERROR("the library has been deinitialized");
-    }
-    else
-    {
-        GAM_LOG_ERROR("the library is not initialized");
-    }
-}
-
 } // namespace
 
 // =====================================================================================================================
@@ -160,7 +147,6 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 
     if (initResult != GAM_SUCCESS)
     {
-        logInitRequiredError(initResult);
         return false;
     }
 
@@ -175,7 +161,6 @@ GAMresult GlobalManager::gpuGetCount(int* pCount) const
     if (initResult != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        logInitRequiredError(initResult);
         return initResult;
     }
 
@@ -192,7 +177,6 @@ GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
     if (initResult != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        logInitRequiredError(initResult);
         return initResult;
     }
 
@@ -217,7 +201,6 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
     if (initResult != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        logInitRequiredError(initResult);
         return initResult;
     }
 
@@ -254,7 +237,6 @@ GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
     if (initResult != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        logInitRequiredError(initResult);
         return initResult;
     }
 
@@ -279,7 +261,6 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
     if (initResult != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        logInitRequiredError(initResult);
         return initResult;
     }
 
@@ -304,7 +285,14 @@ GAMresult GlobalManager::checkInitializedLocked() const
         return GAM_SUCCESS;
     }
 
-    return m_deinitialized ? GAM_ERROR_DEINITIALIZED : GAM_ERROR_NOT_INITIALIZED;
+    if (m_deinitialized)
+    {
+        GAM_LOG_ERROR("the library has been deinitialized");
+        return GAM_ERROR_DEINITIALIZED;
+    }
+
+    GAM_LOG_ERROR("the library is not initialized");
+    return GAM_ERROR_NOT_INITIALIZED;
 }
 
 } // namespace core

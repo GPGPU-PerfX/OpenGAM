@@ -70,7 +70,7 @@ private:
     // Not assignable.
     GlobalManager& operator=(const GlobalManager&) = delete;
 
-    // Return GAM_SUCCESS when initialized, or the matching not-initialized error. Caller holds m_mutex.
+    // Return GAM_SUCCESS when initialized; otherwise log once and return the matching error. Caller holds m_mutex.
     GAMresult checkInitializedLocked() const;
 
     // Serializes init, deinit, and settings snapshots.
