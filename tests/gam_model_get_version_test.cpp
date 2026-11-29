@@ -19,3 +19,13 @@ TEST(ModelGetVersionTest, ValidPointerWritesPackedVersion)
     EXPECT_EQ(version, 10);
     EXPECT_EQ(version, GAM_MODEL_VERSION);
 }
+
+TEST(GamResultTest, NumericValuesMatchCudaDriverApi)
+{
+    EXPECT_EQ(GAM_SUCCESS, 0);
+    EXPECT_EQ(GAM_ERROR_INVALID_VALUE, 1);
+    EXPECT_EQ(GAM_ERROR_OUT_OF_MEMORY, 2);
+    EXPECT_EQ(GAM_ERROR_NOT_INITIALIZED, 3);
+    EXPECT_EQ(GAM_ERROR_DEINITIALIZED, 4);
+    EXPECT_EQ(GAM_ERROR_UNKNOWN, 999);
+}

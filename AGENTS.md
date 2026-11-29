@@ -161,6 +161,15 @@ The workflow:
   `typedef GAMresult GAMAPI (*PFN_gamModelGetVersion_v10)(int* version);`.
 - `GAMAPI` is empty on Linux and macOS.
 
+- The numeric values of public `GAMresult` codes match the CUDA driver API
+  (`CUresult`) codes of the same meaning.
+  - `GAM_SUCCESS` is 0.
+  - `GAM_ERROR_INVALID_VALUE` is 1.
+  - `GAM_ERROR_OUT_OF_MEMORY` is 2.
+  - `GAM_ERROR_NOT_INITIALIZED` is 3.
+  - `GAM_ERROR_DEINITIALIZED` is 4.
+  - `GAM_ERROR_UNKNOWN` is 999.
+
 - The published entry points are `gamInit` and `gamModelGetVersion`.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.

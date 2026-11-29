@@ -82,8 +82,9 @@ extern "C" {
 /**
  * @brief Result codes returned by every OpenGAM C ABI function.
  *
- * ::GAM_SUCCESS is zero and is the only success value. All failures are non-zero. Additional codes will be added when a
- * later function needs them, without changing the meaning or value of existing enumerators.
+ * ::GAM_SUCCESS is zero and is the only success value. All failures are non-zero. The numeric values match the CUDA
+ * driver API (`CUresult`) codes of the same meaning. Additional codes will be added when a later function needs them,
+ * without changing the meaning or value of existing enumerators.
  */
 typedef enum GAMresult_enum
 {
@@ -99,22 +100,28 @@ typedef enum GAMresult_enum
     GAM_ERROR_INVALID_VALUE = 1,
 
     /**
+     * The call could not allocate the memory it needed. Reserved for entry points that allocate.
+     * The currently published functions do not return this code.
+     */
+    GAM_ERROR_OUT_OF_MEMORY = 2,
+
+    /**
      * The library has not been initialized. Reserved for entry points that require a prior successful ::gamInit.
      * ::gamModelGetVersion does not return this code.
      */
-    GAM_ERROR_NOT_INITIALIZED = 2,
+    GAM_ERROR_NOT_INITIALIZED = 3,
 
     /**
      * The library has been deinitialized. Reserved for entry points that require a live initialized state after
      * teardown. ::gamModelGetVersion does not return this code and remains callable.
      */
-    GAM_ERROR_DEINITIALIZED = 3,
+    GAM_ERROR_DEINITIALIZED = 4,
 
     /**
      * An unexpected internal failure occurred. ::gamInit returns this code when process-exit teardown cannot be
      * registered, and the library is left uninitialized.
      */
-    GAM_ERROR_UNKNOWN = 4
+    GAM_ERROR_UNKNOWN = 999
 } GAMresult;
 
 /**
