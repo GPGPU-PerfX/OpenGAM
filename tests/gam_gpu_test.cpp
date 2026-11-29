@@ -37,6 +37,7 @@ struct ErrorCapture
 {
     int         errorCount = 0;
     std::string lastError;
+    std::string allErrors;
 };
 
 void captureErrors(gam::util::LogLevel level, const char* pMessage, void* pUser)
@@ -46,7 +47,19 @@ void captureErrors(gam::util::LogLevel level, const char* pMessage, void* pUser)
     {
         ++pCapture->errorCount;
         pCapture->lastError = pMessage != nullptr ? pMessage : "";
+        if (!pCapture->allErrors.empty())
+        {
+            pCapture->allErrors += "\n";
+        }
+        pCapture->allErrors += pCapture->lastError;
     }
+}
+
+void clearCapture(ErrorCapture* pCapture)
+{
+    pCapture->errorCount = 0;
+    pCapture->lastError.clear();
+    pCapture->allErrors.clear();
 }
 
 } // namespace
@@ -253,7 +266,7 @@ TEST_F(GamGpuTest, CreateAtMaxGpusReturnsInvalidValue)
     EXPECT_EQ(extra, -1);
 }
 
-TEST_F(GamGpuTest, CreateAtMaxGpusLogsOneErrorInDebugBuilds)
+TEST_F(GamGpuTest, CreateAtMaxGpusLogsEachLayerInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
     for (int i = 0; i < GAM_MAX_GPUS; ++i)
@@ -268,8 +281,11 @@ TEST_F(GamGpuTest, CreateAtMaxGpusLogsOneErrorInDebugBuilds)
     GAMgpu extra = -1;
     EXPECT_EQ(gamGpuCreate(&extra, 0), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("already at GAM_MAX_GPUS registered GPUs"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 3);
+    EXPECT_NE(capture.allErrors.find("create cannot add a GPU, already at GAM_MAX_GPUS"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("already at GAM_MAX_GPUS registered GPUs"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuCreate failed, already at GAM_MAX_GPUS registered GPUs"),
+              std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
@@ -313,7 +329,7 @@ TEST_F(GamGpuTest, DestroySameHandleTwiceReturnsInvalidValue)
     EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamGpuTest, DestroySameHandleTwiceLogsOneErrorInDebugBuilds)
+TEST_F(GamGpuTest, DestroySameHandleTwiceLogsEachLayerInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
@@ -326,8 +342,9 @@ TEST_F(GamGpuTest, DestroySameHandleTwiceLogsOneErrorInDebugBuilds)
 
     EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("gpu is not a valid handle"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 2);
+    EXPECT_NE(capture.allErrors.find("gpu is not a valid handle"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuDestroy failed, gpu is not a valid handle"), std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
@@ -343,7 +360,7 @@ TEST_F(GamGpuTest, DestroyInvalidHandleReturnsInvalidValue)
     EXPECT_EQ(gamGpuReset(0), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamGpuTest, DestroyInvalidHandleLogsOneErrorInDebugBuilds)
+TEST_F(GamGpuTest, DestroyInvalidHandleLogsEachLayerInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
@@ -352,18 +369,19 @@ TEST_F(GamGpuTest, DestroyInvalidHandleLogsOneErrorInDebugBuilds)
 
     EXPECT_EQ(gamGpuDestroy(-1), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("gpu is not a valid handle, got -1"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 2);
+    EXPECT_NE(capture.allErrors.find("gpu is not a valid handle, got -1"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuDestroy failed, gpu is not a valid handle, got -1"), std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
 
-    capture.errorCount = 0;
-    capture.lastError.clear();
+    clearCapture(&capture);
     EXPECT_EQ(gamGpuReset(-1), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("gpu is not a valid handle, got -1"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 2);
+    EXPECT_NE(capture.allErrors.find("gpu is not a valid handle, got -1"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuReset failed, gpu is not a valid handle, got -1"), std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
@@ -465,7 +483,7 @@ TEST_F(GamGpuTest, OutOfRangeOrdinalReturnsInvalidValue)
     EXPECT_EQ(gpu, -1);
 }
 
-TEST_F(GamGpuTest, OutOfRangeOrdinalLogsOneErrorInDebugBuilds)
+TEST_F(GamGpuTest, OutOfRangeOrdinalLogsEachLayerInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
@@ -478,8 +496,9 @@ TEST_F(GamGpuTest, OutOfRangeOrdinalLogsOneErrorInDebugBuilds)
     GAMgpu gpu = -1;
     EXPECT_EQ(gamGpuGet(&gpu, 1), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("ordinal is out of range, got 1"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 2);
+    EXPECT_NE(capture.allErrors.find("ordinal is out of range, got 1"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuGet failed, ordinal is out of range, got 1"), std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
@@ -512,8 +531,7 @@ TEST_F(GamGpuTest, NullOutputsLogOneErrorInDebugBuilds)
     EXPECT_EQ(capture.errorCount, 0);
 #endif
 
-    capture.errorCount = 0;
-    capture.lastError.clear();
+    clearCapture(&capture);
     EXPECT_EQ(gamGpuGet(nullptr, 0), GAM_ERROR_INVALID_VALUE);
 #if defined(OGAM_ENABLE_DEBUG)
     EXPECT_EQ(capture.errorCount, 1);
@@ -548,11 +566,21 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
                 std::_Exit(3);
             }
 #if defined(OGAM_ENABLE_DEBUG)
-            if (capture.errorCount != 1)
+            if (capture.errorCount != 3)
             {
                 std::_Exit(4);
             }
-            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            if (capture.allErrors.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(5);
+            }
+            if (capture.allErrors.find("gpuGetCount cannot proceed because the library is not initialized") ==
+                std::string::npos)
+            {
+                std::_Exit(5);
+            }
+            if (capture.allErrors.find("gamGpuGetCount cannot proceed because the library is not initialized") ==
+                std::string::npos)
             {
                 std::_Exit(5);
             }
@@ -563,8 +591,7 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
             }
 #endif
 
-            capture.errorCount = 0;
-            capture.lastError.clear();
+            clearCapture(&capture);
             GAMgpu gpu = -1;
             if (gamGpuGet(&gpu, 0) != GAM_ERROR_NOT_INITIALIZED)
             {
@@ -575,11 +602,21 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
                 std::_Exit(8);
             }
 #if defined(OGAM_ENABLE_DEBUG)
-            if (capture.errorCount != 1)
+            if (capture.errorCount != 3)
             {
                 std::_Exit(9);
             }
-            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            if (capture.allErrors.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(10);
+            }
+            if (capture.allErrors.find("gpuGet cannot proceed because the library is not initialized") ==
+                std::string::npos)
+            {
+                std::_Exit(10);
+            }
+            if (capture.allErrors.find("gamGpuGet cannot proceed because the library is not initialized") ==
+                std::string::npos)
             {
                 std::_Exit(10);
             }
@@ -590,8 +627,7 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
             }
 #endif
 
-            capture.errorCount = 0;
-            capture.lastError.clear();
+            clearCapture(&capture);
             gpu = -1;
             if (gamGpuCreate(&gpu, 0) != GAM_ERROR_NOT_INITIALIZED)
             {
@@ -602,11 +638,21 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
                 std::_Exit(13);
             }
 #if defined(OGAM_ENABLE_DEBUG)
-            if (capture.errorCount != 1)
+            if (capture.errorCount != 3)
             {
                 std::_Exit(14);
             }
-            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            if (capture.allErrors.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(15);
+            }
+            if (capture.allErrors.find("gpuCreate cannot proceed because the library is not initialized") ==
+                std::string::npos)
+            {
+                std::_Exit(15);
+            }
+            if (capture.allErrors.find("gamGpuCreate cannot proceed because the library is not initialized") ==
+                std::string::npos)
             {
                 std::_Exit(15);
             }
@@ -617,18 +663,27 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
             }
 #endif
 
-            capture.errorCount = 0;
-            capture.lastError.clear();
+            clearCapture(&capture);
             if (gamGpuDestroy(1) != GAM_ERROR_NOT_INITIALIZED)
             {
                 std::_Exit(17);
             }
 #if defined(OGAM_ENABLE_DEBUG)
-            if (capture.errorCount != 1)
+            if (capture.errorCount != 3)
             {
                 std::_Exit(18);
             }
-            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            if (capture.allErrors.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(19);
+            }
+            if (capture.allErrors.find("gpuDestroy cannot proceed because the library is not initialized") ==
+                std::string::npos)
+            {
+                std::_Exit(19);
+            }
+            if (capture.allErrors.find("gamGpuDestroy cannot proceed because the library is not initialized") ==
+                std::string::npos)
             {
                 std::_Exit(19);
             }
@@ -639,18 +694,27 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
             }
 #endif
 
-            capture.errorCount = 0;
-            capture.lastError.clear();
+            clearCapture(&capture);
             if (gamGpuReset(1) != GAM_ERROR_NOT_INITIALIZED)
             {
                 std::_Exit(21);
             }
 #if defined(OGAM_ENABLE_DEBUG)
-            if (capture.errorCount != 1)
+            if (capture.errorCount != 3)
             {
                 std::_Exit(22);
             }
-            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            if (capture.allErrors.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(23);
+            }
+            if (capture.allErrors.find("gpuReset cannot proceed because the library is not initialized") ==
+                std::string::npos)
+            {
+                std::_Exit(23);
+            }
+            if (capture.allErrors.find("gamGpuReset cannot proceed because the library is not initialized") ==
+                std::string::npos)
             {
                 std::_Exit(23);
             }
@@ -690,7 +754,7 @@ TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
     EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_DEINITIALIZED);
 }
 
-TEST_F(GamGpuTest, ApisAfterDeinitLogOneErrorInDebugBuilds)
+TEST_F(GamGpuTest, ApisAfterDeinitLogEachLayerInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
     ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
@@ -701,50 +765,66 @@ TEST_F(GamGpuTest, ApisAfterDeinitLogOneErrorInDebugBuilds)
     int count = -1;
     EXPECT_EQ(gamGpuGetCount(&count), GAM_ERROR_DEINITIALIZED);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 3);
+    EXPECT_NE(capture.allErrors.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gpuGetCount cannot proceed because the library has been deinitialized"),
+              std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuGetCount cannot proceed because the library has been deinitialized"),
+              std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
 
-    capture.errorCount = 0;
-    capture.lastError.clear();
+    clearCapture(&capture);
     GAMgpu gpu = -1;
     EXPECT_EQ(gamGpuGet(&gpu, 0), GAM_ERROR_DEINITIALIZED);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 3);
+    EXPECT_NE(capture.allErrors.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gpuGet cannot proceed because the library has been deinitialized"),
+              std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuGet cannot proceed because the library has been deinitialized"),
+              std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
 
-    capture.errorCount = 0;
-    capture.lastError.clear();
+    clearCapture(&capture);
     gpu = -1;
     EXPECT_EQ(gamGpuCreate(&gpu, 0), GAM_ERROR_DEINITIALIZED);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 3);
+    EXPECT_NE(capture.allErrors.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gpuCreate cannot proceed because the library has been deinitialized"),
+              std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuCreate cannot proceed because the library has been deinitialized"),
+              std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
 
-    capture.errorCount = 0;
-    capture.lastError.clear();
+    clearCapture(&capture);
     EXPECT_EQ(gamGpuDestroy(1), GAM_ERROR_DEINITIALIZED);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 3);
+    EXPECT_NE(capture.allErrors.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gpuDestroy cannot proceed because the library has been deinitialized"),
+              std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuDestroy cannot proceed because the library has been deinitialized"),
+              std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif
 
-    capture.errorCount = 0;
-    capture.lastError.clear();
+    clearCapture(&capture);
     EXPECT_EQ(gamGpuReset(1), GAM_ERROR_DEINITIALIZED);
 #if defined(OGAM_ENABLE_DEBUG)
-    EXPECT_EQ(capture.errorCount, 1);
-    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_EQ(capture.errorCount, 3);
+    EXPECT_NE(capture.allErrors.find("the library has been deinitialized"), std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gpuReset cannot proceed because the library has been deinitialized"),
+              std::string::npos);
+    EXPECT_NE(capture.allErrors.find("gamGpuReset cannot proceed because the library has been deinitialized"),
+              std::string::npos);
 #else
     EXPECT_EQ(capture.errorCount, 0);
 #endif

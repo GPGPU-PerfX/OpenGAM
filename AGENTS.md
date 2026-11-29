@@ -350,6 +350,17 @@ Internal APIs that can fail should return `GAMresult`.
 - Object outputs use a `T**` out-parameter named with a leading `p`, such as
   `ppGpu`.
 
+Every layer's error-return path emits `GAM_LOG_ERROR` at that layer, even if a
+caller or callee will also log the same failure. The log must show which
+location and which step failed.
+
+- Do not suppress an upper-layer log to avoid duplicates.
+- A single function emits one `GAM_LOG_ERROR` for a given error-return path.
+- Warn-and-continue conditions use `GAM_LOG_WARN`.
+- A missing settings file is not an error and stays silent.
+- Do not log logger-internal failures through the logger.
+- `GAM_LOG_*` macros are compiled out in `rel`. Return codes remain the contract.
+
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.
 

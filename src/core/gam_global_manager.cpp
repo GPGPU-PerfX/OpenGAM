@@ -149,6 +149,14 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 
     if (result != GAM_SUCCESS)
     {
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("tryGetSettings cannot proceed because the library has been deinitialized");
+        }
+        else
+        {
+            GAM_LOG_ERROR("tryGetSettings cannot proceed because the library is not initialized");
+        }
         return false;
     }
 
@@ -165,6 +173,14 @@ GAMresult GlobalManager::gpuGetCount(int* pCount) const
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gpuGetCount cannot proceed because the library has been deinitialized");
+        }
+        else
+        {
+            GAM_LOG_ERROR("gpuGetCount cannot proceed because the library is not initialized");
+        }
         return result;
     }
 
@@ -183,6 +199,14 @@ GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gpuGet cannot proceed because the library has been deinitialized");
+        }
+        else
+        {
+            GAM_LOG_ERROR("gpuGet cannot proceed because the library is not initialized");
+        }
         return result;
     }
 
@@ -210,6 +234,14 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gpuCreate cannot proceed because the library has been deinitialized");
+        }
+        else
+        {
+            GAM_LOG_ERROR("gpuCreate cannot proceed because the library is not initialized");
+        }
         return result;
     }
 
@@ -249,6 +281,14 @@ GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gpuDestroy cannot proceed because the library has been deinitialized");
+        }
+        else
+        {
+            GAM_LOG_ERROR("gpuDestroy cannot proceed because the library is not initialized");
+        }
         return result;
     }
 
@@ -276,6 +316,14 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gpuReset cannot proceed because the library has been deinitialized");
+        }
+        else
+        {
+            GAM_LOG_ERROR("gpuReset cannot proceed because the library is not initialized");
+        }
         return result;
     }
 

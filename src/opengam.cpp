@@ -42,6 +42,12 @@ extern "C" GAMresult GAMAPI gamInit(int flags)
     }
 
     result = gam::core::GlobalManager::instance().init();
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("gamInit failed");
+        return result;
+    }
+
     return result;
 }
 
@@ -67,6 +73,23 @@ extern "C" GAMresult GAMAPI gamGpuGetCount(int* count)
     }
 
     result = gam::core::GlobalManager::instance().gpuGetCount(count);
+    if (result != GAM_SUCCESS)
+    {
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuGetCount cannot proceed because the library has been deinitialized");
+        }
+        else if (result == GAM_ERROR_NOT_INITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuGetCount cannot proceed because the library is not initialized");
+        }
+        else
+        {
+            GAM_LOG_ERROR("gamGpuGetCount failed");
+        }
+        return result;
+    }
+
     return result;
 }
 
@@ -83,6 +106,27 @@ extern "C" GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal)
     }
 
     result = gam::core::GlobalManager::instance().gpuGet(gpu, ordinal);
+    if (result != GAM_SUCCESS)
+    {
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuGet cannot proceed because the library has been deinitialized");
+        }
+        else if (result == GAM_ERROR_NOT_INITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuGet cannot proceed because the library is not initialized");
+        }
+        else if (result == GAM_ERROR_INVALID_VALUE)
+        {
+            GAM_LOG_ERROR("gamGpuGet failed, ordinal is out of range, got %d", ordinal);
+        }
+        else
+        {
+            GAM_LOG_ERROR("gamGpuGet failed");
+        }
+        return result;
+    }
+
     return result;
 }
 
@@ -106,6 +150,31 @@ extern "C" GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags)
     }
 
     result = gam::core::GlobalManager::instance().gpuCreate(gpu);
+    if (result != GAM_SUCCESS)
+    {
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuCreate cannot proceed because the library has been deinitialized");
+        }
+        else if (result == GAM_ERROR_NOT_INITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuCreate cannot proceed because the library is not initialized");
+        }
+        else if (result == GAM_ERROR_INVALID_VALUE)
+        {
+            GAM_LOG_ERROR("gamGpuCreate failed, already at GAM_MAX_GPUS registered GPUs");
+        }
+        else if (result == GAM_ERROR_OUT_OF_MEMORY)
+        {
+            GAM_LOG_ERROR("gamGpuCreate failed, could not allocate a GPU");
+        }
+        else
+        {
+            GAM_LOG_ERROR("gamGpuCreate failed, could not issue a GPU handle");
+        }
+        return result;
+    }
+
     return result;
 }
 
@@ -115,6 +184,27 @@ extern "C" GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu)
     GAMresult result = GAM_SUCCESS;
 
     result = gam::core::GlobalManager::instance().gpuDestroy(gpu);
+    if (result != GAM_SUCCESS)
+    {
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuDestroy cannot proceed because the library has been deinitialized");
+        }
+        else if (result == GAM_ERROR_NOT_INITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuDestroy cannot proceed because the library is not initialized");
+        }
+        else if (result == GAM_ERROR_INVALID_VALUE)
+        {
+            GAM_LOG_ERROR("gamGpuDestroy failed, gpu is not a valid handle, got %d", gpu);
+        }
+        else
+        {
+            GAM_LOG_ERROR("gamGpuDestroy failed");
+        }
+        return result;
+    }
+
     return result;
 }
 
@@ -124,5 +214,26 @@ extern "C" GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
     GAMresult result = GAM_SUCCESS;
 
     result = gam::core::GlobalManager::instance().gpuReset(gpu);
+    if (result != GAM_SUCCESS)
+    {
+        if (result == GAM_ERROR_DEINITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuReset cannot proceed because the library has been deinitialized");
+        }
+        else if (result == GAM_ERROR_NOT_INITIALIZED)
+        {
+            GAM_LOG_ERROR("gamGpuReset cannot proceed because the library is not initialized");
+        }
+        else if (result == GAM_ERROR_INVALID_VALUE)
+        {
+            GAM_LOG_ERROR("gamGpuReset failed, gpu is not a valid handle, got %d", gpu);
+        }
+        else
+        {
+            GAM_LOG_ERROR("gamGpuReset failed");
+        }
+        return result;
+    }
+
     return result;
 }
