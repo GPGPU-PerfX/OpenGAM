@@ -16,7 +16,7 @@ namespace gmmu
 
 // =====================================================================================================================
 Gmmu::Gmmu()
-    : m_pTableMemory(nullptr)
+    : m_pDeviceMemory(nullptr)
     , m_pAddressSpaces{}
 {
 }
@@ -25,15 +25,14 @@ Gmmu::Gmmu()
 Gmmu::~Gmmu()
 {
     destroyAddressSpaces();
-    destroyTableMemory();
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::create(Gmmu** ppGmmu)
+GAMresult Gmmu::create(Gmmu** ppGmmu, memory::DeviceMemory* pDeviceMemory)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (ppGmmu == nullptr)
+    if ((ppGmmu == nullptr) || (pDeviceMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gmmu, result=%d", result);
@@ -48,15 +47,8 @@ GAMresult Gmmu::create(Gmmu** ppGmmu)
         return result;
     }
 
-    result = pGmmu->createTableMemory();
-    if (result != GAM_SUCCESS)
-    {
-        delete pGmmu;
-        GAM_LOG_ERROR("failed to create gmmu, result=%d", result);
-        return result;
-    }
-
-    result = pGmmu->createAddressSpaces();
+    pGmmu->m_pDeviceMemory = pDeviceMemory;
+    result                 = pGmmu->createAddressSpaces();
     if (result != GAM_SUCCESS)
     {
         delete pGmmu;
@@ -65,23 +57,6 @@ GAMresult Gmmu::create(Gmmu** ppGmmu)
     }
 
     *ppGmmu = pGmmu;
-    return result;
-}
-
-// =====================================================================================================================
-GAMresult Gmmu::createTableMemory()
-{
-    GAMresult result = GAM_SUCCESS;
-
-    TableMemory* pTableMemory = nullptr;
-    result                    = TableMemory::create(&pTableMemory);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to create table memory, result=%d", result);
-        return result;
-    }
-
-    m_pTableMemory = pTableMemory;
     return result;
 }
 
@@ -115,18 +90,6 @@ void Gmmu::destroyAddressSpaces()
         delete m_pAddressSpaces[asid];
         m_pAddressSpaces[asid] = nullptr;
     }
-}
-
-// =====================================================================================================================
-void Gmmu::destroyTableMemory()
-{
-    if (m_pTableMemory == nullptr)
-    {
-        return;
-    }
-
-    delete m_pTableMemory;
-    m_pTableMemory = nullptr;
 }
 
 // =====================================================================================================================
@@ -176,7 +139,7 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) 
 
     const AddressSpace* pAddressSpace = getAddressSpace(asid);
     if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(va)) ||
-        (!pAddressSpace->hasPageTableRoot()) || (m_pTableMemory == nullptr))
+        (!pAddressSpace->hasPageTableRoot()) || (m_pDeviceMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
@@ -189,7 +152,7 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) 
         const std::uint64_t entryPhysAddr =
             tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(va, level)) * kPageTableEntrySize);
         std::uint64_t entry = 0;
-        result              = m_pTableMemory->readEntry(entryPhysAddr, &entry);
+        result              = readTableEntry(entryPhysAddr, &entry);
         if ((result != GAM_SUCCESS) || (!pageTableEntryIsValid(entry)))
         {
             result = GAM_ERROR_INVALID_VALUE;
@@ -209,14 +172,14 @@ GAMresult Gmmu::allocateTablePage(std::uint64_t* pPhysAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (m_pTableMemory == nullptr)
+    if (m_pDeviceMemory == nullptr)
     {
         result = GAM_ERROR_UNKNOWN;
         GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
         return result;
     }
 
-    result = m_pTableMemory->allocatePage(pPhysAddr);
+    result = m_pDeviceMemory->allocate(1, pPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
@@ -231,14 +194,14 @@ GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (m_pTableMemory == nullptr)
+    if ((m_pDeviceMemory == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
     {
-        result = GAM_ERROR_UNKNOWN;
+        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_UNKNOWN : GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
         return result;
     }
 
-    result = m_pTableMemory->writeEntry(physAddr, entry);
+    result = m_pDeviceMemory->write(physAddr, &entry, sizeof(entry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
@@ -253,14 +216,14 @@ GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) co
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (m_pTableMemory == nullptr)
+    if ((m_pDeviceMemory == nullptr) || (pEntry == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
     {
-        result = GAM_ERROR_UNKNOWN;
+        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_UNKNOWN : GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);
         return result;
     }
 
-    result = m_pTableMemory->readEntry(physAddr, pEntry);
+    result = m_pDeviceMemory->read(physAddr, pEntry, sizeof(*pEntry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);
@@ -279,11 +242,6 @@ void Gmmu::reset()
         {
             m_pAddressSpaces[asid]->reset();
         }
-    }
-
-    if (m_pTableMemory != nullptr)
-    {
-        m_pTableMemory->reset();
     }
 }
 

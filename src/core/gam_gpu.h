@@ -8,8 +8,8 @@
  * @brief Internal representation of one physical software GPU.
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
- * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one GMMU with 16
- * address spaces, and one command processor. It does not model BAR MMIO or execute work.
+ * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one device-memory
+ * object, one GMMU with 16 address spaces, and one command processor. It does not model BAR MMIO or execute work.
  *
  * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
  */
@@ -18,6 +18,7 @@
 #define OPENGAM_CORE_GAM_GPU_H
 
 #include "gam_cmd_processor.h"
+#include "gam_device_memory.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
 
@@ -41,7 +42,7 @@ public:
     // Construct a software GPU with a stable ordinal, an issued handle, and the given PCI identity fields.
     Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
 
-    // Destroy the command processor, the GMMU, and the GPC, TPC, and SM tree owned by this GPU.
+    // Destroy the command processor, the GMMU, the device memory, and the GPC, TPC, and SM tree owned by this GPU.
     ~Gpu();
 
     // Not copyable.
@@ -80,7 +81,17 @@ public:
     // Return the total number of SMs in the tree, gpcCount * tpcCountPerGpc * smCountPerTpc.
     int smCount() const;
 
-    // Create the GMMU and its 16 address spaces. On failure, leave this GPU with no GMMU.
+    // Create the device memory of the given size in bytes. On failure, leave this GPU with no device memory.
+    GAMresult createDeviceMemory(std::uint64_t size);
+
+    // Return the device memory owned by this GPU, or null if none has been created.
+    const memory::DeviceMemory* getDeviceMemory() const;
+
+    // Return the mutable device memory owned by this GPU, or null if none has been created.
+    memory::DeviceMemory* getDeviceMemory();
+
+    // Create the GMMU bound to this GPU's device memory, with 16 address spaces. On failure, leave this GPU with no
+    // GMMU.
     GAMresult createGmmu();
 
     // Return the GMMU owned by this GPU, or null if none has been created.
@@ -98,13 +109,16 @@ public:
     // Return the mutable command processor owned by this GPU, or null if none has been created.
     cp::CmdProcessor* getCmdProcessor();
 
-    // Reset the command processor, GMMU translation state, and walk owned GPCs. The object, handle, topology,
-    // command processor, and GMMU remain valid.
+    // Reset the command processor, GMMU translation state, and device memory, then walk owned GPCs. The object,
+    // handle, topology, device memory, command processor, and GMMU remain valid.
     void reset();
 
 private:
     // Destroy owned GPCs and release the GPC array.
     void destroyTopology();
+
+    // Destroy the owned device memory.
+    void destroyDeviceMemory();
 
     // Destroy the owned GMMU.
     void destroyGmmu();
@@ -138,6 +152,9 @@ private:
 
     // Owned GPC pointers, or null when this GPU has no GPC array.
     gpc::Gpc** m_pGpcs;
+
+    // Owned device memory, or null when this GPU has no device memory.
+    memory::DeviceMemory* m_pDeviceMemory;
 
     // Owned GMMU, or null when this GPU has no GMMU.
     gmmu::Gmmu* m_pGmmu;

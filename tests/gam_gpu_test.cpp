@@ -9,6 +9,7 @@
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
 #include "gam_log.h"
+#include "gam_settings.h"
 
 #include <cstdlib>
 #include <string>
@@ -26,6 +27,7 @@ const char* kEnvNames[] = {
     "OPENGAM_GPC_COUNT",
     "OPENGAM_TPC_COUNT_PER_GPC",
     "OPENGAM_SM_COUNT_PER_TPC",
+    "OPENGAM_DEVICE_MEMORY_SIZE",
 };
 
 void unsetOpenGamEnv()
@@ -887,7 +889,7 @@ TEST(GamGpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
     gam::core::Gpu*        pGpu   = nullptr;
-    result                        = registry.create(&pGpu, 1, 1, 1);
+    result                        = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(registry.count(), 1);
@@ -909,9 +911,9 @@ TEST(GamGpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
     GAMresult              result  = GAM_SUCCESS;
     gam::core::Gpu*        pFirst  = nullptr;
     gam::core::Gpu*        pSecond = nullptr;
-    result                         = registry.create(&pFirst, 1, 1, 1);
+    result                         = registry.create(&pFirst, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
-    result = registry.create(&pSecond, 1, 1, 1);
+    result = registry.create(&pSecond, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pFirst, nullptr);
     ASSERT_NE(pSecond, nullptr);
@@ -932,7 +934,7 @@ TEST(GamGpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
     EXPECT_EQ(registry.findGpuByHandle(secondHandle), pSecond);
 
     gam::core::Gpu* pReused = nullptr;
-    result                  = registry.create(&pReused, 1, 1, 1);
+    result                  = registry.create(&pReused, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pReused, nullptr);
     EXPECT_EQ(pReused->ordinal(), 0);
@@ -952,14 +954,14 @@ TEST(GamGpuRegistryTest, CreateFailsAtMaxGpus)
     for (int i = 0; i < GAM_MAX_GPUS; ++i)
     {
         gam::core::Gpu* pGpu = nullptr;
-        result               = registry.create(&pGpu, 1, 1, 1);
+        result               = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
         ASSERT_EQ(result, GAM_SUCCESS) << "failed to create GPU " << i;
         ASSERT_NE(pGpu, nullptr) << "failed to create GPU " << i;
     }
 
     EXPECT_EQ(registry.count(), GAM_MAX_GPUS);
     gam::core::Gpu* pRejected = nullptr;
-    result                    = registry.create(&pRejected, 1, 1, 1);
+    result                    = registry.create(&pRejected, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, nullptr);
 
@@ -968,7 +970,7 @@ TEST(GamGpuRegistryTest, CreateFailsAtMaxGpus)
     EXPECT_EQ(registry.getGpu(0), nullptr);
 
     gam::core::Gpu* pGpu = nullptr;
-    result               = registry.create(&pGpu, 1, 1, 1);
+    result               = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->ordinal(), 0);
@@ -979,7 +981,7 @@ TEST(GamGpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
     gam::core::Gpu*        pGpu   = nullptr;
-    result                        = registry.create(&pGpu, 1, 1, 1);
+    result                        = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     const GAMgpu firstHandle = pGpu->handle();
@@ -991,7 +993,7 @@ TEST(GamGpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
     EXPECT_EQ(registry.findGpuByHandle(firstHandle), nullptr);
 
     pGpu   = nullptr;
-    result = registry.create(&pGpu, 1, 1, 1);
+    result = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_NE(pGpu->handle(), firstHandle);
@@ -1001,7 +1003,7 @@ TEST(GamGpuRegistryTest, CreateRejectsNullOutPointer)
 {
     gam::core::GpuRegistry registry;
     GAMresult              result = GAM_SUCCESS;
-    result                        = registry.create(nullptr, 1, 1, 1);
+    result                        = registry.create(nullptr, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(registry.count(), 0);
 }

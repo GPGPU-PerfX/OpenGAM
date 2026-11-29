@@ -24,6 +24,7 @@ const char* kEnvNames[] = {
     "OPENGAM_GPC_COUNT",
     "OPENGAM_TPC_COUNT_PER_GPC",
     "OPENGAM_SM_COUNT_PER_TPC",
+    "OPENGAM_DEVICE_MEMORY_SIZE",
 };
 
 void unsetOpenGamEnv()
@@ -176,6 +177,8 @@ TEST_F(GamUtilSettingsLoadTest, DefaultsDoNotRequireHostConfigDirectory)
     EXPECT_EQ(settings.tpcCountPerGpcSource, gam::util::settings::Source::Default);
     EXPECT_EQ(settings.smCountPerTpc, 1);
     EXPECT_EQ(settings.smCountPerTpcSource, gam::util::settings::Source::Default);
+    EXPECT_EQ(settings.deviceMemorySize, gam::util::settings::kDefaultDeviceMemorySize);
+    EXPECT_EQ(settings.deviceMemorySizeSource, gam::util::settings::Source::Default);
 }
 
 TEST_F(GamUtilSettingsLoadTest, TopologyCountsFromFileAndEnvironment)
@@ -252,4 +255,69 @@ TEST_F(GamUtilSettingsLoadTest, TopologyCountsAboveCapAreSkipped)
     EXPECT_EQ(atCap.gpcCountSource, gam::util::settings::Source::Environment);
     EXPECT_EQ(atCap.tpcCountPerGpcSource, gam::util::settings::Source::Environment);
     EXPECT_EQ(atCap.smCountPerTpcSource, gam::util::settings::Source::Environment);
+}
+
+TEST_F(GamUtilSettingsLoadTest, DeviceMemorySizeFromFileAndEnvironment)
+{
+    writeFile(m_cfg, "DeviceMemorySize=268435456\n");
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
+
+    gam::util::settings::Settings fromFile{};
+    gam::util::settings::load(&fromFile);
+    EXPECT_EQ(fromFile.deviceMemorySize, gam::util::settings::kMinDeviceMemorySize);
+    EXPECT_EQ(fromFile.deviceMemorySizeSource, gam::util::settings::Source::File);
+
+    ASSERT_EQ(::setenv("OPENGAM_DEVICE_MEMORY_SIZE", "1073741824", 1), 0);
+    gam::util::settings::Settings fromEnv{};
+    gam::util::settings::load(&fromEnv);
+    EXPECT_EQ(fromEnv.deviceMemorySize, gam::util::settings::kDefaultDeviceMemorySize);
+    EXPECT_EQ(fromEnv.deviceMemorySizeSource, gam::util::settings::Source::Environment);
+}
+
+TEST_F(GamUtilSettingsLoadTest, InvalidDeviceMemorySizeKeepsPreviousValue)
+{
+    writeFile(m_cfg, "DeviceMemorySize=268435456\n");
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
+    ASSERT_EQ(::setenv("OPENGAM_DEVICE_MEMORY_SIZE", "0", 1), 0);
+
+    gam::util::settings::Settings settings{};
+    gam::util::settings::load(&settings);
+    EXPECT_EQ(settings.deviceMemorySize, gam::util::settings::kMinDeviceMemorySize);
+    EXPECT_EQ(settings.deviceMemorySizeSource, gam::util::settings::Source::File);
+}
+
+TEST_F(GamUtilSettingsLoadTest, UnalignedOrOutOfRangeDeviceMemorySizeIsSkipped)
+{
+    writeFile(m_cfg,
+              "DeviceMemorySize=268435457\n"); // 256 MiB + 1, not a 4 KiB multiple
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
+
+    gam::util::settings::Settings unaligned{};
+    gam::util::settings::load(&unaligned);
+    EXPECT_EQ(unaligned.deviceMemorySize, gam::util::settings::kDefaultDeviceMemorySize);
+    EXPECT_EQ(unaligned.deviceMemorySizeSource, gam::util::settings::Source::Default);
+
+    writeFile(m_cfg, "DeviceMemorySize=268431360\n"); // 256 MiB - 4 KiB
+    gam::util::settings::Settings belowMin{};
+    gam::util::settings::load(&belowMin);
+    EXPECT_EQ(belowMin.deviceMemorySize, gam::util::settings::kDefaultDeviceMemorySize);
+    EXPECT_EQ(belowMin.deviceMemorySizeSource, gam::util::settings::Source::Default);
+
+    writeFile(m_cfg, "DeviceMemorySize=151397601280\n"); // 141 GiB + 4 KiB
+    gam::util::settings::Settings aboveMax{};
+    gam::util::settings::load(&aboveMax);
+    EXPECT_EQ(aboveMax.deviceMemorySize, gam::util::settings::kDefaultDeviceMemorySize);
+    EXPECT_EQ(aboveMax.deviceMemorySizeSource, gam::util::settings::Source::Default);
+
+    writeFile(m_cfg, "DeviceMemorySize=151397597184\n"); // 141 GiB
+    gam::util::settings::Settings atMax{};
+    gam::util::settings::load(&atMax);
+    EXPECT_EQ(atMax.deviceMemorySize, gam::util::settings::kMaxDeviceMemorySize);
+    EXPECT_EQ(atMax.deviceMemorySizeSource, gam::util::settings::Source::File);
+
+    ASSERT_EQ(::setenv("OPENGAM_DEVICE_MEMORY_SIZE", "268435456", 1), 0);
+    gam::util::settings::Settings atMin{};
+    gam::util::settings::load(&atMin);
+    EXPECT_EQ(atMin.deviceMemorySize, gam::util::settings::kMinDeviceMemorySize);
+    EXPECT_EQ(atMin.deviceMemorySizeSource, gam::util::settings::Source::Environment);
 }

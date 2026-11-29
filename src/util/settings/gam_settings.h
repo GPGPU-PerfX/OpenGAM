@@ -16,6 +16,7 @@
 #define OPENGAM_UTIL_SETTINGS_GAM_SETTINGS_H
 
 #include <cstddef>
+#include <cstdint>
 #include <limits.h>
 
 namespace gam
@@ -48,6 +49,18 @@ inline constexpr int kMaxTpcCountPerGpc = 16;
 
 /** Internal software cap on SMs per TPC. Not a public ABI constant. */
 inline constexpr int kMaxSmCountPerTpc = 16;
+
+/** Catalog default device-memory size in bytes (1 GiB). */
+inline constexpr std::uint64_t kDefaultDeviceMemorySize = 1024ULL * 1024 * 1024;
+
+/** Minimum allowed device-memory size in bytes (256 MiB). */
+inline constexpr std::uint64_t kMinDeviceMemorySize = 256ULL * 1024 * 1024;
+
+/** Maximum allowed device-memory size in bytes (141 GiB). */
+inline constexpr std::uint64_t kMaxDeviceMemorySize = 141ULL * 1024 * 1024 * 1024;
+
+/** Required alignment of DeviceMemorySize, in bytes. Matches the 4 KiB page size. */
+inline constexpr std::uint64_t kDeviceMemorySizeAlignment = 4096;
 
 /**
  * Origin of an effective setting value, from lowest to highest precedence.
@@ -108,6 +121,12 @@ struct Settings
 
     // Origin of smCountPerTpc.
     Source smCountPerTpcSource;
+
+    // Device-memory size in bytes for each created GPU.
+    std::uint64_t deviceMemorySize;
+
+    // Origin of deviceMemorySize.
+    Source deviceMemorySizeSource;
 };
 
 /**

@@ -8,7 +8,6 @@
 add_library(gmmu STATIC
     gam_address_space.cpp
     gam_gmmu.cpp
-    gam_table_memory.cpp
 )
 
 set_target_properties(gmmu PROPERTIES
@@ -31,4 +30,4 @@ target_compile_options(gmmu PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )
 
-target_link_libraries(gmmu PUBLIC util)
+target_link_libraries(gmmu PUBLIC memory)

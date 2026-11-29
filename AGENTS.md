@@ -48,10 +48,19 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+- `src/memory/` — internal device physical memory type `gam::memory::DeviceMemory`.
+  - Each GPU owns one device-memory object, a flat physical address space
+    `[0, size)`. Physical address 0 is valid.
+  - Built as the static library `libmemory.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
 - `src/gmmu/` — internal GPU Memory Management Unit types, including
   `gam::gmmu::Gmmu` and `gam::gmmu::AddressSpace`.
   - The GMMU is a page-table walker. It owns 16 internal address spaces
-    (ASIDs 0 through 15) and the physical memory that holds page-table pages.
+    (ASIDs 0 through 15) and holds a non-owning pointer to the GPU's device
+    memory. The walker reads page-table entries from that memory by physical
+    address.
   - Built as the static library `libgmmu.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -73,11 +82,12 @@ This file is the working guide for changes in this repository:
   - `gam::gpc` in `src/gpc/`.
   - `gam::tpc` in `src/tpc/`.
   - `gam::sm` in `src/sm/`.
+  - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
   - `gam::cp` in `src/cp/`.
   - Each hardware block has its own namespace and directory. The GPC, TPC, SM,
-    GMMU, and command-processor namespaces stay flat; ownership is expressed by
-    object membership, not by nested namespaces.
+    memory, GMMU, and command-processor namespaces stay flat; ownership is
+    expressed by object membership, not by nested namespaces.
 - `opengam.def` — the public export list on Linux (GNU version script).
 - `opengam_macos.exports` — the public export list on macOS (ld64 exported-symbols list).
   Names use the leading underscore the Mach-O linker expects.
@@ -92,6 +102,7 @@ This file is the working guide for changes in this repository:
   - Tests that use process-level core types include the headers under `src/core/`.
   - Tests that use GPC, TPC, or SM types include the headers under `src/gpc/`,
     `src/tpc/`, and `src/sm/`.
+  - Tests that use device-memory types include the headers under `src/memory/`.
   - Tests that use GMMU types include the headers under `src/gmmu/`.
   - Tests that use command-processor types include the headers under `src/cp/`.
 - `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
@@ -105,6 +116,7 @@ This file is the working guide for changes in this repository:
   - `src/gpc/CMakeLists.txt` builds the internal `gpc` static library.
   - `src/tpc/CMakeLists.txt` builds the internal `tpc` static library.
   - `src/sm/CMakeLists.txt` builds the internal `sm` static library.
+  - `src/memory/CMakeLists.txt` builds the internal `memory` static library.
   - `src/gmmu/CMakeLists.txt` builds the internal `gmmu` static library.
   - `src/cp/CMakeLists.txt` builds the internal `cp` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
@@ -198,6 +210,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
   `GamGpuRegistryTopologyTest`, and `GamGpcTpcCreateTest`.
 - GMMU coverage lives in `GamGmmuTest`, `GamGmmuWalkTest`, `GamGmmuCreateTest`,
   and `GamGpuRegistryGmmuTest`.
+- Device-memory coverage lives in `GamDeviceMemoryTest`,
+  `GamDeviceMemoryCreateTest`, and `GamGpuDeviceMemoryTest`.
 - Command-processor coverage lives in `GamCmdProcessorTest`,
   `GamContextTest`, `GamChannelTest`, `GamCmdProcessorCreateTest`, and
   `GamGpuRegistryCmdProcessorTest`.
@@ -271,9 +285,10 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE`.
 
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
-  free slot, builds its GPC, TPC, and SM tree from process settings, creates a
-  GMMU with 16 internal address spaces, creates a command processor, and
-  writes its handle. This is the only way to register a GPU.
+  free slot, builds its GPC, TPC, and SM tree from process settings, creates
+  device memory from the process `DeviceMemorySize` setting, creates a GMMU
+  with 16 internal address spaces, creates a command processor, and writes
+  its handle. This is the only way to register a GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
     written, no GPU is registered, and no handle is consumed.
@@ -283,24 +298,26 @@ The workflow:
     count may be 0.
 
 - `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its command
-  processor, its GMMU, and its GPC, TPC, and SM tree. The handle becomes
-  invalid. Handle value 0, a handle that was never issued, or a handle that
-  was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This does not
-  deinitialize the library.
+  processor, its GMMU, its device memory, and its GPC, TPC, and SM tree. The
+  handle becomes invalid. Handle value 0, a handle that was never issued, or
+  a handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This
+  does not deinitialize the library.
 
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first resets the
   command processor, which destroys all channels and contexts and releases
-  ASID assignments, then clears GMMU translation state, and walks the GPC,
-  TPC, and SM tree, calling `reset()` on each node. It does not destroy or
-  rebuild the tree, the command processor, the GMMU, or the 16 address-space
-  objects, and it does not change topology counts. The object and handle
+  ASID assignments, then clears programmed GMMU page-table roots, then resets
+  device memory (releases touched pages and frees all heap allocations), and
+  then walks the GPC, TPC, and SM tree, calling `reset()` on each node. It
+  does not destroy or rebuild the tree, the device memory, the command
+  processor, the GMMU, or the 16 address-space objects, and it does not
+  change the device-memory size or topology counts. The object and handle
   remain valid. Handle value 0, a handle that was never issued, or a handle
   that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. Translation
-  state is internal and is cleared by reset. Context and channel state is also
-  internal and is cleared by reset. A valid handle currently returns
-  `GAM_SUCCESS`. TODO: Drain and free GPU-owned work and memory through this
-  entry point when the GPU model owns that state. This call is not a
-  substitute for `gamGpuDestroy` or `gamDeinit`.
+  state is internal and is cleared by reset. Context, channel, and
+  device-memory contents are also internal and are cleared by reset. A valid
+  handle currently returns `GAM_SUCCESS`. TODO: Drain and free GPU-owned work
+  through this entry point when the GPU model owns outstanding work. This
+  call is not a substitute for `gamGpuDestroy` or `gamDeinit`.
 
 - `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
   `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
@@ -329,22 +346,41 @@ The workflow:
     per GPU, 16 TPCs per GPC, and 16 SMs per TPC.
   - A valid value is in `[1, cap]`. `0` or a value above the cap is invalid and
     is skipped at load.
+- Device-memory capacity is a process setting, not a public ABI constant.
+  - Configuration key: `DeviceMemorySize`, in bytes.
+  - Environment variable: `OPENGAM_DEVICE_MEMORY_SIZE`.
+  - The catalog default is 1 GiB (`1024 * 1024 * 1024` bytes).
+  - A valid value is a multiple of 4 KiB in the range 256 MiB through 141 GiB
+    inclusive. Other values are invalid and are skipped at load.
+  - The size is read from process settings when a GPU is created and is fixed
+    for that GPU's device memory.
 - OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, ASID,
-  command-processor, context, or channel handles, and it does not provide a
-  public map or unmap ABI.
+  command-processor, context, channel, or device-memory handles, and it does
+  not provide a public map or unmap ABI.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
-- `gamGpuCreate` also creates one GMMU under the GPU and one command
-  processor. The GMMU is a page-table walker and owns 16 internal address
-  spaces, ASIDs 0 through 15. All 16 are equivalent walked spaces.
+- `gamGpuCreate` also creates one device-memory object, one GMMU under the
+  GPU, and one command processor. The GMMU is a page-table walker and owns 16
+  internal address spaces, ASIDs 0 through 15. All 16 are equivalent walked
+  spaces.
 - The command processor binds a context to one free ASID and that ASID's
   address space. A channel is created under a context and inherits that
   context's ASID. Multiple channels may share one context. Translation for a
   channel uses the command processor, which looks up the channel's ASID and
   calls the GMMU walker. The internal caps, not declared in
   `include/opengam.h`, are 16 contexts per GPU and 32 channels per GPU.
-- Each address space holds a programmed page-table root. The walker reads
-  8-byte entries from GMMU-owned table memory.
+- Each address space holds a programmed page-table root. An unprogrammed root
+  is a translation failure. Physical address 0 is a valid root and a valid
+  device-memory address; it is not an identity-map sentinel and is not used
+  to mean "unset".
+- Device memory is a flat physical address space `[0, size)`. Any in-range
+  physical address may be read or written without a prior heap allocation.
+  Out-of-range accesses fail. The 4 KiB `allocate` / `free` interface is only
+  a heap helper used to find non-overlapping pages and zero them.
+- The walker reads 8-byte, 8-byte-aligned entries from the GPU's device
+  memory by physical address. It checks range, alignment, and the entry valid
+  bit; it does not require the page to have been allocated through the heap
+  helper.
 - OpenGAM uses a 48-bit virtual address and a 4-level, 4 KiB page table:
   - Level 0 (root): VA bits 47:39
   - Level 1: bits 38:30
@@ -356,17 +392,18 @@ The workflow:
   - Bits 11:1 are reserved and ignored by the walker.
   - Bits 63:12 are the page-aligned physical address of the next table page
     (PDE) or of the translated leaf page (PTE).
-- The internal cap on page-table pages in one GMMU is 1024. That cap is not
-  declared in `include/opengam.h`.
+- The number of page-table pages is limited only by the GPU's device-memory
+  capacity. That capacity is not declared in `include/opengam.h`.
 - `gamGpuDestroy` and `gamDeinit` destroy the tree, the command processor,
-  and the GMMU with the GPU.
+  the GMMU, and the device memory with the GPU.
 - `gamGpuReset` first calls `reset()` on the command processor, then on the
-  GMMU, and on each GPC, TPC, and SM. The command-processor reset destroys
-  all channels and contexts and releases ASID assignments. The GMMU reset
-  clears programmed translation state (page-table roots and table-memory
-  contents). Reset does not destroy or rebuild the tree, the command
+  GMMU, then on device memory, and then on each GPC, TPC, and SM. The
+  command-processor reset destroys all channels and contexts and releases
+  ASID assignments. The GMMU reset clears programmed page-table roots. The
+  device-memory reset releases touched pages and frees all heap allocations.
+  Reset does not destroy or rebuild the tree, the device memory, the command
   processor, the GMMU, or the 16 address-space objects, and it does not
-  change topology counts.
+  change the device-memory size or topology counts.
 
 When adding a new public function, do all of the following in the same change:
 

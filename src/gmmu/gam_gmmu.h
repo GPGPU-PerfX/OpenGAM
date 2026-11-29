@@ -8,17 +8,17 @@
  * @brief Internal representation of one GPU Memory Management Unit.
  *
  * A `gam::gmmu::Gmmu` is owned by a `gam::core::Gpu`. It is a page-table walker: it programs a page-table root for
- * each ASID and translates a virtual address by walking OpenGAM page tables in its table memory. It does not allocate
- * general-purpose memory and does not expose a public handle, a public map or unmap interface, a TLB, page-fault
- * interrupts, or MMIO.
+ * each ASID and translates a virtual address by walking OpenGAM page tables in the GPU's device memory. It holds a
+ * non-owning pointer to that device memory. It does not allocate general-purpose memory and does not expose a public
+ * handle, a public map or unmap interface, a TLB, page-fault interrupts, or MMIO.
  */
 
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
 #define OPENGAM_GMMU_GAM_GMMU_H
 
 #include "gam_address_space.h"
+#include "gam_device_memory.h"
 #include "gam_page_table.h"
-#include "gam_table_memory.h"
 
 #include <opengam.h>
 
@@ -35,10 +35,10 @@ inline constexpr int kAsidCount = 16;
 class Gmmu
 {
 public:
-    // Create a GMMU that owns table memory and kAsidCount address spaces and write the object to *ppGmmu.
-    static GAMresult create(Gmmu** ppGmmu);
+    // Create a GMMU that walks pDeviceMemory and owns kAsidCount address spaces, and write the object to *ppGmmu.
+    static GAMresult create(Gmmu** ppGmmu, memory::DeviceMemory* pDeviceMemory);
 
-    // Destroy the address spaces and table memory owned by this GMMU.
+    // Destroy the address spaces owned by this GMMU. The device memory is not owned and is not destroyed.
     ~Gmmu();
 
     // Not copyable.
@@ -59,24 +59,21 @@ public:
     // Walk the page tables for asid and write the translated physical address of va to *pPhysAddr.
     GAMresult translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) const;
 
-    // Allocate a 4 KiB page-table page from this GMMU's table memory and write its physical address to *pPhysAddr.
+    // Allocate a 4 KiB page-table page from device memory and write its physical address to *pPhysAddr.
     GAMresult allocateTablePage(std::uint64_t* pPhysAddr);
 
-    // Write an 8-byte page-table entry at physical address physAddr in this GMMU's table memory.
+    // Write an 8-byte page-table entry at the 8-byte-aligned physical address physAddr in device memory.
     GAMresult writeTableEntry(std::uint64_t physAddr, std::uint64_t entry);
 
-    // Read the 8-byte page-table entry at physical address physAddr and write it to *pEntry.
+    // Read the 8-byte page-table entry at the 8-byte-aligned physical address physAddr and write it to *pEntry.
     GAMresult readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const;
 
-    // Clear programmed page-table roots and table-memory contents. The GMMU and address-space objects remain valid.
+    // Clear programmed page-table roots. The GMMU, address-space objects, and device memory remain valid.
     void reset();
 
 private:
-    // Construct a GMMU with no table memory and no address spaces.
+    // Construct a GMMU with no device memory and no address spaces.
     Gmmu();
-
-    // Create the table memory. On failure, leave this GMMU with no table memory.
-    GAMresult createTableMemory();
 
     // Create kAsidCount address spaces. On failure, leave this GMMU with no address spaces.
     GAMresult createAddressSpaces();
@@ -84,11 +81,8 @@ private:
     // Destroy the owned address spaces.
     void destroyAddressSpaces();
 
-    // Destroy the owned table memory.
-    void destroyTableMemory();
-
-    // Owned table memory, or null when this GMMU has no table memory.
-    TableMemory* m_pTableMemory;
+    // Non-owning pointer to the GPU's device memory, or null when this GMMU has none.
+    memory::DeviceMemory* m_pDeviceMemory;
 
     // Owned address spaces, one per ASID, or null entries when this GMMU has no address spaces.
     AddressSpace* m_pAddressSpaces[kAsidCount];

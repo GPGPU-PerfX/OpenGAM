@@ -219,7 +219,11 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
     }
 
     Gpu* pCreated = nullptr;
-    result = m_gpuRegistry.create(&pCreated, m_settings.gpcCount, m_settings.tpcCountPerGpc, m_settings.smCountPerTpc);
+    result        = m_gpuRegistry.create(&pCreated,
+                                  m_settings.gpcCount,
+                                  m_settings.tpcCountPerGpc,
+                                  m_settings.smCountPerTpc,
+                                  m_settings.deviceMemorySize);
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);

@@ -318,11 +318,10 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  * An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already destroyed,
  * returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * A valid handle currently returns ::GAM_SUCCESS with no observable state change, because the GPU does not yet own
- * outstanding work, device memory, or context to release.
+ * This call resets command-processor, translation, and device-memory state owned by the GPU. It does not destroy the
+ * GPU or change its handle.
  *
- * @todo Drain and free GPU-owned work, memory, and context through this entry point when the GPU model owns that
- * state.
+ * @todo Drain and free GPU-owned work through this entry point when the GPU model owns outstanding work.
  *
  * This call is not a substitute for ::gamGpuDestroy or ::gamDeinit.
  *

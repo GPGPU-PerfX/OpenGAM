@@ -6,11 +6,13 @@
 #include <opengam.h>
 
 #include "gam_address_space.h"
+#include "gam_device_memory.h"
 #include "gam_global_manager.h"
 #include "gam_gmmu.h"
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
 #include "gam_page_table.h"
+#include "gam_settings.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -29,6 +31,7 @@ const char* kEnvNames[] = {
     "OPENGAM_GPC_COUNT",
     "OPENGAM_TPC_COUNT_PER_GPC",
     "OPENGAM_SM_COUNT_PER_TPC",
+    "OPENGAM_DEVICE_MEMORY_SIZE",
 };
 
 void unsetOpenGamEnv()
@@ -236,7 +239,10 @@ class GamGmmuWalkTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu), GAM_SUCCESS);
+        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+                  GAM_SUCCESS);
+        ASSERT_NE(m_pDeviceMemory, nullptr);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
         ASSERT_NE(m_pGmmu, nullptr);
     }
 
@@ -244,9 +250,12 @@ protected:
     {
         delete m_pGmmu;
         m_pGmmu = nullptr;
+        delete m_pDeviceMemory;
+        m_pDeviceMemory = nullptr;
     }
 
-    gam::gmmu::Gmmu* m_pGmmu = nullptr;
+    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
 };
 
 TEST_F(GamGmmuWalkTest, UnsetRootAndEmptyTablesFailTranslate)
@@ -384,39 +393,61 @@ TEST_F(GamGmmuWalkTest, RejectsUnalignedRootAndInvalidTableAccess)
     ASSERT_EQ(m_pGmmu->setPageTableRoot(0, rootPhysAddr), GAM_SUCCESS);
     EXPECT_EQ(m_pGmmu->writeTableEntry(rootPhysAddr + 1, gam::gmmu::makePageTableEntry(rootPhysAddr)),
               GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pGmmu->writeTableEntry(rootPhysAddr + gam::gmmu::kPageSize, 0), GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(m_pGmmu->writeTableEntry(rootPhysAddr + gam::gmmu::kPageSize, 0), GAM_SUCCESS);
+    EXPECT_EQ(m_pGmmu->writeTableEntry(m_pDeviceMemory->getSize(), 0), GAM_ERROR_INVALID_VALUE);
 
     std::uint64_t entry = 1;
     EXPECT_EQ(m_pGmmu->readTableEntry(rootPhysAddr + 1, &entry), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(m_pGmmu->readTableEntry(rootPhysAddr, nullptr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->readTableEntry(m_pDeviceMemory->getSize(), &entry), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamGmmuWalkTest, AllocateRejectsCapacityAndSucceedsAfterReset)
+TEST_F(GamGmmuWalkTest, ResetClearsRootsAndLeavesDeviceMemoryAllocations)
 {
-    std::uint64_t physAddr = 0;
-    for (int i = 0; i < gam::gmmu::kMaxTablePageCount; ++i)
-    {
-        ASSERT_EQ(m_pGmmu->allocateTablePage(&physAddr), GAM_SUCCESS);
-    }
-
-    EXPECT_EQ(m_pGmmu->allocateTablePage(&physAddr), GAM_ERROR_OUT_OF_MEMORY);
+    std::uint64_t rootPhysAddr = 0;
+    ASSERT_EQ(m_pGmmu->allocateTablePage(&rootPhysAddr), GAM_SUCCESS);
+    EXPECT_EQ(rootPhysAddr, 0U);
+    ASSERT_EQ(m_pGmmu->setPageTableRoot(0, rootPhysAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->writeTableEntry(rootPhysAddr, gam::gmmu::makePageTableEntry(gam::gmmu::kPageSize)), GAM_SUCCESS);
 
     m_pGmmu->reset();
-    ASSERT_EQ(m_pGmmu->allocateTablePage(&physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 0U);
+    EXPECT_FALSE(m_pGmmu->getAddressSpace(0)->hasPageTableRoot());
+
+    std::uint64_t entry = 0;
+    ASSERT_EQ(m_pGmmu->readTableEntry(rootPhysAddr, &entry), GAM_SUCCESS);
+    EXPECT_EQ(entry, gam::gmmu::makePageTableEntry(gam::gmmu::kPageSize));
+
+    std::uint64_t nextPhysAddr = 0;
+    ASSERT_EQ(m_pGmmu->allocateTablePage(&nextPhysAddr), GAM_SUCCESS);
+    EXPECT_EQ(nextPhysAddr, gam::gmmu::kPageSize);
+}
+
+TEST_F(GamGmmuWalkTest, SequentialTablePagesStartAtZero)
+{
+    std::uint64_t pages[4] = {};
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_EQ(m_pGmmu->allocateTablePage(&pages[i]), GAM_SUCCESS);
+        EXPECT_EQ(pages[i], static_cast<std::uint64_t>(i) * gam::gmmu::kPageSize);
+    }
 }
 
 TEST(GamGmmuCreateTest, RejectsNullOutPointerAndSecondCreateOnGpu)
 {
     EXPECT_EQ(gam::gmmu::AddressSpace::create(nullptr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gam::gmmu::TableMemory::create(nullptr), GAM_ERROR_INVALID_VALUE);
+
+    gam::memory::DeviceMemory* pDeviceMemory = nullptr;
+    ASSERT_EQ(gam::memory::DeviceMemory::create(&pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+              GAM_SUCCESS);
+    ASSERT_NE(pDeviceMemory, nullptr);
 
     gam::gmmu::Gmmu* pRejected = reinterpret_cast<gam::gmmu::Gmmu*>(0x1);
-    EXPECT_EQ(gam::gmmu::Gmmu::create(nullptr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::gmmu::Gmmu::create(nullptr, pDeviceMemory), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::gmmu::Gmmu::create(&pRejected, nullptr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::gmmu::Gmmu*>(0x1));
 
     gam::gmmu::Gmmu* pGmmu = nullptr;
-    ASSERT_EQ(gam::gmmu::Gmmu::create(&pGmmu), GAM_SUCCESS);
+    ASSERT_EQ(gam::gmmu::Gmmu::create(&pGmmu, pDeviceMemory), GAM_SUCCESS);
     ASSERT_NE(pGmmu, nullptr);
     expectSixteenAddressSpaces(pGmmu);
 
@@ -426,13 +457,19 @@ TEST(GamGmmuCreateTest, RejectsNullOutPointerAndSecondCreateOnGpu)
     EXPECT_FALSE(pAddressSpace->hasPageTableRoot());
 
     delete pGmmu;
+    delete pDeviceMemory;
 
     gam::core::Gpu gpu(0,
                        static_cast<GAMgpu>(1),
                        gam::core::kSoftwarePciVendorId,
                        gam::core::kSoftwarePciDeviceId,
                        gam::core::kSoftwarePciClassCode);
+    EXPECT_EQ(gpu.getDeviceMemory(), nullptr);
     EXPECT_EQ(gpu.getGmmu(), nullptr);
+    EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
+    ASSERT_NE(gpu.getDeviceMemory(), nullptr);
+    EXPECT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_ERROR_INVALID_VALUE);
     ASSERT_EQ(gpu.createGmmu(), GAM_SUCCESS);
     expectGpuGmmu(&gpu);
     EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_INVALID_VALUE);
@@ -443,7 +480,7 @@ TEST(GamGpuRegistryGmmuTest, SuccessfulCreateRegistersGpuWithGmmu)
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pGpu = nullptr;
-    ASSERT_EQ(registry.create(&pGpu, 1, 1, 1), GAM_SUCCESS);
+    ASSERT_EQ(registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->handle(), 1);
     expectGpuGmmu(pGpu);
@@ -453,13 +490,13 @@ TEST(GamGpuRegistryGmmuTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pRejected = reinterpret_cast<gam::core::Gpu*>(0x1);
-    GAMresult              result    = registry.create(&pRejected, 0, 1, 1);
+    GAMresult              result    = registry.create(&pRejected, 0, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::core::Gpu*>(0x1));
     EXPECT_EQ(registry.count(), 0);
 
     gam::core::Gpu* pGpu = nullptr;
-    result               = registry.create(&pGpu, 1, 1, 1);
+    result               = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->handle(), 1);
