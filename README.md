@@ -6,12 +6,12 @@ licensed under the Apache License 2.0.
 The public C API is declared in [`include/opengam.h`](include/opengam.h). The exported entry
 points are `gamInit`, `gamDeinit`, `gamModelGetVersion`, `gamGpuGetCount`, `gamGpuGet`,
 `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset`. `gamInit(int flags)` loads process
-settings, applies the log destination, and registers one default software GPU; `flags` must
-be 0, and a second successful call does not reload settings. `gamDeinit` tears that state
-down and is idempotent; `flags` must be 0. `gamGpuGetCount` and `gamGpuGet` enumerate
-physical GPUs after a successful `gamInit`. `gamGpuCreate` adds another software GPU,
-`gamGpuDestroy` removes one, and `gamGpuReset` resets one GPU's state. `gamGpuCreate` takes
-`flags`, which must be 0. `GAMgpu` is an opaque handle for one physical GPU, and
+settings and applies the log destination; it does not register a GPU. `flags` must be 0,
+and a second successful call does not reload settings or create a GPU. `gamDeinit` tears
+that state down and is idempotent; `flags` must be 0. `gamGpuGetCount` and `gamGpuGet`
+enumerate physical GPUs after a successful `gamInit`. `gamGpuCreate` registers a software
+GPU, `gamGpuDestroy` removes one, and `gamGpuReset` resets one GPU's state. `gamGpuCreate`
+takes `flags`, which must be 0. `GAMgpu` is an opaque handle for one physical GPU, and
 `GAM_MAX_GPUS` is 16. `gamModelGetVersion` stays callable without `gamInit` and after
 deinit. Function-pointer types for loading the library dynamically (for example with
 `dlopen`) are in [`include/opengam_typedefs.h`](include/opengam_typedefs.h). Building the

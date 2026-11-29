@@ -102,9 +102,8 @@ typedef enum GAMresult_enum
     GAM_ERROR_INVALID_VALUE = 1,
 
     /**
-     * The call could not allocate the memory it needed. ::gamInit returns this code when the default GPU cannot be
-     * created, and the library is left uninitialized. ::gamGpuCreate returns this code when a new software GPU cannot
-     * be allocated.
+     * The call could not allocate the memory it needed. ::gamGpuCreate returns this code when a new software GPU
+     * cannot be allocated.
      */
     GAM_ERROR_OUT_OF_MEMORY = 2,
 
@@ -152,11 +151,12 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
 /**
  * @brief Initializes the OpenGAM library.
  *
- * Loads process settings, applies the log output destination, and registers one default software GPU. \p flags must be
- * 0. Any other value returns ::GAM_ERROR_INVALID_VALUE, including when the library is already initialized.
+ * Loads process settings and applies the log output destination. \p flags must be 0. Any other value returns
+ * ::GAM_ERROR_INVALID_VALUE, including when the library is already initialized. This call does not register a GPU;
+ * GPUs are created with ::gamGpuCreate after a successful initialization.
  *
- * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings or create
- * another GPU. After ::gamDeinit, a later call with \p flags 0 starts a new initialized session.
+ * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings or create a
+ * GPU. After ::gamDeinit, a later call with \p flags 0 starts a new initialized session.
  *
  * ::gamModelGetVersion does not require this call and remains usable before initialization and after teardown.
  *
@@ -165,7 +165,6 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
  * @return
  * ::GAM_SUCCESS,
  * ::GAM_ERROR_INVALID_VALUE,
- * ::GAM_ERROR_OUT_OF_MEMORY,
  * ::GAM_ERROR_UNKNOWN
  */
 GAMresult GAMAPI gamInit(int flags);
@@ -193,10 +192,10 @@ GAMresult GAMAPI gamDeinit(int flags);
 /**
  * @defgroup GAM_GPU Physical GPU enumeration
  *
- * After a successful ::gamInit, the library registers one default software GPU. Additional software GPUs may be
- * created with ::gamGpuCreate, and a registered GPU may be destroyed with ::gamGpuDestroy or reset with
- * ::gamGpuReset. ::gamGpuGetCount and ::gamGpuGet enumerate the currently registered physical GPUs. A ::GAMgpu
- * handle identifies one physical GPU, corresponding to a single PCIe function, and must be treated as opaque.
+ * After a successful ::gamInit, no physical GPU is registered until the caller creates one with ::gamGpuCreate. A
+ * registered GPU may be destroyed with ::gamGpuDestroy or reset with ::gamGpuReset. ::gamGpuGetCount and ::gamGpuGet
+ * enumerate the currently registered physical GPUs. A ::GAMgpu handle identifies one physical GPU, corresponding to a
+ * single PCIe function, and must be treated as opaque.
  *
  * @{
  */
@@ -218,8 +217,8 @@ typedef int GAMgpu;
  * @brief Returns the number of registered physical GPUs.
  *
  * Writes the number of physical GPUs into \p *count. A prior successful ::gamInit is required. A null \p count is
- * rejected; on failure \p *count is not written. The count may be 0 if every GPU has been destroyed and the library is
- * still initialized.
+ * rejected; on failure \p *count is not written. The count is 0 after initialization until a GPU is created, and may
+ * also be 0 if every GPU has been destroyed while the library is still initialized.
  *
  * @param count Returns the number of registered GPUs. Must be non-null.
  *
@@ -260,10 +259,10 @@ GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal);
  * when the library is already initialized. A null \p gpu also returns ::GAM_ERROR_INVALID_VALUE. On failure \p *gpu is
  * not written.
  *
- * ::gamInit(0) already creates one default GPU. This function adds another GPU. Reaching ::GAM_MAX_GPUS registered
- * GPUs returns ::GAM_ERROR_INVALID_VALUE. An allocation failure returns ::GAM_ERROR_OUT_OF_MEMORY. Destroying every
- * GPU is allowed; the library stays initialized, the registered count may be 0, and a later call can create a GPU
- * again. A second successful ::gamInit does not create an additional GPU.
+ * This is the only entry point that registers a GPU. Reaching ::GAM_MAX_GPUS registered GPUs returns
+ * ::GAM_ERROR_INVALID_VALUE. An allocation failure returns ::GAM_ERROR_OUT_OF_MEMORY. Destroying every GPU is allowed;
+ * the library stays initialized, the registered count may be 0, and a later call can create a GPU again. A second
+ * successful ::gamInit does not create a GPU.
  *
  * @param gpu Returns the handle of the created GPU. Must be non-null.
  * @param flags Must be 0.

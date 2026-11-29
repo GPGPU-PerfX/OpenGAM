@@ -73,16 +73,17 @@ protected:
     std::string m_dir;
 };
 
-TEST_F(GamGpuTest, SuccessfulInitCreatesOneGpu)
+TEST_F(GamGpuTest, SuccessfulInitLeavesCountZero)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    EXPECT_EQ(count, 1);
+    EXPECT_EQ(count, 0);
 
     GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuGet(&gpu, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu, -1);
 }
 
 TEST_F(GamGpuTest, SuccessfulInitLogsNoError)
@@ -93,21 +94,26 @@ TEST_F(GamGpuTest, SuccessfulInitLogsNoError)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    EXPECT_EQ(count, 0);
     EXPECT_EQ(capture.errorCount, 0);
 }
 
-TEST_F(GamGpuTest, IdempotentInitDoesNotCreateAnotherGpu)
+TEST_F(GamGpuTest, IdempotentInitDoesNotCreateAGpu)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    EXPECT_EQ(count, 1);
+    EXPECT_EQ(count, 0);
+
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 0);
 
     GAMgpu first = -1;
-    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
 
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
@@ -118,17 +124,23 @@ TEST_F(GamGpuTest, IdempotentInitDoesNotCreateAnotherGpu)
     EXPECT_EQ(again, first);
 }
 
-TEST_F(GamGpuTest, CreateAfterInitAddsASecondGpu)
+TEST_F(GamGpuTest, CreateAfterInitAddsGpus)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 0);
+
     GAMgpu first  = -1;
     GAMgpu second = -1;
-    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+
     ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
     EXPECT_NE(first, second);
 
-    int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
     EXPECT_EQ(count, 2);
 
@@ -176,7 +188,7 @@ TEST_F(GamGpuTest, CreateNonzeroFlagsReturnsInvalidValue)
 
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    EXPECT_EQ(count, 1);
+    EXPECT_EQ(count, 0);
 }
 
 TEST_F(GamGpuTest, CreateNonzeroFlagsLogsOneErrorInDebugBuilds)
@@ -203,7 +215,7 @@ TEST_F(GamGpuTest, CreateNullGpuReturnsInvalidValue)
 
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    EXPECT_EQ(count, 1);
+    EXPECT_EQ(count, 0);
 }
 
 TEST_F(GamGpuTest, CreateNullGpuLogsOneErrorInDebugBuilds)
@@ -226,7 +238,7 @@ TEST_F(GamGpuTest, CreateAtMaxGpusReturnsInvalidValue)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
-    for (int i = 1; i < GAM_MAX_GPUS; ++i)
+    for (int i = 0; i < GAM_MAX_GPUS; ++i)
     {
         GAMgpu gpu = -1;
         ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS) << "failed to create GPU " << i;
@@ -244,7 +256,7 @@ TEST_F(GamGpuTest, CreateAtMaxGpusReturnsInvalidValue)
 TEST_F(GamGpuTest, CreateAtMaxGpusLogsOneErrorInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    for (int i = 1; i < GAM_MAX_GPUS; ++i)
+    for (int i = 0; i < GAM_MAX_GPUS; ++i)
     {
         GAMgpu gpu = -1;
         ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
@@ -269,7 +281,7 @@ TEST_F(GamGpuTest, DestroyValidGpuCompactsEnumeration)
 
     GAMgpu first  = -1;
     GAMgpu second = -1;
-    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
     EXPECT_NE(first, second);
 
@@ -296,7 +308,7 @@ TEST_F(GamGpuTest, DestroySameHandleTwiceReturnsInvalidValue)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
     EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_VALUE);
 }
@@ -306,7 +318,7 @@ TEST_F(GamGpuTest, DestroySameHandleTwiceLogsOneErrorInDebugBuilds)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
 
     ErrorCapture capture;
@@ -362,7 +374,7 @@ TEST_F(GamGpuTest, DestroyThenCreateDoesNotReuseTheDestroyedHandle)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu first = -1;
-    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
 
     int count = -1;
@@ -389,7 +401,7 @@ TEST_F(GamGpuTest, DestroyAllLeavesLibraryInitializedAndCreateWorks)
 
     GAMgpu first  = -1;
     GAMgpu second = -1;
-    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
     ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
     ASSERT_EQ(gamGpuDestroy(second), GAM_SUCCESS);
@@ -418,7 +430,7 @@ TEST_F(GamGpuTest, ResetValidHandleSucceedsAndRemainsUsable)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
     EXPECT_EQ(gamGpuReset(gpu), GAM_SUCCESS);
 
     int count = -1;
@@ -436,17 +448,29 @@ TEST_F(GamGpuTest, OutOfRangeOrdinalReturnsInvalidValue)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu gpu = -1;
+    EXPECT_EQ(gamGpuGet(&gpu, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu, -1);
+
+    gpu = -1;
     EXPECT_EQ(gamGpuGet(&gpu, 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu, -1);
 
     gpu = -1;
     EXPECT_EQ(gamGpuGet(&gpu, -1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu, -1);
+
+    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
+    gpu = -1;
+    EXPECT_EQ(gamGpuGet(&gpu, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu, -1);
 }
 
 TEST_F(GamGpuTest, OutOfRangeOrdinalLogsOneErrorInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu created = -1;
+    ASSERT_EQ(gamGpuCreate(&created, 0), GAM_SUCCESS);
 
     ErrorCapture capture;
     gam::util::registerLogCallback(captureErrors, &capture);
@@ -648,7 +672,7 @@ TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu oldGpu = -1;
-    ASSERT_EQ(gamGpuGet(&oldGpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&oldGpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
 
     int count = -1;
@@ -749,7 +773,7 @@ TEST_F(GamGpuTest, NonzeroDeinitFlagsReturnInvalidValue)
 
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    EXPECT_EQ(count, 1);
+    EXPECT_EQ(count, 0);
 
     EXPECT_EQ(gamDeinit(0), GAM_SUCCESS);
 }
@@ -773,7 +797,7 @@ TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu oldGpu = -1;
-    ASSERT_EQ(gamGpuGet(&oldGpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&oldGpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
 
     EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_DEINITIALIZED);
@@ -783,10 +807,10 @@ TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
 
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
-    EXPECT_EQ(count, 1);
+    EXPECT_EQ(count, 0);
 
     GAMgpu newGpu = -1;
-    ASSERT_EQ(gamGpuGet(&newGpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&newGpu, 0), GAM_SUCCESS);
     EXPECT_NE(newGpu, oldGpu);
     EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_INVALID_VALUE);

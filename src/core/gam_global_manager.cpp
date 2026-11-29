@@ -114,20 +114,6 @@ GAMresult GlobalManager::init()
         m_atexitRegistered = true;
     }
 
-    GAMresult createResult = GAM_ERROR_OUT_OF_MEMORY;
-    if (m_gpuRegistry.create(&createResult) == nullptr)
-    {
-        util::resetLogDestination();
-        std::memset(&m_settings, 0, sizeof(m_settings));
-        GAM_LOG_ERROR("could not create the default GPU; initialization was rolled back");
-        pthread_mutex_unlock(&m_mutex);
-        if (createResult == GAM_SUCCESS)
-        {
-            return GAM_ERROR_OUT_OF_MEMORY;
-        }
-        return createResult;
-    }
-
     m_initialized   = true;
     m_deinitialized = false;
     pthread_mutex_unlock(&m_mutex);

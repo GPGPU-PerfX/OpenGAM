@@ -55,8 +55,7 @@ typedef GAMresult GAMAPI (*PFN_gamModelGetVersion_v10)(int* version);
  * @brief Function pointer for ::gamInit, introduced in OpenGAM 0.1.
  *
  * The pointed-to function has the same contract as the declaration in `opengam.h`: \p flags must be 0, a successful
- * call is idempotent, and the function returns ::GAM_SUCCESS, ::GAM_ERROR_INVALID_VALUE, ::GAM_ERROR_OUT_OF_MEMORY, or
- * ::GAM_ERROR_UNKNOWN.
+ * call is idempotent, and the function returns ::GAM_SUCCESS, ::GAM_ERROR_INVALID_VALUE, or ::GAM_ERROR_UNKNOWN.
  */
 typedef GAMresult GAMAPI (*PFN_gamInit_v10)(int flags);
 

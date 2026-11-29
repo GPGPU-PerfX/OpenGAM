@@ -186,11 +186,11 @@ The workflow:
   `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`, and
   `gamGpuReset`.
 
-- `gamInit(int flags)` loads process settings, applies the log destination, and
-  registers one default software GPU.
+- `gamInit(int flags)` loads process settings and applies the log destination.
+  It does not register a GPU.
   - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
   - The call is idempotent: a second successful call does not reload settings or
-    create another GPU.
+    create a GPU.
   - After `gamDeinit`, `gamInit(0)` may be called again.
 
 - `gamDeinit(int flags)` destroys any remaining registered GPUs and tears down
@@ -205,8 +205,8 @@ The workflow:
 - `GAM_MAX_GPUS` is 16, the process-wide software cap on registered GPUs.
 
 - `gamGpuGetCount(int* count)` writes the number of registered physical GPUs.
-  The count may be 0 if every GPU has been destroyed and the library is still
-  initialized.
+  The count is 0 after initialization until a GPU is created, and may also be 0
+  if every GPU has been destroyed while the library is still initialized.
 - `gamGpuGet(GAMgpu* gpu, int ordinal)` writes the handle for the GPU at
   `ordinal`.
   - Both require a prior successful `gamInit`.
@@ -214,7 +214,7 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE`.
 
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
-  free slot and writes its handle.
+  free slot and writes its handle. This is the only way to register a GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
     written.

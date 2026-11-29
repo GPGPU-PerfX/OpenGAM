@@ -9,8 +9,7 @@
  *
  * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
  * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
- * call is a no-op. The manager owns the process `GpuRegistry` and creates one default software GPU on a successful
- * init.
+ * call is a no-op. The manager owns the process `GpuRegistry`. GPUs are created only through `gamGpuCreate`.
  */
 
 #ifndef OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
@@ -34,7 +33,7 @@ public:
     // Return the process singleton, creating it on first use.
     static GlobalManager& instance();
 
-    // Load settings, create the default GPU, and mark the library initialized.
+    // Load settings, register process-exit teardown once, and mark the library initialized.
     GAMresult init();
 
     // Tear down registered GPUs, settings, and logging. Safe to call when uninitialized.
