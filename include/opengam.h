@@ -13,7 +13,8 @@
  *
  * The ABI is a stable C interface. This header exposes no C++ types, and C++ exceptions do not cross the ABI boundary.
  * All currently exported functions return a ::GAMresult and use the ::GAMAPI calling convention, as in `GAMresult
- * GAMAPI gamModelGetVersion(int* version)`.
+ * GAMAPI gamModelGetVersion(int* version)`. Opaque handles such as ::GAMgpu are declared in a dedicated section of
+ * this header.
  *
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
  * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, and ::gamGpuReset. Additional functions will be added to this header
@@ -129,6 +130,25 @@ typedef enum GAMresult_enum
 } GAMresult;
 
 /**
+ * @defgroup GAM_TYPES Opaque handles
+ *
+ * Opaque integer handles that identify OpenGAM objects. Do not assume a handle value equals an ordinal or any other
+ * visible index. New handle types will be added to this section without changing the meaning of existing types.
+ *
+ * @{
+ */
+
+/**
+ * @brief Opaque integer handle for one physical GPU.
+ *
+ * A physical GPU corresponds to a single PCIe function. Obtain a handle from ::gamGpuGet or ::gamGpuCreate after a
+ * successful ::gamInit. Do not assume the value equals an ordinal or any other visible index.
+ */
+typedef int GAMgpu;
+
+/** @} */
+
+/**
  * @brief Returns the OpenGAM model version.
  *
  * Writes the version number of the loaded OpenGAM library into \p *version. The version is encoded as (1000 * major +
@@ -200,14 +220,6 @@ GAMresult GAMAPI gamDeinit(void);
  * Maximum number of physical GPUs this process may register. This is an OpenGAM policy cap, not a PCIe protocol limit.
  */
 #define GAM_MAX_GPUS 16
-
-/**
- * @brief Opaque integer handle for one physical GPU.
- *
- * A physical GPU corresponds to a single PCIe function. Obtain a handle from ::gamGpuGet or ::gamGpuCreate after a
- * successful ::gamInit. Do not assume the value equals an ordinal or any other visible index.
- */
-typedef int GAMgpu;
 
 /**
  * @brief Returns the number of registered physical GPUs.
@@ -298,9 +310,13 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  * Resets the GPU identified by \p gpu. The object and handle remain valid. A prior successful ::gamInit is required.
  * An invalid handle returns ::GAM_ERROR_INVALID_VALUE.
  *
- * This cut has no outstanding work, device memory, or context to release, so a valid handle returns ::GAM_SUCCESS
- * with no observable state change. Later cuts will drain and free GPU-owned state through this entry point. This call
- * is not a substitute for ::gamGpuDestroy or ::gamDeinit.
+ * A valid handle currently returns ::GAM_SUCCESS with no observable state change, because the GPU does not yet own
+ * outstanding work, device memory, or context to release.
+ *
+ * @todo Drain and free GPU-owned work, memory, and context through this entry point when the GPU model owns that
+ * state.
+ *
+ * This call is not a substitute for ::gamGpuDestroy or ::gamDeinit.
  *
  * @param gpu Handle of the GPU to reset.
  *

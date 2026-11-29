@@ -15,8 +15,9 @@ This file is the working guide for changes in this repository:
 ## Layout
 
 - `include/opengam.h` — the public C API. All exported functions are declared here.
-- `include/opengam_typedefs.h` — function-pointer types for loading those entry points dynamically
-  (for example with `dlopen`).
+  Opaque handles such as `GAMgpu` are grouped in a dedicated section of this header.
+- `include/opengam_typedefs.h` — function-pointer types (`PFN_*`) for loading those
+  entry points dynamically (for example with `dlopen`).
 - `src/opengam.cpp` — the shared-library implementation of that ABI.
 - `src/util/` — internal utilities: logging, assertions, and alignment helpers.
   - Built as the static library `libutil.a` (the archive name follows the platform).
@@ -200,7 +201,8 @@ The workflow:
   - After deinit, APIs that require init return `GAM_ERROR_DEINITIALIZED`.
 
 - `GAMgpu` is an opaque integer handle for one physical GPU (one PCIe function).
-  Do not assume the value equals an ordinal or any other visible index.
+  Do not assume the value equals an ordinal or any other visible index. Opaque
+  handles are declared together in a dedicated section of `include/opengam.h`.
 - `GAM_MAX_GPUS` is 16, the process-wide software cap on registered GPUs.
 
 - `gamGpuGetCount(int* count)` writes the number of registered physical GPUs.
@@ -227,8 +229,11 @@ The workflow:
   `GAM_ERROR_INVALID_VALUE`. This does not deinitialize the library.
 
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. The object and handle
-  remain valid. This cut has no work, memory, or context to release, so a
-  valid handle returns `GAM_SUCCESS` with no observable state change.
+  remain valid. A valid handle currently returns `GAM_SUCCESS` with no
+  observable state change, because the GPU does not yet own work, memory, or
+  context to release. TODO: Drain and free GPU-owned work, memory, and context
+  through this entry point when the GPU model owns that state. This call is
+  not a substitute for `gamGpuDestroy` or `gamDeinit`.
 
 - `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
   `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
@@ -257,6 +262,9 @@ When adding a new public function, do all of the following in the same change:
    macro in `include/opengam_typedefs.h`.
 
 The `<version>` suffix is the packed model version that introduced the signature.
+
+When adding a new opaque handle type, declare it in the opaque-handle section of
+`include/opengam.h`. Do not place handle typedefs in `include/opengam_typedefs.h`.
 
 Do not change the meaning of existing symbols, result codes, or the version encoding.
 
@@ -320,6 +328,11 @@ In first-party C++ class and struct declarations:
   line immediately above the declaration, then a blank line after it.
 - Those comments are English and factual. Do not put the comment on the same line
   as the declaration.
+
+First-party comments and documentation must use official wording.
+
+- Do not use informal development-phase terms such as "this cut".
+- When later work needs to be noted, use a TODO comment.
 
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.

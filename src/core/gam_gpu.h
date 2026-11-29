@@ -7,8 +7,10 @@
  * @file gam_gpu.h
  * @brief Internal representation of one physical software GPU.
  *
- * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. This cut stores a
- * stable ordinal, an issued public handle, and a minimal PCI identity. It does not model BAR MMIO or execute work.
+ * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
+ * issued public handle, and a minimal PCI identity. It does not model BAR MMIO or execute work.
+ *
+ * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H

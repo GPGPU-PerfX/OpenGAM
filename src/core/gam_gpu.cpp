@@ -53,7 +53,7 @@ std::uint32_t Gpu::pciClassCode() const
 // =====================================================================================================================
 void Gpu::reset()
 {
-    // This cut has no per-GPU work, memory, or context to release.
+    // TODO: Drain and free per-GPU work, memory, and context when the GPU model owns that state.
 }
 
 } // namespace core
