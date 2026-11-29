@@ -114,13 +114,18 @@ GAMresult GlobalManager::init()
         m_atexitRegistered = true;
     }
 
-    if (m_gpuRegistry.create() == nullptr)
+    GAMresult createResult = GAM_ERROR_OUT_OF_MEMORY;
+    if (m_gpuRegistry.create(&createResult) == nullptr)
     {
         util::resetLogDestination();
         std::memset(&m_settings, 0, sizeof(m_settings));
         GAM_LOG_ERROR("could not create the default GPU; initialization was rolled back");
         pthread_mutex_unlock(&m_mutex);
-        return GAM_ERROR_OUT_OF_MEMORY;
+        if (createResult == GAM_SUCCESS)
+        {
+            return GAM_ERROR_OUT_OF_MEMORY;
+        }
+        return createResult;
     }
 
     m_initialized   = true;
@@ -213,7 +218,94 @@ GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
         return GAM_ERROR_INVALID_VALUE;
     }
 
-    *pGpu = static_cast<GAMgpu>(pFound->ordinal());
+    *pGpu = pFound->handle();
+    pthread_mutex_unlock(&m_mutex);
+    return GAM_SUCCESS;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
+{
+    pthread_mutex_lock(&m_mutex);
+    const GAMresult initResult = checkInitializedLocked();
+    if (initResult != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        logInitRequiredError(initResult);
+        return initResult;
+    }
+
+    GAMresult createResult = GAM_ERROR_OUT_OF_MEMORY;
+    Gpu*      pCreated     = m_gpuRegistry.create(&createResult);
+    if (pCreated == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        if (createResult == GAM_ERROR_INVALID_VALUE)
+        {
+            GAM_LOG_ERROR("already at GAM_MAX_GPUS registered GPUs");
+            return GAM_ERROR_INVALID_VALUE;
+        }
+        if (createResult == GAM_ERROR_UNKNOWN)
+        {
+            GAM_LOG_ERROR("could not issue a GPU handle");
+            return GAM_ERROR_UNKNOWN;
+        }
+
+        GAM_LOG_ERROR("could not allocate a GPU");
+        return GAM_ERROR_OUT_OF_MEMORY;
+    }
+
+    *pGpu = pCreated->handle();
+    pthread_mutex_unlock(&m_mutex);
+    return GAM_SUCCESS;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
+{
+    pthread_mutex_lock(&m_mutex);
+    const GAMresult initResult = checkInitializedLocked();
+    if (initResult != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        logInitRequiredError(initResult);
+        return initResult;
+    }
+
+    Gpu* pFound = m_gpuRegistry.findGpuByHandle(gpu);
+    if (pFound == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
+        return GAM_ERROR_INVALID_VALUE;
+    }
+
+    m_gpuRegistry.destroy(pFound);
+    pthread_mutex_unlock(&m_mutex);
+    return GAM_SUCCESS;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuReset(GAMgpu gpu)
+{
+    pthread_mutex_lock(&m_mutex);
+    const GAMresult initResult = checkInitializedLocked();
+    if (initResult != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        logInitRequiredError(initResult);
+        return initResult;
+    }
+
+    Gpu* pFound = m_gpuRegistry.findGpuByHandle(gpu);
+    if (pFound == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
+        return GAM_ERROR_INVALID_VALUE;
+    }
+
+    pFound->reset();
     pthread_mutex_unlock(&m_mutex);
     return GAM_SUCCESS;
 }

@@ -49,6 +49,15 @@ public:
     // Write the handle for the GPU at enumeration index ordinal into *pGpu. Requires initialization.
     GAMresult gpuGet(GAMgpu* pGpu, int ordinal) const;
 
+    // Create a software GPU and write its handle into *pGpu. Requires initialization.
+    GAMresult gpuCreate(GAMgpu* pGpu);
+
+    // Destroy the GPU identified by gpu. Requires initialization.
+    GAMresult gpuDestroy(GAMgpu gpu);
+
+    // Reset the GPU identified by gpu. Requires initialization.
+    GAMresult gpuReset(GAMgpu gpu);
+
 private:
     // Construct an uninitialized manager and initialize the mutex.
     GlobalManager();

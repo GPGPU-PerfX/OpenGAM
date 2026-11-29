@@ -7,8 +7,8 @@
  * @file gam_gpu_registry.h
  * @brief Process-local registry of physical GPUs, owned by `gam::core::GlobalManager`.
  *
- * The registry assigns a stable ordinal to each GPU, up to `GAM_MAX_GPUS`. Callers must serialize
- * access; `GlobalManager` holds its mutex around registry operations.
+ * The registry assigns a stable ordinal and a process-lifetime handle to each GPU, up to `GAM_MAX_GPUS`.
+ * Callers must serialize access; `GlobalManager` holds its mutex around registry operations.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_REGISTRY_H
@@ -38,8 +38,8 @@ public:
     // Not assignable.
     GpuRegistry& operator=(const GpuRegistry&) = delete;
 
-    // Create and register a software GPU at the lowest free ordinal. Returns null on failure.
-    Gpu* create();
+    // Create a software GPU at the lowest free slot and issue a handle, or return null and set *pResult.
+    Gpu* create(GAMresult* pResult);
 
     // Unregister and destroy pGpu if it is owned by this registry. Null is a no-op.
     void destroy(Gpu* pGpu);
@@ -50,11 +50,17 @@ public:
     // Return the number of currently registered GPUs.
     int count() const;
 
-    // Return the GPU at enumeration index index in the range 0 .. count()-1, or null.
+    // Return the GPU at dense enumeration index index in the range 0 .. count()-1, or null.
     const Gpu* gpuAt(int index) const;
 
     // Return the GPU with this stable ordinal, or null if that slot is empty.
-    const Gpu* findByOrdinal(int ordinal) const;
+    const Gpu* findGpuByOrdinal(int ordinal) const;
+
+    // Return the GPU with this issued handle, or null if no registered GPU has that handle.
+    const Gpu* findGpuByHandle(GAMgpu handle) const;
+
+    // Return the mutable GPU with this issued handle, or null if no registered GPU has that handle.
+    Gpu* findGpuByHandle(GAMgpu handle);
 
 private:
     // Registered GPUs indexed by stable ordinal. A null slot is free.
@@ -62,6 +68,9 @@ private:
 
     // Number of currently registered GPUs.
     int m_count;
+
+    // Next handle to issue. Starts at 1, increments on successful create, and is never reset.
+    int m_nextHandle;
 };
 
 } // namespace core

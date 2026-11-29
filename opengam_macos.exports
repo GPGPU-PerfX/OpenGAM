@@ -11,3 +11,6 @@ _gamInit
 _gamDeinit
 _gamGpuGetCount
 _gamGpuGet
+_gamGpuCreate
+_gamGpuDestroy
+_gamGpuReset

@@ -13,6 +13,9 @@ opengam {
         gamDeinit;
         gamGpuGetCount;
         gamGpuGet;
+        gamGpuCreate;
+        gamGpuDestroy;
+        gamGpuReset;
     local:
         *;
 };

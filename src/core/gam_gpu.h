@@ -8,11 +8,13 @@
  * @brief Internal representation of one physical software GPU.
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. This cut stores a
- * stable ordinal and a minimal PCI identity. It does not model BAR MMIO or execute work.
+ * stable ordinal, an issued public handle, and a minimal PCI identity. It does not model BAR MMIO or execute work.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H
 #define OPENGAM_CORE_GAM_GPU_H
+
+#include <opengam.h>
 
 #include <cstdint>
 
@@ -29,11 +31,14 @@ inline constexpr std::uint32_t kSoftwarePciClassCode = 0x030200;
 class Gpu
 {
 public:
-    // Construct a software GPU with a stable ordinal and the given PCI identity fields.
-    Gpu(int ordinal, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
+    // Construct a software GPU with a stable ordinal, an issued handle, and the given PCI identity fields.
+    Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
 
     // Return the stable ordinal assigned when the GPU was registered.
     int ordinal() const;
+
+    // Return the issued public handle for this GPU.
+    GAMgpu handle() const;
 
     // Return the PCI vendor identifier stored for this GPU.
     std::uint16_t pciVendorId() const;
@@ -44,9 +49,15 @@ public:
     // Return the PCI class code stored for this GPU.
     std::uint32_t pciClassCode() const;
 
+    // Reset per-GPU state. The object and issued handle remain valid.
+    void reset();
+
 private:
     // Stable ordinal assigned by the registry for the lifetime of this GPU.
     int m_ordinal;
+
+    // Issued public handle, unique for the process lifetime of this registration.
+    GAMgpu m_handle;
 
     // PCI vendor identifier for this software GPU.
     std::uint16_t m_pciVendorId;

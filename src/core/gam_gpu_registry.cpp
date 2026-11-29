@@ -5,6 +5,7 @@
 
 #include "gam_gpu_registry.h"
 
+#include <climits>
 #include <new>
 
 namespace gam
@@ -15,6 +16,7 @@ namespace core
 // =====================================================================================================================
 GpuRegistry::GpuRegistry()
     : m_count(0)
+    , m_nextHandle(1)
 {
     for (int i = 0; i < GAM_MAX_GPUS; ++i)
     {
@@ -29,10 +31,25 @@ GpuRegistry::~GpuRegistry()
 }
 
 // =====================================================================================================================
-Gpu* GpuRegistry::create()
+Gpu* GpuRegistry::create(GAMresult* pResult)
 {
     if (m_count >= GAM_MAX_GPUS)
     {
+        if (pResult != nullptr)
+        {
+            *pResult = GAM_ERROR_INVALID_VALUE;
+        }
+        return nullptr;
+    }
+
+    // Handles start at 1 and increment only after a successful create. A stored 0 means INT_MAX was already issued
+    // and no further handle can be assigned without wrapping.
+    if (m_nextHandle < 1)
+    {
+        if (pResult != nullptr)
+        {
+            *pResult = GAM_ERROR_UNKNOWN;
+        }
         return nullptr;
     }
 
@@ -40,18 +57,43 @@ Gpu* GpuRegistry::create()
     {
         if (m_pGpus[i] == nullptr)
         {
-            Gpu* pGpu = new (std::nothrow) Gpu(i, kSoftwarePciVendorId, kSoftwarePciDeviceId, kSoftwarePciClassCode);
+            Gpu* pGpu = new (std::nothrow) Gpu(i,
+                                               static_cast<GAMgpu>(m_nextHandle),
+                                               kSoftwarePciVendorId,
+                                               kSoftwarePciDeviceId,
+                                               kSoftwarePciClassCode);
             if (pGpu == nullptr)
             {
+                if (pResult != nullptr)
+                {
+                    *pResult = GAM_ERROR_OUT_OF_MEMORY;
+                }
                 return nullptr;
             }
 
             m_pGpus[i] = pGpu;
             ++m_count;
+            if (m_nextHandle == INT_MAX)
+            {
+                m_nextHandle = 0;
+            }
+            else
+            {
+                ++m_nextHandle;
+            }
+
+            if (pResult != nullptr)
+            {
+                *pResult = GAM_SUCCESS;
+            }
             return pGpu;
         }
     }
 
+    if (pResult != nullptr)
+    {
+        *pResult = GAM_ERROR_UNKNOWN;
+    }
     return nullptr;
 }
 
@@ -118,7 +160,7 @@ const Gpu* GpuRegistry::gpuAt(int index) const
 }
 
 // =====================================================================================================================
-const Gpu* GpuRegistry::findByOrdinal(int ordinal) const
+const Gpu* GpuRegistry::findGpuByOrdinal(int ordinal) const
 {
     if ((ordinal < 0) || (ordinal >= GAM_MAX_GPUS))
     {
@@ -126,6 +168,31 @@ const Gpu* GpuRegistry::findByOrdinal(int ordinal) const
     }
 
     return m_pGpus[ordinal];
+}
+
+// =====================================================================================================================
+const Gpu* GpuRegistry::findGpuByHandle(GAMgpu handle) const
+{
+    if (handle < 1)
+    {
+        return nullptr;
+    }
+
+    for (int i = 0; i < GAM_MAX_GPUS; ++i)
+    {
+        if ((m_pGpus[i] != nullptr) && (m_pGpus[i]->handle() == handle))
+        {
+            return m_pGpus[i];
+        }
+    }
+
+    return nullptr;
+}
+
+// =====================================================================================================================
+Gpu* GpuRegistry::findGpuByHandle(GAMgpu handle)
+{
+    return const_cast<Gpu*>(static_cast<const GpuRegistry*>(this)->findGpuByHandle(handle));
 }
 
 } // namespace core

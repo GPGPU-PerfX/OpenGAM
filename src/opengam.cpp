@@ -74,3 +74,33 @@ extern "C" GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal)
 
     return gam::core::GlobalManager::instance().gpuGet(gpu, ordinal);
 }
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags)
+{
+    if (flags != 0)
+    {
+        GAM_LOG_ERROR("flags must be 0, got %d", flags);
+        return GAM_ERROR_INVALID_VALUE;
+    }
+
+    if (gpu == nullptr)
+    {
+        GAM_LOG_ERROR("gpu is NULL");
+        return GAM_ERROR_INVALID_VALUE;
+    }
+
+    return gam::core::GlobalManager::instance().gpuCreate(gpu);
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu)
+{
+    return gam::core::GlobalManager::instance().gpuDestroy(gpu);
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
+{
+    return gam::core::GlobalManager::instance().gpuReset(gpu);
+}

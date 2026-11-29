@@ -98,6 +98,339 @@ TEST_F(GamGpuTest, SuccessfulInitLogsNoError)
     EXPECT_EQ(capture.errorCount, 0);
 }
 
+TEST_F(GamGpuTest, IdempotentInitDoesNotCreateAnotherGpu)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+
+    GAMgpu first = -1;
+    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+
+    GAMgpu again = -1;
+    ASSERT_EQ(gamGpuGet(&again, 0), GAM_SUCCESS);
+    EXPECT_EQ(again, first);
+}
+
+TEST_F(GamGpuTest, CreateAfterInitAddsASecondGpu)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu first  = -1;
+    GAMgpu second = -1;
+    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
+    EXPECT_NE(first, second);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 2);
+
+    GAMgpu got0 = -1;
+    GAMgpu got1 = -1;
+    ASSERT_EQ(gamGpuGet(&got0, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuGet(&got1, 1), GAM_SUCCESS);
+    EXPECT_EQ(got0, first);
+    EXPECT_EQ(got1, second);
+    EXPECT_NE(got0, got1);
+
+    EXPECT_EQ(gamGpuReset(first), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuReset(second), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuDestroy(second), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
+}
+
+TEST_F(GamGpuTest, CreateAfterInitLogsNoError)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    GAMgpu gpu = -1;
+    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
+    EXPECT_EQ(capture.errorCount, 0);
+}
+
+TEST_F(GamGpuTest, CreateNonzeroFlagsReturnsInvalidValue)
+{
+    GAMgpu gpu = -1;
+    EXPECT_EQ(gamGpuCreate(&gpu, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu, -1);
+
+    gpu = -1;
+    EXPECT_EQ(gamGpuCreate(&gpu, -1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu, -1);
+
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    gpu = -1;
+    EXPECT_EQ(gamGpuCreate(&gpu, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu, -1);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+}
+
+TEST_F(GamGpuTest, CreateNonzeroFlagsLogsOneErrorInDebugBuilds)
+{
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    GAMgpu gpu = -1;
+    EXPECT_EQ(gamGpuCreate(&gpu, 7), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("flags must be 0, got 7"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+}
+
+TEST_F(GamGpuTest, CreateNullGpuReturnsInvalidValue)
+{
+    EXPECT_EQ(gamGpuCreate(nullptr, 0), GAM_ERROR_INVALID_VALUE);
+
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuCreate(nullptr, 0), GAM_ERROR_INVALID_VALUE);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+}
+
+TEST_F(GamGpuTest, CreateNullGpuLogsOneErrorInDebugBuilds)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    EXPECT_EQ(gamGpuCreate(nullptr, 0), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("gpu is NULL"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+}
+
+TEST_F(GamGpuTest, CreateAtMaxGpusReturnsInvalidValue)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    for (int i = 1; i < GAM_MAX_GPUS; ++i)
+    {
+        GAMgpu gpu = -1;
+        ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS) << "failed to create GPU " << i;
+    }
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, GAM_MAX_GPUS);
+
+    GAMgpu extra = -1;
+    EXPECT_EQ(gamGpuCreate(&extra, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(extra, -1);
+}
+
+TEST_F(GamGpuTest, CreateAtMaxGpusLogsOneErrorInDebugBuilds)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+    for (int i = 1; i < GAM_MAX_GPUS; ++i)
+    {
+        GAMgpu gpu = -1;
+        ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
+    }
+
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    GAMgpu extra = -1;
+    EXPECT_EQ(gamGpuCreate(&extra, 0), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("already at GAM_MAX_GPUS registered GPUs"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+}
+
+TEST_F(GamGpuTest, DestroyValidGpuCompactsEnumeration)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu first  = -1;
+    GAMgpu second = -1;
+    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
+    EXPECT_NE(first, second);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 2);
+
+    ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+
+    GAMgpu got = -1;
+    ASSERT_EQ(gamGpuGet(&got, 0), GAM_SUCCESS);
+    EXPECT_EQ(got, second);
+    EXPECT_NE(got, first);
+
+    got = -1;
+    EXPECT_EQ(gamGpuGet(&got, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(got, -1);
+}
+
+TEST_F(GamGpuTest, DestroySameHandleTwiceReturnsInvalidValue)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu gpu = -1;
+    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamGpuTest, DestroySameHandleTwiceLogsOneErrorInDebugBuilds)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu gpu = -1;
+    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
+
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    EXPECT_EQ(gamGpuDestroy(gpu), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("gpu is not a valid handle"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+}
+
+TEST_F(GamGpuTest, DestroyInvalidHandleReturnsInvalidValue)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    EXPECT_EQ(gamGpuDestroy(-1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuDestroy(0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReset(-1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReset(0), GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamGpuTest, DestroyInvalidHandleLogsOneErrorInDebugBuilds)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    ErrorCapture capture;
+    gam::util::registerLogCallback(captureErrors, &capture);
+
+    EXPECT_EQ(gamGpuDestroy(-1), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("gpu is not a valid handle, got -1"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+
+    capture.errorCount = 0;
+    capture.lastError.clear();
+    EXPECT_EQ(gamGpuReset(-1), GAM_ERROR_INVALID_VALUE);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("gpu is not a valid handle, got -1"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+}
+
+TEST_F(GamGpuTest, DestroyThenCreateDoesNotReuseTheDestroyedHandle)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu first = -1;
+    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 0);
+
+    GAMgpu second = -1;
+    ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
+    EXPECT_NE(second, first);
+
+    EXPECT_EQ(gamGpuDestroy(first), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReset(first), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReset(second), GAM_SUCCESS);
+
+    GAMgpu got = -1;
+    ASSERT_EQ(gamGpuGet(&got, 0), GAM_SUCCESS);
+    EXPECT_EQ(got, second);
+    EXPECT_EQ(gamGpuDestroy(second), GAM_SUCCESS);
+}
+
+TEST_F(GamGpuTest, DestroyAllLeavesLibraryInitializedAndCreateWorks)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu first  = -1;
+    GAMgpu second = -1;
+    ASSERT_EQ(gamGpuGet(&first, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuDestroy(second), GAM_SUCCESS);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 0);
+
+    GAMgpu got = -1;
+    EXPECT_EQ(gamGpuGet(&got, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(got, -1);
+
+    GAMgpu third = -1;
+    ASSERT_EQ(gamGpuCreate(&third, 0), GAM_SUCCESS);
+    EXPECT_NE(third, first);
+    EXPECT_NE(third, second);
+
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+    ASSERT_EQ(gamGpuGet(&got, 0), GAM_SUCCESS);
+    EXPECT_EQ(got, third);
+}
+
+TEST_F(GamGpuTest, ResetValidHandleSucceedsAndRemainsUsable)
+{
+    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu gpu = -1;
+    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuReset(gpu), GAM_SUCCESS);
+
+    int count = -1;
+    ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
+    EXPECT_EQ(count, 1);
+
+    GAMgpu got = -1;
+    ASSERT_EQ(gamGpuGet(&got, 0), GAM_SUCCESS);
+    EXPECT_EQ(got, gpu);
+    EXPECT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
+}
+
 TEST_F(GamGpuTest, OutOfRangeOrdinalReturnsInvalidValue)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
@@ -170,6 +503,7 @@ TEST_F(GamGpuTest, NullOutputsAreInvalidWithoutInit)
 {
     EXPECT_EQ(gamGpuGetCount(nullptr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gamGpuGet(nullptr, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuCreate(nullptr, 0), GAM_ERROR_INVALID_VALUE);
 }
 
 TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
@@ -232,6 +566,77 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
             }
 #endif
 
+            capture.errorCount = 0;
+            capture.lastError.clear();
+            gpu = -1;
+            if (gamGpuCreate(&gpu, 0) != GAM_ERROR_NOT_INITIALIZED)
+            {
+                std::_Exit(12);
+            }
+            if (gpu != -1)
+            {
+                std::_Exit(13);
+            }
+#if defined(OGAM_ENABLE_DEBUG)
+            if (capture.errorCount != 1)
+            {
+                std::_Exit(14);
+            }
+            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(15);
+            }
+#else
+            if (capture.errorCount != 0)
+            {
+                std::_Exit(16);
+            }
+#endif
+
+            capture.errorCount = 0;
+            capture.lastError.clear();
+            if (gamGpuDestroy(1) != GAM_ERROR_NOT_INITIALIZED)
+            {
+                std::_Exit(17);
+            }
+#if defined(OGAM_ENABLE_DEBUG)
+            if (capture.errorCount != 1)
+            {
+                std::_Exit(18);
+            }
+            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(19);
+            }
+#else
+            if (capture.errorCount != 0)
+            {
+                std::_Exit(20);
+            }
+#endif
+
+            capture.errorCount = 0;
+            capture.lastError.clear();
+            if (gamGpuReset(1) != GAM_ERROR_NOT_INITIALIZED)
+            {
+                std::_Exit(21);
+            }
+#if defined(OGAM_ENABLE_DEBUG)
+            if (capture.errorCount != 1)
+            {
+                std::_Exit(22);
+            }
+            if (capture.lastError.find("the library is not initialized") == std::string::npos)
+            {
+                std::_Exit(23);
+            }
+#else
+            if (capture.errorCount != 0)
+            {
+                std::_Exit(24);
+            }
+#endif
+
             std::_Exit(0);
         },
         ::testing::ExitedWithCode(0),
@@ -241,6 +646,9 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
 TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu oldGpu = -1;
+    ASSERT_EQ(gamGpuGet(&oldGpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
 
     int count = -1;
@@ -250,6 +658,12 @@ TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
     GAMgpu gpu = -1;
     EXPECT_EQ(gamGpuGet(&gpu, 0), GAM_ERROR_DEINITIALIZED);
     EXPECT_EQ(gpu, -1);
+
+    gpu = -1;
+    EXPECT_EQ(gamGpuCreate(&gpu, 0), GAM_ERROR_DEINITIALIZED);
+    EXPECT_EQ(gpu, -1);
+    EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_DEINITIALIZED);
+    EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_DEINITIALIZED);
 }
 
 TEST_F(GamGpuTest, ApisAfterDeinitLogOneErrorInDebugBuilds)
@@ -273,6 +687,37 @@ TEST_F(GamGpuTest, ApisAfterDeinitLogOneErrorInDebugBuilds)
     capture.lastError.clear();
     GAMgpu gpu = -1;
     EXPECT_EQ(gamGpuGet(&gpu, 0), GAM_ERROR_DEINITIALIZED);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+
+    capture.errorCount = 0;
+    capture.lastError.clear();
+    gpu = -1;
+    EXPECT_EQ(gamGpuCreate(&gpu, 0), GAM_ERROR_DEINITIALIZED);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+
+    capture.errorCount = 0;
+    capture.lastError.clear();
+    EXPECT_EQ(gamGpuDestroy(1), GAM_ERROR_DEINITIALIZED);
+#if defined(OGAM_ENABLE_DEBUG)
+    EXPECT_EQ(capture.errorCount, 1);
+    EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
+#else
+    EXPECT_EQ(capture.errorCount, 0);
+#endif
+
+    capture.errorCount = 0;
+    capture.lastError.clear();
+    EXPECT_EQ(gamGpuReset(1), GAM_ERROR_DEINITIALIZED);
 #if defined(OGAM_ENABLE_DEBUG)
     EXPECT_EQ(capture.errorCount, 1);
     EXPECT_NE(capture.lastError.find("the library has been deinitialized"), std::string::npos);
@@ -323,18 +768,30 @@ TEST_F(GamGpuTest, NonzeroDeinitFlagsLogOneErrorInDebugBuilds)
 #endif
 }
 
-TEST_F(GamGpuTest, ReinitAfterDeinitYieldsAUsableGpu)
+TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+
+    GAMgpu oldGpu = -1;
+    ASSERT_EQ(gamGpuGet(&oldGpu, 0), GAM_SUCCESS);
     ASSERT_EQ(gamDeinit(0), GAM_SUCCESS);
+
+    EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_DEINITIALIZED);
+    EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_DEINITIALIZED);
+
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     int count = -1;
     ASSERT_EQ(gamGpuGetCount(&count), GAM_SUCCESS);
     EXPECT_EQ(count, 1);
 
-    GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuGet(&gpu, 0), GAM_SUCCESS);
+    GAMgpu newGpu = -1;
+    ASSERT_EQ(gamGpuGet(&newGpu, 0), GAM_SUCCESS);
+    EXPECT_NE(newGpu, oldGpu);
+    EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReset(newGpu), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuDestroy(newGpu), GAM_SUCCESS);
 }
 
 TEST_F(GamGpuTest, GetVersionWorksWithoutInitAndAfterDeinit)
@@ -371,8 +828,10 @@ TEST(GamGpuLimitsTest, MaxGpusIsSixteen)
 TEST(GpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
 {
     gam::core::GpuRegistry registry;
-    gam::core::Gpu*        pGpu = registry.create();
+    GAMresult              result = GAM_SUCCESS;
+    gam::core::Gpu*        pGpu   = registry.create(&result);
     ASSERT_NE(pGpu, nullptr);
+    EXPECT_EQ(result, GAM_SUCCESS);
     EXPECT_EQ(registry.count(), 1);
     EXPECT_EQ(pGpu->ordinal(), 0);
     EXPECT_EQ(pGpu->pciVendorId(), gam::core::kSoftwarePciVendorId);
@@ -382,31 +841,43 @@ TEST(GpuRegistryTest, CreateAssignsOrdinalZeroAndSoftwarePciIds)
     EXPECT_EQ(pGpu->pciDeviceId(), 0x0001);
     EXPECT_EQ(pGpu->pciClassCode(), 0x030200);
     EXPECT_EQ(registry.gpuAt(0), pGpu);
-    EXPECT_EQ(registry.findByOrdinal(0), pGpu);
+    EXPECT_EQ(registry.findGpuByOrdinal(0), pGpu);
+    EXPECT_EQ(registry.findGpuByHandle(pGpu->handle()), pGpu);
 }
 
 TEST(GpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
 {
     gam::core::GpuRegistry registry;
-    gam::core::Gpu*        pFirst  = registry.create();
-    gam::core::Gpu*        pSecond = registry.create();
+    GAMresult              result  = GAM_SUCCESS;
+    gam::core::Gpu*        pFirst  = registry.create(&result);
+    gam::core::Gpu*        pSecond = registry.create(&result);
     ASSERT_NE(pFirst, nullptr);
     ASSERT_NE(pSecond, nullptr);
     EXPECT_EQ(pFirst->ordinal(), 0);
     EXPECT_EQ(pSecond->ordinal(), 1);
     EXPECT_EQ(registry.count(), 2);
 
+    const GAMgpu firstHandle  = pFirst->handle();
+    const GAMgpu secondHandle = pSecond->handle();
+    EXPECT_NE(firstHandle, secondHandle);
+
     registry.destroy(pFirst);
     EXPECT_EQ(registry.count(), 1);
-    EXPECT_EQ(registry.findByOrdinal(0), nullptr);
-    EXPECT_EQ(registry.findByOrdinal(1), pSecond);
+    EXPECT_EQ(registry.findGpuByOrdinal(0), nullptr);
+    EXPECT_EQ(registry.findGpuByOrdinal(1), pSecond);
     EXPECT_EQ(registry.gpuAt(0), pSecond);
+    EXPECT_EQ(registry.findGpuByHandle(firstHandle), nullptr);
+    EXPECT_EQ(registry.findGpuByHandle(secondHandle), pSecond);
 
-    gam::core::Gpu* pReused = registry.create();
+    gam::core::Gpu* pReused = registry.create(&result);
     ASSERT_NE(pReused, nullptr);
+    EXPECT_EQ(result, GAM_SUCCESS);
     EXPECT_EQ(pReused->ordinal(), 0);
+    EXPECT_NE(pReused->handle(), firstHandle);
+    EXPECT_NE(pReused->handle(), secondHandle);
     EXPECT_EQ(registry.count(), 2);
-    EXPECT_EQ(registry.findByOrdinal(0), pReused);
+    EXPECT_EQ(registry.findGpuByOrdinal(0), pReused);
+    EXPECT_EQ(registry.findGpuByHandle(pReused->handle()), pReused);
     EXPECT_EQ(registry.gpuAt(0), pReused);
     EXPECT_EQ(registry.gpuAt(1), pSecond);
 }
@@ -414,29 +885,49 @@ TEST(GpuRegistryTest, DestroyRemovesGpuAndCreateReusesLowestOrdinal)
 TEST(GpuRegistryTest, CreateFailsAtMaxGpus)
 {
     gam::core::GpuRegistry registry;
+    GAMresult              result = GAM_SUCCESS;
     for (int i = 0; i < GAM_MAX_GPUS; ++i)
     {
-        ASSERT_NE(registry.create(), nullptr) << "failed to create GPU " << i;
+        ASSERT_NE(registry.create(&result), nullptr) << "failed to create GPU " << i;
+        EXPECT_EQ(result, GAM_SUCCESS);
     }
 
     EXPECT_EQ(registry.count(), GAM_MAX_GPUS);
-    EXPECT_EQ(registry.create(), nullptr);
+    EXPECT_EQ(registry.create(&result), nullptr);
+    EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
 
     registry.destroyAll();
     EXPECT_EQ(registry.count(), 0);
     EXPECT_EQ(registry.gpuAt(0), nullptr);
 
-    gam::core::Gpu* pGpu = registry.create();
+    gam::core::Gpu* pGpu = registry.create(&result);
     ASSERT_NE(pGpu, nullptr);
+    EXPECT_EQ(result, GAM_SUCCESS);
     EXPECT_EQ(pGpu->ordinal(), 0);
 }
 
-TEST(GpuRegistryTest, DestroyAllIsIdempotentAndNullDestroyIsSafe)
+TEST(GpuRegistryTest, DestroyAllDoesNotResetIssuedHandles)
 {
     gam::core::GpuRegistry registry;
-    ASSERT_NE(registry.create(), nullptr);
+    GAMresult              result = GAM_SUCCESS;
+    gam::core::Gpu*        pGpu   = registry.create(&result);
+    ASSERT_NE(pGpu, nullptr);
+    const GAMgpu firstHandle = pGpu->handle();
+
     registry.destroy(nullptr);
     registry.destroyAll();
     registry.destroyAll();
     EXPECT_EQ(registry.count(), 0);
+    EXPECT_EQ(registry.findGpuByHandle(firstHandle), nullptr);
+
+    pGpu = registry.create(&result);
+    ASSERT_NE(pGpu, nullptr);
+    EXPECT_NE(pGpu->handle(), firstHandle);
+}
+
+TEST(GpuRegistryTest, FindGpuByHandleRejectsUnusedValues)
+{
+    gam::core::GpuRegistry registry;
+    EXPECT_EQ(registry.findGpuByHandle(0), nullptr);
+    EXPECT_EQ(registry.findGpuByHandle(-1), nullptr);
 }

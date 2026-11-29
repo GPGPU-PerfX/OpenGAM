@@ -183,7 +183,8 @@ The workflow:
   - `GAM_ERROR_UNKNOWN` is 999.
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
-  `gamGpuGetCount`, and `gamGpuGet`.
+  `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`, and
+  `gamGpuReset`.
 
 - `gamInit(int flags)` loads process settings, applies the log destination, and
   registers one default software GPU.
@@ -192,22 +193,47 @@ The workflow:
     create another GPU.
   - After `gamDeinit`, `gamInit(0)` may be called again.
 
-- `gamDeinit(int flags)` destroys registered GPUs and tears down settings and
-  logging.
+- `gamDeinit(int flags)` destroys any remaining registered GPUs and tears down
+  settings and logging.
   - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
   - The call is idempotent: uninitialized or already deinitialized returns
     `GAM_SUCCESS`.
   - After deinit, APIs that require init return `GAM_ERROR_DEINITIALIZED`.
 
 - `GAMgpu` is an opaque integer handle for one physical GPU (one PCIe function).
+  Do not assume the value equals an ordinal or any other visible index.
 - `GAM_MAX_GPUS` is 16, the process-wide software cap on registered GPUs.
 
 - `gamGpuGetCount(int* count)` writes the number of registered physical GPUs.
+  The count may be 0 if every GPU has been destroyed and the library is still
+  initialized.
 - `gamGpuGet(GAMgpu* gpu, int ordinal)` writes the handle for the GPU at
   `ordinal`.
   - Both require a prior successful `gamInit`.
   - A null out-pointer, or an ordinal outside `0 .. count-1`, returns
     `GAM_ERROR_INVALID_VALUE`.
+
+- `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
+  free slot and writes its handle.
+  - Requires a prior successful `gamInit`.
+  - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
+    written.
+  - Reaching `GAM_MAX_GPUS` returns `GAM_ERROR_INVALID_VALUE`.
+  - An allocation failure returns `GAM_ERROR_OUT_OF_MEMORY`.
+  - Destroying every GPU is allowed; the library stays initialized and the
+    count may be 0.
+
+- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU. The handle
+  becomes invalid. A second destroy of the same handle returns
+  `GAM_ERROR_INVALID_VALUE`. This does not deinitialize the library.
+
+- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. The object and handle
+  remain valid. This cut has no work, memory, or context to release, so a
+  valid handle returns `GAM_SUCCESS` with no observable state change.
+
+- `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
+  `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
+  conditions as `gamGpuGetCount` and `gamGpuGet`.
 
 - `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.

@@ -11,8 +11,9 @@ namespace core
 {
 
 // =====================================================================================================================
-Gpu::Gpu(int ordinal, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode)
+Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode)
     : m_ordinal(ordinal)
+    , m_handle(handle)
     , m_pciVendorId(pciVendorId)
     , m_pciDeviceId(pciDeviceId)
     , m_pciClassCode(pciClassCode)
@@ -23,6 +24,12 @@ Gpu::Gpu(int ordinal, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std:
 int Gpu::ordinal() const
 {
     return m_ordinal;
+}
+
+// =====================================================================================================================
+GAMgpu Gpu::handle() const
+{
+    return m_handle;
 }
 
 // =====================================================================================================================
@@ -41,6 +48,12 @@ std::uint16_t Gpu::pciDeviceId() const
 std::uint32_t Gpu::pciClassCode() const
 {
     return m_pciClassCode;
+}
+
+// =====================================================================================================================
+void Gpu::reset()
+{
+    // This cut has no per-GPU work, memory, or context to release.
 }
 
 } // namespace core
