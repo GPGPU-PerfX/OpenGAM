@@ -21,9 +21,9 @@ if(OGAM_ENABLE_SANITIZERS)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-# Internal static library: logging, asserts, and alignment. Not
-# installed and not part of the public C ABI.
+# Internal static libraries. Not installed and not part of the public C ABI.
 add_subdirectory(src/util)
+add_subdirectory(src/core)
 
 add_library(opengam SHARED src/opengam.cpp)
 add_library(OpenGAM::opengam ALIAS opengam)
@@ -42,7 +42,7 @@ target_include_directories(opengam
 
 target_compile_definitions(opengam PRIVATE GAM_BUILD_LIBRARY)
 target_compile_options(opengam PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
-target_link_libraries(opengam PRIVATE util)
+target_link_libraries(opengam PRIVATE core)
 
 # Public export lists: opengam.def is a GNU version script on Linux;
 # opengam_macos.exports is the exported-symbols list on macOS.
@@ -73,15 +73,24 @@ set(BUILD_GMOCK OFF CACHE BOOL "Do not build GoogleMock" FORCE)
 add_subdirectory(third_party/googletest "${CMAKE_BINARY_DIR}/googletest" EXCLUDE_FROM_ALL)
 
 # gamUnittests is the unit-test binary. Each source file is a test
-# module (a GoogleTest suite) with its own cases.
+# module (a GoogleTest suite) with its own cases. The public ABI
+# implementation is compiled into the test binary so process-lifetime
+# state (initialization, settings, and the logger) is not duplicated
+# with the shared library.
 add_executable(gamUnittests
+    src/opengam.cpp
     tests/gam_model_get_version_test.cpp
     tests/gam_align_test.cpp
     tests/gam_log_test.cpp
     tests/gam_assert_test.cpp
+    tests/gam_init_test.cpp
+    tests/gam_settings_test.cpp
 )
 
-target_link_libraries(gamUnittests PRIVATE opengam util GTest::gtest_main)
+target_include_directories(gamUnittests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(gamUnittests PRIVATE core GTest::gtest_main)
 
 install(TARGETS opengam
     LIBRARY DESTINATION lib

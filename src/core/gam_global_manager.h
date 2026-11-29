@@ -1,0 +1,73 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file gam_global_manager.h
+ * @brief Internal process singleton that owns OpenGAM initialization and teardown.
+ *
+ * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
+ * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
+ * call is a no-op.
+ */
+
+#ifndef OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
+#define OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
+
+#include "gam_settings.h"
+
+#include <opengam.h>
+
+#include <pthread.h>
+
+namespace gam
+{
+namespace core
+{
+
+class GlobalManager
+{
+public:
+    // Return the process singleton, creating it on first use.
+    static GlobalManager& instance();
+
+    // Load settings, apply the log destination, and mark the library initialized.
+    GAMresult init();
+
+    // Tear down the library. Safe to call when uninitialized.
+    void deinit();
+
+    // Copy the settings from the last successful init into pSettings.
+    bool tryGetSettings(util::settings::Settings* pSettings) const;
+
+private:
+    // Construct an uninitialized manager and initialize the mutex.
+    GlobalManager();
+
+    // Tear down if still initialized, then clear the process pointer.
+    ~GlobalManager();
+
+    // Not copyable.
+    GlobalManager(const GlobalManager&) = delete;
+
+    // Not assignable.
+    GlobalManager& operator=(const GlobalManager&) = delete;
+
+    // Serializes init, deinit, and settings snapshots.
+    mutable pthread_mutex_t m_mutex;
+
+    // True after a successful init, until deinit.
+    bool m_initialized;
+
+    // True after process-exit teardown has been registered with atexit.
+    bool m_atexitRegistered;
+
+    // Settings loaded by the last successful init.
+    util::settings::Settings m_settings;
+};
+
+} // namespace core
+} // namespace gam
+
+#endif /* OPENGAM_CORE_GAM_GLOBAL_MANAGER_H */

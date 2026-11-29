@@ -23,6 +23,19 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+- `src/util/settings/` — the internal process settings manager, part of util.
+  - Built as the static library `libsettings.a` on top of `libutil.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+- `src/core/` — internal process-level core types, including `GlobalManager`.
+  - Built as the static library `libcore.a` (the archive name follows the platform).
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+- Internal C++ namespaces mirror the directory layout:
+  - `gam::util` in `src/util/`.
+  - `gam::util::settings` in `src/util/settings/`.
+  - `gam::core` in `src/core/`.
+  - Each future hardware block gets its own namespace and directory.
 - `opengam.def` — the public export list on Linux (GNU version script).
 - `opengam_macos.exports` — the public export list on macOS (ld64 exported-symbols list).
   Names use the leading underscore the Mach-O linker expects.
@@ -32,12 +45,17 @@ This file is the working guide for changes in this repository:
     `opengam_typedefs.h`).
   - Internal util tests include the headers under `src/util/` and call that library
     directly.
+  - Internal settings tests include the headers under `src/util/settings/` and call that
+    library directly.
+  - Tests that use process-level core types include the headers under `src/core/`.
 - `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
 
 - `CMakeLists.txt` — builds `libopengam.so` (soname `libopengam.so.0`) on Linux, and
   `libopengam.dylib` on macOS.
   - Linux and macOS are the only supported platforms for now.
   - `src/util/CMakeLists.txt` builds the internal `util` static library.
+  - `src/util/settings/CMakeLists.txt` builds the internal `settings` static library.
+  - `src/core/CMakeLists.txt` builds the internal `core` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.
 - `run_tests.sh` — runs `build/gamUnittests` against the existing `build/` tree.
@@ -124,6 +142,7 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Extra arguments are passed through, so `./run_tests.sh --gtest_filter=ModelGetVersionTest.*`
   runs one module.
 - Util coverage lives in `UtilAlignTest`, `UtilLogTest`, and `UtilAssertTest`.
+- Init and settings coverage lives in `GamInitTest` and `SettingsLoadTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -152,10 +171,33 @@ The workflow:
   `typedef GAMresult GAMAPI (*PFN_gamModelGetVersion_v10)(int* version);`.
 - `GAMAPI` is empty on Linux and macOS.
 
-- The first published entry point is `gamModelGetVersion`.
+- The numeric values of public `GAMresult` codes match the CUDA driver API
+  (`CUresult`) codes of the same meaning.
+  - `GAM_SUCCESS` is 0.
+  - `GAM_ERROR_INVALID_VALUE` is 1.
+  - `GAM_ERROR_OUT_OF_MEMORY` is 2.
+  - `GAM_ERROR_NOT_INITIALIZED` is 3.
+  - `GAM_ERROR_DEINITIALIZED` is 4.
+  - `GAM_ERROR_UNKNOWN` is 999.
+
+- The published entry points are `gamInit` and `gamModelGetVersion`.
+
+- `gamInit(int flags)` loads process settings and applies the log destination.
+  - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
+  - The call is idempotent: a second successful call does not reload settings.
+
+- `gamModelGetVersion` stays callable without `gamInit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
 - The current model version is 0.1, which is 10.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.
+
+- Process settings come from catalog defaults, then `gamModelSettings.cfg`, then
+  `OPENGAM_*` environment variables.
+- If `OPENGAM_SETTINGS_FILE` is set to a valid path, that file is used.
+  Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/opengam`) plus
+  `/gamModelSettings.cfg`.
+- A missing configuration file is not an error.
+- Unknown or invalid keys are reported and skipped.
 
 When adding a new public function, do all of the following in the same change:
 
@@ -221,6 +263,15 @@ root.
 - Do not break URLs.
 - Pointer stars attach to the type, as in `void*` and `int*`.
 - Do not format files under `third_party/`.
+
+In first-party C++ class and struct declarations:
+
+- Every member variable has exactly one clear comment line immediately above the
+  declaration, then a blank line after the declaration.
+- Every member-function declaration is documented the same way: one clear comment
+  line immediately above the declaration, then a blank line after it.
+- Those comments are English and factual. Do not put the comment on the same line
+  as the declaration.
 
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.

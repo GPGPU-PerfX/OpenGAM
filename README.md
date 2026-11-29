@@ -3,11 +3,20 @@
 OpenGAM (Open-Source GPU Architecture Model) is an open-source GPU architecture model. It is
 licensed under the Apache License 2.0.
 
-The public C API is declared in [`include/opengam.h`](include/opengam.h). The first exported entry
-point is `gamModelGetVersion`. Function-pointer types for loading the library dynamically (for
-example with `dlopen`) are in [`include/opengam_typedefs.h`](include/opengam_typedefs.h). Building
-the tree produces the shared library `libopengam.so` on Linux, or `libopengam.dylib` on macOS. Linux
-and macOS are the supported platforms.
+The public C API is declared in [`include/opengam.h`](include/opengam.h). The exported entry
+points are `gamInit` and `gamModelGetVersion`. `gamInit(int flags)` loads process settings and
+applies the log destination; `flags` must be 0, and a second successful call does not reload
+settings. `gamModelGetVersion` stays callable without `gamInit`. Function-pointer types for
+loading the library dynamically (for example with `dlopen`) are in
+[`include/opengam_typedefs.h`](include/opengam_typedefs.h). Building the tree produces the
+shared library `libopengam.so` on Linux, or `libopengam.dylib` on macOS. Linux and macOS are
+the supported platforms.
+
+Settings come from catalog defaults, then `gamModelSettings.cfg`, then `OPENGAM_*`
+environment variables. If `OPENGAM_SETTINGS_FILE` is set to a valid path, that file is used.
+Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/opengam`) plus
+`/gamModelSettings.cfg`. A missing file is not an error. Unknown or invalid keys are
+reported and skipped.
 
 ## Branches
 
@@ -56,9 +65,10 @@ git submodule update --init
 
 This configures a Release build and produces `build/libopengam.so` on Linux, or
 `build/libopengam.dylib` on macOS. A fresh build tree uses Ninja when `ninja` is on PATH. The build
-also produces an internal static library, `build/libutil.a`, used by the shared library and the
-unit tests. It is not installed and is not part of the public C ABI. GoogleTest is compiled into the
-CMake build directory (`build/googletest` by default), not into `third_party/`. Other modes:
+also produces internal static libraries, `build/libutil.a`, `build/libsettings.a`, and
+`build/libcore.a`, used by the shared library and the unit tests. They are not installed
+and are not part of the public C ABI. GoogleTest is compiled into the CMake build
+directory (`build/googletest` by default), not into `third_party/`. Other modes:
 
 ```bash
 ./build.sh dbg              # Debug
@@ -73,8 +83,9 @@ To install somewhere other than `./install`, pass an absolute `--prefix`:
 ./build.sh rel install --prefix=/usr/local
 ```
 
-`./build.sh install` does not install GoogleTest or the internal `util` static library.
-Logging and assertions in that library are enabled for `dbg` and `dbg_asan`, and compiled out for
+`./build.sh install` does not install GoogleTest or the internal `util`, `settings`, and
+`core` static libraries.
+Logging and assertions in `util` are enabled for `dbg` and `dbg_asan`, and compiled out for
 `rel`. `./build.sh --help` lists the same options. Arguments may appear in any order. You can also
 invoke CMake directly:
 

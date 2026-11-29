@@ -41,3 +41,6 @@ target_compile_definitions(util
 
 find_package(Threads REQUIRED)
 target_link_libraries(util PUBLIC Threads::Threads)
+
+# Settings manager, built as its own private static library on top of util.
+add_subdirectory(settings)

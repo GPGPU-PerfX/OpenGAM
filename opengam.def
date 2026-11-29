@@ -9,6 +9,7 @@
 opengam {
     global:
         gamModelGetVersion;
+        gamInit;
     local:
         *;
 };
