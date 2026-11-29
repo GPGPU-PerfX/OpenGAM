@@ -77,6 +77,7 @@ GAMresult Tpc::createSms(int smPerTpc)
     if (pSms == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create sms, result=%d", result);
         return result;
     }
 
@@ -95,6 +96,7 @@ GAMresult Tpc::createSms(int smPerTpc)
         {
             destroySms();
             result = GAM_ERROR_OUT_OF_MEMORY;
+            GAM_LOG_ERROR("failed to create sms, result=%d", result);
             return result;
         }
 

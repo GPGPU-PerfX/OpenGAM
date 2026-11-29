@@ -78,6 +78,7 @@ GAMresult Gpc::createTpcs(int tpcPerGpc, int smPerTpc)
     if (pTpcs == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create tpcs, result=%d", result);
         return result;
     }
 
@@ -96,6 +97,7 @@ GAMresult Gpc::createTpcs(int tpcPerGpc, int smPerTpc)
         if (result != GAM_SUCCESS)
         {
             destroyTpcs();
+            GAM_LOG_ERROR("failed to create tpcs, result=%d", result);
             return result;
         }
 
