@@ -334,6 +334,17 @@ First-party comments and documentation must use official wording.
 - Do not use informal development-phase terms such as "this cut".
 - When later work needs to be noted, use a TODO comment.
 
+In first-party C++ interface function definitions that return or thread a
+`GAMresult`:
+
+- Declare a single `GAMresult result = GAM_SUCCESS;` at the start of the
+  function and reuse it.
+- Do not introduce additional `GAMresult` locals such as `initResult` or
+  `createResult`.
+- Do not use `const` if the variable is reassigned.
+- Do not put a blank line between an assignment to `result` and the
+  immediately following `if` that uses it.
+
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.
 

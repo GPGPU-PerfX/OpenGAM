@@ -33,11 +33,14 @@ GpuRegistry::~GpuRegistry()
 // =====================================================================================================================
 Gpu* GpuRegistry::create(GAMresult* pResult)
 {
+    GAMresult result = GAM_SUCCESS;
+
     if (m_count >= GAM_MAX_GPUS)
     {
+        result = GAM_ERROR_INVALID_VALUE;
         if (pResult != nullptr)
         {
-            *pResult = GAM_ERROR_INVALID_VALUE;
+            *pResult = result;
         }
         return nullptr;
     }
@@ -46,9 +49,10 @@ Gpu* GpuRegistry::create(GAMresult* pResult)
     // and no further handle can be assigned without wrapping.
     if (m_nextHandle < 1)
     {
+        result = GAM_ERROR_UNKNOWN;
         if (pResult != nullptr)
         {
-            *pResult = GAM_ERROR_UNKNOWN;
+            *pResult = result;
         }
         return nullptr;
     }
@@ -64,9 +68,10 @@ Gpu* GpuRegistry::create(GAMresult* pResult)
                                                kSoftwarePciClassCode);
             if (pGpu == nullptr)
             {
+                result = GAM_ERROR_OUT_OF_MEMORY;
                 if (pResult != nullptr)
                 {
-                    *pResult = GAM_ERROR_OUT_OF_MEMORY;
+                    *pResult = result;
                 }
                 return nullptr;
             }
@@ -84,15 +89,16 @@ Gpu* GpuRegistry::create(GAMresult* pResult)
 
             if (pResult != nullptr)
             {
-                *pResult = GAM_SUCCESS;
+                *pResult = result;
             }
             return pGpu;
         }
     }
 
+    result = GAM_ERROR_UNKNOWN;
     if (pResult != nullptr)
     {
-        *pResult = GAM_ERROR_UNKNOWN;
+        *pResult = result;
     }
     return nullptr;
 }

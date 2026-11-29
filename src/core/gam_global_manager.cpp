@@ -71,11 +71,13 @@ GlobalManager::~GlobalManager()
 // =====================================================================================================================
 GAMresult GlobalManager::init()
 {
+    GAMresult result = GAM_SUCCESS;
+
     pthread_mutex_lock(&m_mutex);
     if (m_initStatus == InitStatus::Initialized)
     {
         pthread_mutex_unlock(&m_mutex);
-        return GAM_SUCCESS;
+        return result;
     }
 
     util::settings::load(&m_settings);
@@ -93,8 +95,9 @@ GAMresult GlobalManager::init()
             util::resetLogDestination();
             std::memset(&m_settings, 0, sizeof(m_settings));
             GAM_LOG_ERROR("could not register process-exit teardown; initialization was rolled back");
+            result = GAM_ERROR_UNKNOWN;
             pthread_mutex_unlock(&m_mutex);
-            return GAM_ERROR_UNKNOWN;
+            return result;
         }
 
         m_atexitRegistered = true;
@@ -102,7 +105,7 @@ GAMresult GlobalManager::init()
 
     m_initStatus = InitStatus::Initialized;
     pthread_mutex_unlock(&m_mutex);
-    return GAM_SUCCESS;
+    return result;
 }
 
 // =====================================================================================================================
@@ -128,6 +131,8 @@ void GlobalManager::deinit()
 // =====================================================================================================================
 bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 {
+    GAMresult result = GAM_SUCCESS;
+
     if (pSettings == nullptr)
     {
         GAM_LOG_ERROR("pSettings is NULL");
@@ -135,14 +140,14 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
     }
 
     pthread_mutex_lock(&m_mutex);
-    const GAMresult initResult = checkInitializedLocked();
-    if (initResult == GAM_SUCCESS)
+    result = checkInitializedLocked();
+    if (result == GAM_SUCCESS)
     {
         *pSettings = m_settings;
     }
     pthread_mutex_unlock(&m_mutex);
 
-    if (initResult != GAM_SUCCESS)
+    if (result != GAM_SUCCESS)
     {
         return false;
     }
@@ -153,28 +158,32 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 // =====================================================================================================================
 GAMresult GlobalManager::gpuGetCount(int* pCount) const
 {
+    GAMresult result = GAM_SUCCESS;
+
     pthread_mutex_lock(&m_mutex);
-    const GAMresult initResult = checkInitializedLocked();
-    if (initResult != GAM_SUCCESS)
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        return initResult;
+        return result;
     }
 
     *pCount = m_gpuRegistry.count();
     pthread_mutex_unlock(&m_mutex);
-    return GAM_SUCCESS;
+    return result;
 }
 
 // =====================================================================================================================
 GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
 {
+    GAMresult result = GAM_SUCCESS;
+
     pthread_mutex_lock(&m_mutex);
-    const GAMresult initResult = checkInitializedLocked();
-    if (initResult != GAM_SUCCESS)
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        return initResult;
+        return result;
     }
 
     const Gpu* pFound = m_gpuRegistry.gpuAt(ordinal);
@@ -182,59 +191,64 @@ GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
     {
         pthread_mutex_unlock(&m_mutex);
         GAM_LOG_ERROR("ordinal is out of range, got %d", ordinal);
-        return GAM_ERROR_INVALID_VALUE;
+        result = GAM_ERROR_INVALID_VALUE;
+        return result;
     }
 
     *pGpu = pFound->handle();
     pthread_mutex_unlock(&m_mutex);
-    return GAM_SUCCESS;
+    return result;
 }
 
 // =====================================================================================================================
 GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
 {
+    GAMresult result = GAM_SUCCESS;
+
     pthread_mutex_lock(&m_mutex);
-    const GAMresult initResult = checkInitializedLocked();
-    if (initResult != GAM_SUCCESS)
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        return initResult;
+        return result;
     }
 
-    GAMresult createResult = GAM_ERROR_OUT_OF_MEMORY;
-    Gpu*      pCreated     = m_gpuRegistry.create(&createResult);
+    Gpu* pCreated = m_gpuRegistry.create(&result);
     if (pCreated == nullptr)
     {
         pthread_mutex_unlock(&m_mutex);
-        if (createResult == GAM_ERROR_INVALID_VALUE)
+        if (result == GAM_ERROR_INVALID_VALUE)
         {
             GAM_LOG_ERROR("already at GAM_MAX_GPUS registered GPUs");
-            return GAM_ERROR_INVALID_VALUE;
+            return result;
         }
-        if (createResult == GAM_ERROR_UNKNOWN)
+        if (result == GAM_ERROR_UNKNOWN)
         {
             GAM_LOG_ERROR("could not issue a GPU handle");
-            return GAM_ERROR_UNKNOWN;
+            return result;
         }
 
         GAM_LOG_ERROR("could not allocate a GPU");
-        return GAM_ERROR_OUT_OF_MEMORY;
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        return result;
     }
 
     *pGpu = pCreated->handle();
     pthread_mutex_unlock(&m_mutex);
-    return GAM_SUCCESS;
+    return result;
 }
 
 // =====================================================================================================================
 GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
 {
+    GAMresult result = GAM_SUCCESS;
+
     pthread_mutex_lock(&m_mutex);
-    const GAMresult initResult = checkInitializedLocked();
-    if (initResult != GAM_SUCCESS)
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        return initResult;
+        return result;
     }
 
     Gpu* pFound = m_gpuRegistry.findGpuByHandle(gpu);
@@ -242,23 +256,26 @@ GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
     {
         pthread_mutex_unlock(&m_mutex);
         GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
-        return GAM_ERROR_INVALID_VALUE;
+        result = GAM_ERROR_INVALID_VALUE;
+        return result;
     }
 
     m_gpuRegistry.destroy(pFound);
     pthread_mutex_unlock(&m_mutex);
-    return GAM_SUCCESS;
+    return result;
 }
 
 // =====================================================================================================================
 GAMresult GlobalManager::gpuReset(GAMgpu gpu)
 {
+    GAMresult result = GAM_SUCCESS;
+
     pthread_mutex_lock(&m_mutex);
-    const GAMresult initResult = checkInitializedLocked();
-    if (initResult != GAM_SUCCESS)
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        return initResult;
+        return result;
     }
 
     Gpu* pFound = m_gpuRegistry.findGpuByHandle(gpu);
@@ -266,34 +283,40 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
     {
         pthread_mutex_unlock(&m_mutex);
         GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
-        return GAM_ERROR_INVALID_VALUE;
+        result = GAM_ERROR_INVALID_VALUE;
+        return result;
     }
 
     pFound->reset();
     pthread_mutex_unlock(&m_mutex);
-    return GAM_SUCCESS;
+    return result;
 }
 
 // =====================================================================================================================
 GAMresult GlobalManager::checkInitializedLocked() const
 {
+    GAMresult result = GAM_SUCCESS;
+
     switch (m_initStatus)
     {
     case InitStatus::Initialized: {
-        return GAM_SUCCESS;
+        return result;
     }
     case InitStatus::Deinitialized: {
         GAM_LOG_ERROR("the library has been deinitialized");
-        return GAM_ERROR_DEINITIALIZED;
+        result = GAM_ERROR_DEINITIALIZED;
+        return result;
     }
     case InitStatus::NotInitialized: {
         GAM_LOG_ERROR("the library is not initialized");
-        return GAM_ERROR_NOT_INITIALIZED;
+        result = GAM_ERROR_NOT_INITIALIZED;
+        return result;
     }
     }
 
     GAM_LOG_ERROR("the library is not initialized");
-    return GAM_ERROR_NOT_INITIALIZED;
+    result = GAM_ERROR_NOT_INITIALIZED;
+    return result;
 }
 
 } // namespace core
