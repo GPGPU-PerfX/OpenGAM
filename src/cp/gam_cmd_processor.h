@@ -67,7 +67,7 @@ public:
     GAMresult destroyChannel(Channel* pChannel);
 
     // Return the number of channels currently owned under pContext.
-    int channelCount(const Context* pContext) const;
+    int getChannelCount(const Context* pContext) const;
 
     // Look up the ASID for pChannel and write the GMMU translation of va to *pPhysAddr.
     GAMresult translate(const Channel* pChannel, std::uint64_t va, std::uint64_t* pPhysAddr) const;

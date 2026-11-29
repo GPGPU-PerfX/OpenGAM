@@ -136,7 +136,7 @@ int CmdProcessor::findFreeChannelSlot() const
 }
 
 // =====================================================================================================================
-int CmdProcessor::channelCount(const Context* pContext) const
+int CmdProcessor::getChannelCount(const Context* pContext) const
 {
     int count = 0;
 
@@ -239,7 +239,7 @@ GAMresult CmdProcessor::destroyContext(Context* pContext)
     GAMresult result = GAM_SUCCESS;
 
     const int index = findContextIndex(pContext);
-    if ((index < 0) || (channelCount(pContext) != 0))
+    if ((index < 0) || (getChannelCount(pContext) != 0))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to destroy context, result=%d", result);
