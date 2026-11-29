@@ -17,14 +17,14 @@ namespace core
 namespace
 {
 
-GlobalManager* g_pManager = nullptr;
+GlobalManager* g_pGlobalManager = nullptr;
 
 // =====================================================================================================================
 void deinitAtExit()
 {
-    if (g_pManager != nullptr)
+    if (g_pGlobalManager != nullptr)
     {
-        g_pManager->deinit();
+        g_pGlobalManager->deinit();
     }
 }
 
@@ -34,9 +34,9 @@ __attribute__((destructor))
 #endif
 void deinitAtUnload()
 {
-    if (g_pManager != nullptr)
+    if (g_pGlobalManager != nullptr)
     {
-        g_pManager->deinit();
+        g_pGlobalManager->deinit();
     }
 }
 
@@ -46,7 +46,7 @@ void deinitAtUnload()
 GlobalManager& GlobalManager::instance()
 {
     static GlobalManager manager;
-    g_pManager = &manager;
+    g_pGlobalManager = &manager;
     return manager;
 }
 
@@ -63,7 +63,7 @@ GlobalManager::GlobalManager()
 GlobalManager::~GlobalManager()
 {
     deinit();
-    g_pManager = nullptr;
+    g_pGlobalManager = nullptr;
 }
 
 // =====================================================================================================================
