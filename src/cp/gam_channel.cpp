@@ -48,14 +48,14 @@ GAMresult Channel::create(Channel** ppChannel, Context* pContext)
 }
 
 // =====================================================================================================================
-int Channel::asid() const
+int Channel::getAsid() const
 {
     if (m_pContext == nullptr)
     {
         return -1;
     }
 
-    return m_pContext->asid();
+    return m_pContext->getAsid();
 }
 
 // =====================================================================================================================

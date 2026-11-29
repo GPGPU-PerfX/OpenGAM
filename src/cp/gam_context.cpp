@@ -51,7 +51,7 @@ GAMresult Context::create(Context** ppContext, int asid, gmmu::AddressSpace* pAd
 }
 
 // =====================================================================================================================
-int Context::asid() const
+int Context::getAsid() const
 {
     return m_asid;
 }

@@ -39,7 +39,7 @@ public:
     Context& operator=(const Context&) = delete;
 
     // Return the ASID bound to this context.
-    int asid() const;
+    int getAsid() const;
 
     // Return the address space bound to this context.
     const gmmu::AddressSpace* getAddressSpace() const;

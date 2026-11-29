@@ -38,7 +38,7 @@ public:
     Channel& operator=(const Channel&) = delete;
 
     // Return the ASID inherited from the context that owns this channel.
-    int asid() const;
+    int getAsid() const;
 
     // Return the context that owns this channel.
     const Context* getContext() const;

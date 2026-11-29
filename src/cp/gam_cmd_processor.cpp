@@ -161,7 +161,7 @@ void CmdProcessor::destroyAllContexts()
     {
         if (m_pContexts[i] != nullptr)
         {
-            const int asid = m_pContexts[i]->asid();
+            const int asid = m_pContexts[i]->getAsid();
             delete m_pContexts[i];
             m_pContexts[i] = nullptr;
             --m_contextCount;
@@ -230,7 +230,7 @@ GAMresult CmdProcessor::destroyContext(Context* pContext)
         return result;
     }
 
-    const int asid = pContext->asid();
+    const int asid = pContext->getAsid();
     delete pContext;
     m_pContexts[index] = nullptr;
     --m_contextCount;
@@ -314,7 +314,7 @@ GAMresult CmdProcessor::translate(const Channel* pChannel, std::uint64_t va, std
         return result;
     }
 
-    result = m_pGmmu->translate(pChannel->asid(), va, pPhysAddr);
+    result = m_pGmmu->translate(pChannel->getAsid(), va, pPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);

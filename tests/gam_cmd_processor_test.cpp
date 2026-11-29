@@ -168,7 +168,7 @@ TEST_F(GamCmdProcessorTest, ResetClearsContextsAndChannelsAndKeepsCmdProcessor)
     ASSERT_NE(pChannel, nullptr);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(pGpu->getGmmu(), pContext->asid(), page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(pGpu->getGmmu(), pContext->getAsid(), page, 2 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
@@ -188,7 +188,7 @@ TEST_F(GamCmdProcessorTest, ResetClearsContextsAndChannelsAndKeepsCmdProcessor)
     gam::cp::Context* pNewContext = nullptr;
     ASSERT_EQ(pCmdProcessor->createContext(&pNewContext), GAM_SUCCESS);
     ASSERT_NE(pNewContext, nullptr);
-    EXPECT_EQ(pNewContext->asid(), 0);
+    EXPECT_EQ(pNewContext->getAsid(), 0);
 }
 
 TEST_F(GamCmdProcessorTest, DestroyThenCreateBuildsANewCmdProcessor)
@@ -238,8 +238,8 @@ TEST_F(GamCmdProcessorTest, SecondGpuHasItsOwnCmdProcessorAndAsidPool)
     ASSERT_EQ(pSecond->getCmdProcessor()->createContext(&pSecondContext), GAM_SUCCESS);
     ASSERT_NE(pFirstContext, nullptr);
     ASSERT_NE(pSecondContext, nullptr);
-    EXPECT_EQ(pFirstContext->asid(), 0);
-    EXPECT_EQ(pSecondContext->asid(), 0);
+    EXPECT_EQ(pFirstContext->getAsid(), 0);
+    EXPECT_EQ(pSecondContext->getAsid(), 0);
     EXPECT_NE(pFirstContext->getAddressSpace(), pSecondContext->getAddressSpace());
 
     gam::cp::Channel* pFirstChannel  = nullptr;
@@ -248,8 +248,8 @@ TEST_F(GamCmdProcessorTest, SecondGpuHasItsOwnCmdProcessorAndAsidPool)
     ASSERT_EQ(pSecond->getCmdProcessor()->createChannel(pSecondContext, &pSecondChannel), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(pFirst->getGmmu(), pFirstContext->asid(), page, 2 * page), GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(pSecond->getGmmu(), pSecondContext->asid(), page, 7 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(pFirst->getGmmu(), pFirstContext->getAsid(), page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(pSecond->getGmmu(), pSecondContext->getAsid(), page, 7 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(pFirst->getCmdProcessor()->translate(pFirstChannel, page, &physAddr), GAM_SUCCESS);
@@ -291,7 +291,7 @@ TEST_F(GamContextTest, SixteenContextsSucceedAndSeventeenthFails)
     {
         ASSERT_EQ(m_pCmdProcessor->createContext(&pContexts[i]), GAM_SUCCESS) << "context=" << i;
         ASSERT_NE(pContexts[i], nullptr) << "context=" << i;
-        const int asid = pContexts[i]->asid();
+        const int asid = pContexts[i]->getAsid();
         ASSERT_GE(asid, 0) << "context=" << i;
         ASSERT_LT(asid, gam::gmmu::kAsidCount) << "context=" << i;
         EXPECT_FALSE(asidSeen[asid]) << "asid=" << asid;
@@ -318,7 +318,7 @@ TEST_F(GamContextTest, TwoContextsGetDifferentAsids)
     ASSERT_EQ(m_pCmdProcessor->createContext(&pSecond), GAM_SUCCESS);
     ASSERT_NE(pFirst, nullptr);
     ASSERT_NE(pSecond, nullptr);
-    EXPECT_NE(pFirst->asid(), pSecond->asid());
+    EXPECT_NE(pFirst->getAsid(), pSecond->getAsid());
     EXPECT_NE(pFirst->getAddressSpace(), pSecond->getAddressSpace());
 }
 
@@ -327,7 +327,7 @@ TEST_F(GamContextTest, DestroyContextFailsWhileChannelsRemainAndReusesAsid)
     gam::cp::Context* pContext = nullptr;
     ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
     ASSERT_NE(pContext, nullptr);
-    const int asid = pContext->asid();
+    const int asid = pContext->getAsid();
 
     gam::cp::Channel* pChannel = nullptr;
     ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
@@ -343,7 +343,7 @@ TEST_F(GamContextTest, DestroyContextFailsWhileChannelsRemainAndReusesAsid)
     gam::cp::Context* pReused = nullptr;
     ASSERT_EQ(m_pCmdProcessor->createContext(&pReused), GAM_SUCCESS);
     ASSERT_NE(pReused, nullptr);
-    EXPECT_EQ(pReused->asid(), asid);
+    EXPECT_EQ(pReused->getAsid(), asid);
 
     EXPECT_EQ(m_pCmdProcessor->destroyContext(nullptr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(m_pCmdProcessor->destroyContext(reinterpret_cast<gam::cp::Context*>(0x1)), GAM_ERROR_INVALID_VALUE);
@@ -383,7 +383,7 @@ TEST_F(GamChannelTest, ThirtyTwoChannelsSucceedAndThirtyThirdFails)
     {
         ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannels[i]), GAM_SUCCESS) << "channel=" << i;
         ASSERT_NE(pChannels[i], nullptr) << "channel=" << i;
-        EXPECT_EQ(pChannels[i]->asid(), pContext->asid()) << "channel=" << i;
+        EXPECT_EQ(pChannels[i]->getAsid(), pContext->getAsid()) << "channel=" << i;
         EXPECT_EQ(pChannels[i]->getContext(), pContext) << "channel=" << i;
     }
 
@@ -408,8 +408,8 @@ TEST_F(GamChannelTest, TwoChannelsOfOneContextShareAsid)
     ASSERT_NE(pFirst, nullptr);
     ASSERT_NE(pSecond, nullptr);
     EXPECT_NE(pFirst, pSecond);
-    EXPECT_EQ(pFirst->asid(), pContext->asid());
-    EXPECT_EQ(pSecond->asid(), pContext->asid());
+    EXPECT_EQ(pFirst->getAsid(), pContext->getAsid());
+    EXPECT_EQ(pSecond->getAsid(), pContext->getAsid());
     EXPECT_EQ(pFirst->getContext(), pContext);
     EXPECT_EQ(pSecond->getContext(), pContext);
 }
@@ -424,7 +424,7 @@ TEST_F(GamChannelTest, TranslateReturnsLeafPhysicalAddressPlusOffset)
 
     const std::uint64_t va       = 0x8800604ABCULL;
     const std::uint64_t leafPage = 0x88000ULL;
-    ASSERT_EQ(installTranslation(m_pGmmu, pContext->asid(), va, leafPage), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, pContext->getAsid(), va, leafPage), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, va, &physAddr), GAM_SUCCESS);
@@ -438,7 +438,7 @@ TEST_F(GamChannelTest, TwoContextsCanMapTheSameVaToDifferentPhysicalAddresses)
     gam::cp::Context* pSecondContext = nullptr;
     ASSERT_EQ(m_pCmdProcessor->createContext(&pFirstContext), GAM_SUCCESS);
     ASSERT_EQ(m_pCmdProcessor->createContext(&pSecondContext), GAM_SUCCESS);
-    ASSERT_NE(pFirstContext->asid(), pSecondContext->asid());
+    ASSERT_NE(pFirstContext->getAsid(), pSecondContext->getAsid());
 
     gam::cp::Channel* pFirstChannel  = nullptr;
     gam::cp::Channel* pSecondChannel = nullptr;
@@ -446,8 +446,8 @@ TEST_F(GamChannelTest, TwoContextsCanMapTheSameVaToDifferentPhysicalAddresses)
     ASSERT_EQ(m_pCmdProcessor->createChannel(pSecondContext, &pSecondChannel), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, pFirstContext->asid(), page, 2 * page), GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(m_pGmmu, pSecondContext->asid(), page, 7 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, pFirstContext->getAsid(), page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, pSecondContext->getAsid(), page, 7 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pFirstChannel, page + 16, &physAddr), GAM_SUCCESS);
@@ -474,7 +474,7 @@ TEST_F(GamChannelTest, TranslateFailsForNullUnknownChannelUnsetRootAndOutOfRange
 
     std::uint64_t rootPhysAddr = 0;
     ASSERT_EQ(m_pGmmu->allocateTablePage(&rootPhysAddr), GAM_SUCCESS);
-    ASSERT_EQ(m_pGmmu->setPageTableRoot(pContext->asid(), rootPhysAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->setPageTableRoot(pContext->getAsid(), rootPhysAddr), GAM_SUCCESS);
     EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
 
     EXPECT_EQ(m_pCmdProcessor->translate(pChannel, 1ULL << 48, &physAddr), GAM_ERROR_INVALID_VALUE);
