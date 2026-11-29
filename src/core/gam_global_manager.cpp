@@ -219,7 +219,8 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
     }
 
     Gpu* pCreated = nullptr;
-    result        = m_gpuRegistry.create(&pCreated,
+
+    result = m_gpuRegistry.create(&pCreated,
                                   m_settings.gpcCount,
                                   m_settings.tpcCountPerGpc,
                                   m_settings.smCountPerTpc,
