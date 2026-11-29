@@ -248,9 +248,16 @@ GAMresult Gpu::createGmmu()
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((m_pGmmu != nullptr) || (m_pDeviceMemory == nullptr))
+    if (m_pGmmu != nullptr)
     {
         result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
+        return result;
+    }
+
+    if (m_pDeviceMemory == nullptr)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
         return result;
     }

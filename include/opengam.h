@@ -128,6 +128,12 @@ typedef enum GAMresult_enum
     GAM_ERROR_INVALID_HANDLE = 400,
 
     /**
+     * A resource required by the call is not in a valid state to perform the requested operation. Internal interfaces
+     * return this code when a GMMU has no device memory to walk, or when device memory has no backing store.
+     */
+    GAM_ERROR_ILLEGAL_STATE = 401,
+
+    /**
      * An unexpected internal failure occurred. ::gamInit returns this code when process-exit teardown cannot be
      * registered, and the library is left uninitialized. ::gamGpuCreate returns this code when a GPU cannot be created
      * due to an unexpected internal failure.

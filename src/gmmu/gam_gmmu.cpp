@@ -137,9 +137,16 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPhysAddr) 
 {
     GAMresult result = GAM_SUCCESS;
 
+    if (m_pDeviceMemory == nullptr)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        return result;
+    }
+
     const AddressSpace* pAddressSpace = getAddressSpace(asid);
     if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(va)) ||
-        (!pAddressSpace->hasPageTableRoot()) || (m_pDeviceMemory == nullptr))
+        (!pAddressSpace->hasPageTableRoot()))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
@@ -174,7 +181,7 @@ GAMresult Gmmu::allocateTablePage(std::uint64_t* pPhysAddr)
 
     if (m_pDeviceMemory == nullptr)
     {
-        result = GAM_ERROR_UNKNOWN;
+        result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
         return result;
     }
@@ -196,7 +203,7 @@ GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
 
     if ((m_pDeviceMemory == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
     {
-        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_UNKNOWN : GAM_ERROR_INVALID_VALUE;
+        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_ILLEGAL_STATE : GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
         return result;
     }
@@ -218,7 +225,7 @@ GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) co
 
     if ((m_pDeviceMemory == nullptr) || (pEntry == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
     {
-        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_UNKNOWN : GAM_ERROR_INVALID_VALUE;
+        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_ILLEGAL_STATE : GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);
         return result;
     }

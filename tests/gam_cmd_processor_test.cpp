@@ -529,7 +529,7 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
                        gam::core::kSoftwarePciClassCode);
     EXPECT_EQ(gpu.getCmdProcessor(), nullptr);
     EXPECT_EQ(gpu.createCmdProcessor(), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_ILLEGAL_STATE);
     ASSERT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
     ASSERT_EQ(gpu.createGmmu(), GAM_SUCCESS);
     ASSERT_EQ(gpu.createCmdProcessor(), GAM_SUCCESS);

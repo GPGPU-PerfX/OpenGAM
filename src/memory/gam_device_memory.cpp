@@ -196,7 +196,7 @@ GAMresult DeviceMemory::allocate(std::uint64_t pageCount, std::uint64_t* pPhysAd
 
     if ((pPhysAddr == nullptr) || (pageCount == 0U) || (m_pBacking == nullptr) || (m_pAllocatedBits == nullptr))
     {
-        result = ((pPhysAddr == nullptr) || (pageCount == 0U)) ? GAM_ERROR_INVALID_VALUE : GAM_ERROR_UNKNOWN;
+        result = ((pPhysAddr == nullptr) || (pageCount == 0U)) ? GAM_ERROR_INVALID_VALUE : GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to allocate device memory, result=%d", result);
         return result;
     }
@@ -260,7 +260,7 @@ GAMresult DeviceMemory::free(std::uint64_t physAddr, std::uint64_t pageCount)
         (m_pAllocatedBits == nullptr))
     {
         result = ((pageCount == 0U) || ((physAddr % kDeviceMemoryPageSize) != 0U)) ? GAM_ERROR_INVALID_VALUE
-                                                                                   : GAM_ERROR_UNKNOWN;
+                                                                                   : GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to free device memory, result=%d", result);
         return result;
     }

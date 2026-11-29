@@ -251,6 +251,7 @@ The workflow:
   - `GAM_ERROR_NOT_INITIALIZED` is 3.
   - `GAM_ERROR_DEINITIALIZED` is 4.
   - `GAM_ERROR_INVALID_HANDLE` is 400.
+  - `GAM_ERROR_ILLEGAL_STATE` is 401.
   - `GAM_ERROR_UNKNOWN` is 999.
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
