@@ -135,7 +135,8 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 
     if (pSettings == nullptr)
     {
-        GAM_LOG_ERROR("pSettings is NULL");
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get settings, result=%d", result);
         return false;
     }
 
@@ -149,14 +150,7 @@ bool GlobalManager::tryGetSettings(util::settings::Settings* pSettings) const
 
     if (result != GAM_SUCCESS)
     {
-        if (result == GAM_ERROR_DEINITIALIZED)
-        {
-            GAM_LOG_ERROR("tryGetSettings cannot proceed because the library has been deinitialized");
-        }
-        else
-        {
-            GAM_LOG_ERROR("tryGetSettings cannot proceed because the library is not initialized");
-        }
+        GAM_LOG_ERROR("failed to get settings, result=%d", result);
         return false;
     }
 
@@ -173,14 +167,7 @@ GAMresult GlobalManager::gpuGetCount(int* pCount) const
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        if (result == GAM_ERROR_DEINITIALIZED)
-        {
-            GAM_LOG_ERROR("gpuGetCount cannot proceed because the library has been deinitialized");
-        }
-        else
-        {
-            GAM_LOG_ERROR("gpuGetCount cannot proceed because the library is not initialized");
-        }
+        GAM_LOG_ERROR("failed to get gpu count, result=%d", result);
         return result;
     }
 
@@ -199,14 +186,7 @@ GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        if (result == GAM_ERROR_DEINITIALIZED)
-        {
-            GAM_LOG_ERROR("gpuGet cannot proceed because the library has been deinitialized");
-        }
-        else
-        {
-            GAM_LOG_ERROR("gpuGet cannot proceed because the library is not initialized");
-        }
+        GAM_LOG_ERROR("failed to get gpu, result=%d", result);
         return result;
     }
 
@@ -214,8 +194,8 @@ GAMresult GlobalManager::gpuGet(GAMgpu* pGpu, int ordinal) const
     if (pFound == nullptr)
     {
         pthread_mutex_unlock(&m_mutex);
-        GAM_LOG_ERROR("ordinal is out of range, got %d", ordinal);
         result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get gpu, result=%d", result);
         return result;
     }
 
@@ -234,14 +214,7 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        if (result == GAM_ERROR_DEINITIALIZED)
-        {
-            GAM_LOG_ERROR("gpuCreate cannot proceed because the library has been deinitialized");
-        }
-        else
-        {
-            GAM_LOG_ERROR("gpuCreate cannot proceed because the library is not initialized");
-        }
+        GAM_LOG_ERROR("failed to create gpu, result=%d", result);
         return result;
     }
 
@@ -250,19 +223,7 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        if (result == GAM_ERROR_INVALID_VALUE)
-        {
-            GAM_LOG_ERROR("already at GAM_MAX_GPUS registered GPUs");
-            return result;
-        }
-        if (result == GAM_ERROR_UNKNOWN)
-        {
-            GAM_LOG_ERROR("could not issue a GPU handle");
-            return result;
-        }
-
-        GAM_LOG_ERROR("could not allocate a GPU");
-        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create gpu, result=%d", result);
         return result;
     }
 
@@ -281,14 +242,7 @@ GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        if (result == GAM_ERROR_DEINITIALIZED)
-        {
-            GAM_LOG_ERROR("gpuDestroy cannot proceed because the library has been deinitialized");
-        }
-        else
-        {
-            GAM_LOG_ERROR("gpuDestroy cannot proceed because the library is not initialized");
-        }
+        GAM_LOG_ERROR("failed to destroy gpu, result=%d", result);
         return result;
     }
 
@@ -296,8 +250,8 @@ GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
     if (pFound == nullptr)
     {
         pthread_mutex_unlock(&m_mutex);
-        GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
         result = GAM_ERROR_INVALID_HANDLE;
+        GAM_LOG_ERROR("failed to destroy gpu, result=%d", result);
         return result;
     }
 
@@ -316,14 +270,7 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
-        if (result == GAM_ERROR_DEINITIALIZED)
-        {
-            GAM_LOG_ERROR("gpuReset cannot proceed because the library has been deinitialized");
-        }
-        else
-        {
-            GAM_LOG_ERROR("gpuReset cannot proceed because the library is not initialized");
-        }
+        GAM_LOG_ERROR("failed to reset gpu, result=%d", result);
         return result;
     }
 
@@ -331,8 +278,8 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
     if (pFound == nullptr)
     {
         pthread_mutex_unlock(&m_mutex);
-        GAM_LOG_ERROR("gpu is not a valid handle, got %d", gpu);
         result = GAM_ERROR_INVALID_HANDLE;
+        GAM_LOG_ERROR("failed to reset gpu, result=%d", result);
         return result;
     }
 
@@ -352,19 +299,21 @@ GAMresult GlobalManager::checkInitializedLocked() const
         return result;
     }
     case InitStatus::Deinitialized: {
-        GAM_LOG_ERROR("the library has been deinitialized");
         result = GAM_ERROR_DEINITIALIZED;
-        return result;
+        break;
     }
     case InitStatus::NotInitialized: {
-        GAM_LOG_ERROR("the library is not initialized");
         result = GAM_ERROR_NOT_INITIALIZED;
-        return result;
+        break;
     }
     }
 
-    GAM_LOG_ERROR("the library is not initialized");
-    result = GAM_ERROR_NOT_INITIALIZED;
+    if (result == GAM_SUCCESS)
+    {
+        result = GAM_ERROR_NOT_INITIALIZED;
+    }
+
+    GAM_LOG_ERROR("initialization check failed, result=%d", result);
     return result;
 }
 

@@ -360,6 +360,10 @@ location and which step failed.
 
 - Do not suppress an upper-layer log to avoid duplicates.
 - A single function emits one `GAM_LOG_ERROR` for a given error-return path.
+- The message is one fluent, lowercase sentence that describes the failed
+  operation of that interface, followed by `result=%d`.
+- Do not branch on the error code to choose the message. The result value
+  already distinguishes the cause.
 - Warn-and-continue conditions use `GAM_LOG_WARN`.
 - A missing settings file is not an error and stays silent.
 - Do not log logger-internal failures through the logger.

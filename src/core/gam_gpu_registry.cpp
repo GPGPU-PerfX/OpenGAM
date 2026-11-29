@@ -39,15 +39,15 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
 
     if (ppGpu == nullptr)
     {
-        GAM_LOG_ERROR("ppGpu is NULL");
         result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu, result=%d", result);
         return result;
     }
 
     if (m_count >= GAM_MAX_GPUS)
     {
-        GAM_LOG_ERROR("create cannot add a GPU, already at GAM_MAX_GPUS");
         result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu, result=%d", result);
         return result;
     }
 
@@ -55,8 +55,8 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
     // and no further handle can be assigned without wrapping.
     if (m_nextHandle < 1)
     {
-        GAM_LOG_ERROR("create cannot issue a GPU handle");
         result = GAM_ERROR_UNKNOWN;
+        GAM_LOG_ERROR("failed to create gpu, result=%d", result);
         return result;
     }
 
@@ -71,8 +71,8 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
                                                kSoftwarePciClassCode);
             if (pGpu == nullptr)
             {
-                GAM_LOG_ERROR("create could not allocate a GPU");
                 result = GAM_ERROR_OUT_OF_MEMORY;
+                GAM_LOG_ERROR("failed to create gpu, result=%d", result);
                 return result;
             }
 
@@ -92,8 +92,8 @@ GAMresult GpuRegistry::create(Gpu** ppGpu)
         }
     }
 
-    GAM_LOG_ERROR("create found no free GPU slot");
     result = GAM_ERROR_UNKNOWN;
+    GAM_LOG_ERROR("failed to create gpu, result=%d", result);
     return result;
 }
 
