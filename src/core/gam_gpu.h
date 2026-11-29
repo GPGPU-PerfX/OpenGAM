@@ -8,8 +8,8 @@
  * @brief Internal representation of one physical software GPU.
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
- * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree and one GMMU with a default
- * address space. It does not model BAR MMIO or execute work.
+ * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree and one GMMU with 16
+ * address spaces. It does not model BAR MMIO or execute work.
  *
  * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
  */
@@ -79,7 +79,7 @@ public:
     // Return the total number of SMs in the tree, gpcCount * tpcCountPerGpc * smCountPerTpc.
     int smCount() const;
 
-    // Create the GMMU and its default address space. On failure, leave this GPU with no GMMU.
+    // Create the GMMU and its 16 address spaces. On failure, leave this GPU with no GMMU.
     GAMresult createGmmu();
 
     // Return the GMMU owned by this GPU, or null if none has been created.
@@ -88,7 +88,7 @@ public:
     // Return the mutable GMMU owned by this GPU, or null if none has been created.
     gmmu::Gmmu* gmmu();
 
-    // Reset per-GPU state and GMMU mappings, and walk owned GPCs. The object, handle, topology, and GMMU remain valid.
+    // Reset GMMU translation state and walk owned GPCs. The object, handle, topology, and GMMU remain valid.
     void reset();
 
 private:

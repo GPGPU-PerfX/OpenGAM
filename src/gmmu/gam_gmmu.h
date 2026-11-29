@@ -7,29 +7,38 @@
  * @file gam_gmmu.h
  * @brief Internal representation of one GPU Memory Management Unit.
  *
- * A `gam::gmmu::Gmmu` is owned by a `gam::core::Gpu` and owns a default `gam::gmmu::AddressSpace`. It does not expose a
- * public handle. It does not model a TLB, page-fault interrupts, or MMIO.
+ * A `gam::gmmu::Gmmu` is owned by a `gam::core::Gpu`. It is a page-table walker: it programs a page-table root for
+ * each ASID and translates a virtual address by walking OpenGAM page tables in its table memory. It does not allocate
+ * general-purpose memory and does not expose a public handle, a public map or unmap interface, a TLB, page-fault
+ * interrupts, or MMIO.
  */
 
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
 #define OPENGAM_GMMU_GAM_GMMU_H
 
 #include "gam_address_space.h"
+#include "gam_page_table.h"
+#include "gam_table_memory.h"
 
 #include <opengam.h>
+
+#include <cstdint>
 
 namespace gam
 {
 namespace gmmu
 {
 
+// Internal number of address spaces owned by one GMMU, ASIDs 0 through 15. Not a public ABI constant.
+inline constexpr int kAsidCount = 16;
+
 class Gmmu
 {
 public:
-    // Create a GMMU that owns a default address space and write the object to *ppGmmu.
+    // Create a GMMU that owns table memory and kAsidCount address spaces and write the object to *ppGmmu.
     static GAMresult create(Gmmu** ppGmmu);
 
-    // Destroy the default address space owned by this GMMU.
+    // Destroy the address spaces and table memory owned by this GMMU.
     ~Gmmu();
 
     // Not copyable.
@@ -38,27 +47,51 @@ public:
     // Not assignable.
     Gmmu& operator=(const Gmmu&) = delete;
 
-    // Return the default address space owned by this GMMU.
-    const AddressSpace* addressSpace() const;
+    // Return the address space for asid in the range 0 .. kAsidCount-1, or null.
+    const AddressSpace* addressSpace(int asid) const;
 
-    // Return the mutable default address space owned by this GMMU.
-    AddressSpace* addressSpace();
+    // Return the mutable address space for asid in the range 0 .. kAsidCount-1, or null.
+    AddressSpace* addressSpace(int asid);
 
-    // Clear mappings in the default address space. The GMMU and address-space objects remain valid.
+    // Program the page-table root for asid to the given page-aligned physical address.
+    GAMresult setPageTableRoot(int asid, std::uint64_t rootPa);
+
+    // Walk the page tables for asid and write the translated physical address of va to *pPa.
+    GAMresult translate(int asid, std::uint64_t va, std::uint64_t* pPa) const;
+
+    // Allocate a 4 KiB page-table page from this GMMU's table memory and write its physical address to *pPa.
+    GAMresult allocateTablePage(std::uint64_t* pPa);
+
+    // Write an 8-byte page-table entry at physical address pa in this GMMU's table memory.
+    GAMresult writeTableEntry(std::uint64_t pa, std::uint64_t entry);
+
+    // Read the 8-byte page-table entry at physical address pa in this GMMU's table memory and write it to *pEntry.
+    GAMresult readTableEntry(std::uint64_t pa, std::uint64_t* pEntry) const;
+
+    // Clear programmed page-table roots and table-memory contents. The GMMU and address-space objects remain valid.
     void reset();
 
 private:
-    // Construct a GMMU with no address space.
+    // Construct a GMMU with no table memory and no address spaces.
     Gmmu();
 
-    // Create the default address space. On failure, leave this GMMU with no address space.
-    GAMresult createAddressSpace();
+    // Create the table memory. On failure, leave this GMMU with no table memory.
+    GAMresult createTableMemory();
 
-    // Destroy the owned address space.
-    void destroyAddressSpace();
+    // Create kAsidCount address spaces. On failure, leave this GMMU with no address spaces.
+    GAMresult createAddressSpaces();
 
-    // Owned default address space, or null when this GMMU has no address space.
-    AddressSpace* m_pAddressSpace;
+    // Destroy the owned address spaces.
+    void destroyAddressSpaces();
+
+    // Destroy the owned table memory.
+    void destroyTableMemory();
+
+    // Owned table memory, or null when this GMMU has no table memory.
+    TableMemory* m_pTableMemory;
+
+    // Owned address spaces, one per ASID, or null entries when this GMMU has no address spaces.
+    AddressSpace* m_pAddressSpaces[kAsidCount];
 };
 
 } // namespace gmmu

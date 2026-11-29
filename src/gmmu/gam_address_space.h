@@ -5,16 +5,16 @@
 
 /**
  * @file gam_address_space.h
- * @brief Internal software address space for one GMMU.
+ * @brief Internal address space for one GMMU ASID.
  *
- * A `gam::gmmu::AddressSpace` stores a page-aligned VA-to-PA interval map. It does not expose a public handle. It does
- * not model a multi-level page table or a PTE format.
- *
- * @todo Model a multi-level page table and a PTE format when those are part of the address-space representation.
+ * A `gam::gmmu::AddressSpace` holds the programmed page-table root for one ASID. It does not expose a public handle.
+ * It does not allocate table pages or walk page tables; those are GMMU operations.
  */
 
 #ifndef OPENGAM_GMMU_GAM_ADDRESS_SPACE_H
 #define OPENGAM_GMMU_GAM_ADDRESS_SPACE_H
+
+#include "gam_page_table.h"
 
 #include <opengam.h>
 
@@ -25,19 +25,13 @@ namespace gam
 namespace gmmu
 {
 
-// Internal default page size in bytes. Map and unmap ranges must be aligned to this size.
-inline constexpr std::uint64_t kPageSize = 4096;
-
-// Internal software cap on VA-to-PA ranges in one address space. Not a public ABI constant.
-inline constexpr int kMaxMappingCount = 1024;
-
 class AddressSpace
 {
 public:
-    // Create an empty address space and write the object to *ppAddressSpace.
+    // Create an address space with no programmed page-table root and write the object to *ppAddressSpace.
     static GAMresult create(AddressSpace** ppAddressSpace);
 
-    // Destroy the mapping table owned by this address space.
+    // Destroy this address space.
     ~AddressSpace();
 
     // Not copyable.
@@ -46,46 +40,27 @@ public:
     // Not assignable.
     AddressSpace& operator=(const AddressSpace&) = delete;
 
-    // Map a page-aligned VA range onto a page-aligned PA range of the same size.
-    GAMresult map(std::uint64_t va, std::uint64_t pa, std::uint64_t size);
+    // Program the page-table root to the given page-aligned physical address.
+    GAMresult setPageTableRoot(std::uint64_t rootPa);
 
-    // Unmap a page-aligned VA range that is fully covered by existing mappings.
-    GAMresult unmap(std::uint64_t va, std::uint64_t size);
+    // Return true if a page-table root has been programmed.
+    bool hasPageTableRoot() const;
 
-    // Translate a virtual address that falls inside a mapped range and write the physical address to *pPa.
-    GAMresult translate(std::uint64_t va, std::uint64_t* pPa) const;
+    // Return the programmed page-table root. Valid only when hasPageTableRoot() is true.
+    std::uint64_t pageTableRoot() const;
 
-    // Clear all mappings. The address-space object remains valid.
+    // Clear the programmed page-table root. The address-space object remains valid.
     void reset();
 
 private:
-    // One mapped VA range and the PA base it translates to.
-    struct Mapping
-    {
-        // Virtual-address base of this range.
-        std::uint64_t va;
-
-        // Physical-address base of this range.
-        std::uint64_t pa;
-
-        // Size of this range in bytes.
-        std::uint64_t size;
-    };
-
-    // Construct an address space with no mapping table.
+    // Construct an address space with no programmed page-table root.
     AddressSpace();
 
-    // Allocate the mapping table. On failure, leave this address space with no table.
-    GAMresult createMappingTable();
+    // True when a page-table root has been programmed.
+    bool m_hasPageTableRoot;
 
-    // Destroy the mapping table and release the array.
-    void destroyMappingTable();
-
-    // Owned mapping slots, or null when this address space has no table.
-    Mapping* m_pMappings;
-
-    // Number of live mappings currently stored in the table.
-    int m_mappingCount;
+    // Programmed page-table root physical address, valid when m_hasPageTableRoot is true.
+    std::uint64_t m_pageTableRoot;
 };
 
 } // namespace gmmu

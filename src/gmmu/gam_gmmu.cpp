@@ -16,14 +16,16 @@ namespace gmmu
 
 // =====================================================================================================================
 Gmmu::Gmmu()
-    : m_pAddressSpace(nullptr)
+    : m_pTableMemory(nullptr)
+    , m_pAddressSpaces{}
 {
 }
 
 // =====================================================================================================================
 Gmmu::~Gmmu()
 {
-    destroyAddressSpace();
+    destroyAddressSpaces();
+    destroyTableMemory();
 }
 
 // =====================================================================================================================
@@ -46,7 +48,15 @@ GAMresult Gmmu::create(Gmmu** ppGmmu)
         return result;
     }
 
-    result = pGmmu->createAddressSpace();
+    result = pGmmu->createTableMemory();
+    if (result != GAM_SUCCESS)
+    {
+        delete pGmmu;
+        GAM_LOG_ERROR("failed to create gmmu, result=%d", result);
+        return result;
+    }
+
+    result = pGmmu->createAddressSpaces();
     if (result != GAM_SUCCESS)
     {
         delete pGmmu;
@@ -59,52 +69,221 @@ GAMresult Gmmu::create(Gmmu** ppGmmu)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::createAddressSpace()
+GAMresult Gmmu::createTableMemory()
 {
     GAMresult result = GAM_SUCCESS;
 
-    AddressSpace* pAddressSpace = nullptr;
-    result                      = AddressSpace::create(&pAddressSpace);
+    TableMemory* pTableMemory = nullptr;
+    result                    = TableMemory::create(&pTableMemory);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to create address space, result=%d", result);
+        GAM_LOG_ERROR("failed to create table memory, result=%d", result);
         return result;
     }
 
-    m_pAddressSpace = pAddressSpace;
+    m_pTableMemory = pTableMemory;
     return result;
 }
 
 // =====================================================================================================================
-void Gmmu::destroyAddressSpace()
+GAMresult Gmmu::createAddressSpaces()
 {
-    if (m_pAddressSpace == nullptr)
+    GAMresult result = GAM_SUCCESS;
+
+    for (int asid = 0; asid < kAsidCount; ++asid)
+    {
+        AddressSpace* pAddressSpace = nullptr;
+        result                      = AddressSpace::create(&pAddressSpace);
+        if (result != GAM_SUCCESS)
+        {
+            destroyAddressSpaces();
+            GAM_LOG_ERROR("failed to create address spaces, result=%d", result);
+            return result;
+        }
+
+        m_pAddressSpaces[asid] = pAddressSpace;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+void Gmmu::destroyAddressSpaces()
+{
+    for (int asid = 0; asid < kAsidCount; ++asid)
+    {
+        delete m_pAddressSpaces[asid];
+        m_pAddressSpaces[asid] = nullptr;
+    }
+}
+
+// =====================================================================================================================
+void Gmmu::destroyTableMemory()
+{
+    if (m_pTableMemory == nullptr)
     {
         return;
     }
 
-    delete m_pAddressSpace;
-    m_pAddressSpace = nullptr;
+    delete m_pTableMemory;
+    m_pTableMemory = nullptr;
 }
 
 // =====================================================================================================================
-const AddressSpace* Gmmu::addressSpace() const
+const AddressSpace* Gmmu::addressSpace(int asid) const
 {
-    return m_pAddressSpace;
+    if ((asid < 0) || (asid >= kAsidCount))
+    {
+        return nullptr;
+    }
+
+    return m_pAddressSpaces[asid];
 }
 
 // =====================================================================================================================
-AddressSpace* Gmmu::addressSpace()
+AddressSpace* Gmmu::addressSpace(int asid)
 {
-    return const_cast<AddressSpace*>(static_cast<const Gmmu*>(this)->addressSpace());
+    return const_cast<AddressSpace*>(static_cast<const Gmmu*>(this)->addressSpace(asid));
+}
+
+// =====================================================================================================================
+GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPa)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    AddressSpace* pAddressSpace = addressSpace(asid);
+    if (pAddressSpace == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
+        return result;
+    }
+
+    result = pAddressSpace->setPageTableRoot(rootPa);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPa) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    const AddressSpace* pAddressSpace = addressSpace(asid);
+    if ((pPa == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(va)) ||
+        (!pAddressSpace->hasPageTableRoot()) || (m_pTableMemory == nullptr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        return result;
+    }
+
+    std::uint64_t tablePa = pAddressSpace->pageTableRoot();
+    for (int level = 0; level < kPageTableLevelCount; ++level)
+    {
+        const std::uint64_t entryPa =
+            tablePa + (static_cast<std::uint64_t>(pageTableIndex(va, level)) * kPageTableEntrySize);
+        std::uint64_t entry = 0;
+        result              = m_pTableMemory->readEntry(entryPa, &entry);
+        if ((result != GAM_SUCCESS) || (!pageTableEntryIsValid(entry)))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+            return result;
+        }
+
+        tablePa = pageTableEntryAddress(entry);
+    }
+
+    *pPa = tablePa + (va & (kPageSize - 1U));
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gmmu::allocateTablePage(std::uint64_t* pPa)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pTableMemory == nullptr)
+    {
+        result = GAM_ERROR_UNKNOWN;
+        GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
+        return result;
+    }
+
+    result = m_pTableMemory->allocatePage(pPa);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gmmu::writeTableEntry(std::uint64_t pa, std::uint64_t entry)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pTableMemory == nullptr)
+    {
+        result = GAM_ERROR_UNKNOWN;
+        GAM_LOG_ERROR("failed to write table entry, result=%d", result);
+        return result;
+    }
+
+    result = m_pTableMemory->writeEntry(pa, entry);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write table entry, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gmmu::readTableEntry(std::uint64_t pa, std::uint64_t* pEntry) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pTableMemory == nullptr)
+    {
+        result = GAM_ERROR_UNKNOWN;
+        GAM_LOG_ERROR("failed to read table entry, result=%d", result);
+        return result;
+    }
+
+    result = m_pTableMemory->readEntry(pa, pEntry);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read table entry, result=%d", result);
+        return result;
+    }
+
+    return result;
 }
 
 // =====================================================================================================================
 void Gmmu::reset()
 {
-    if (m_pAddressSpace != nullptr)
+    for (int asid = 0; asid < kAsidCount; ++asid)
     {
-        m_pAddressSpace->reset();
+        if (m_pAddressSpaces[asid] != nullptr)
+        {
+            m_pAddressSpaces[asid]->reset();
+        }
+    }
+
+    if (m_pTableMemory != nullptr)
+    {
+        m_pTableMemory->reset();
     }
 }
 

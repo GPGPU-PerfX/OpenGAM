@@ -48,8 +48,10 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-- `src/gmmu/` — internal GPU Memory Management Unit types `gam::gmmu::Gmmu` and
-  `gam::gmmu::AddressSpace`.
+- `src/gmmu/` — internal GPU Memory Management Unit types, including
+  `gam::gmmu::Gmmu` and `gam::gmmu::AddressSpace`.
+  - The GMMU is a page-table walker. It owns 16 internal address spaces
+    (ASIDs 0 through 15) and the physical memory that holds page-table pages.
   - Built as the static library `libgmmu.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -181,8 +183,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Init, GPU, settings, and topology coverage lives in `GamInitTest`, `GamGpuTest`,
   `GamGpuRegistryTest`, `GamUtilSettingsLoadTest`, `GamTopologyTest`, `GamGpuTopologyTest`,
   `GamGpuRegistryTopologyTest`, and `GamGpcTpcCreateTest`.
-- GMMU and address-space coverage lives in `GamGmmuTest`, `GamAddressSpaceTest`,
-  `GamGmmuCreateTest`, and `GamGpuRegistryGmmuTest`.
+- GMMU coverage lives in `GamGmmuTest`, `GamGmmuWalkTest`, `GamGmmuCreateTest`,
+  and `GamGpuRegistryGmmuTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -254,8 +256,8 @@ The workflow:
 
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
   free slot, builds its GPC, TPC, and SM tree from process settings, creates a
-  GMMU with a default address space, and writes its handle. This is the only
-  way to register a GPU.
+  GMMU with 16 internal address spaces, and writes its handle. This is the
+  only way to register a GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
     written, no GPU is registered, and no handle is consumed.
@@ -269,16 +271,17 @@ The workflow:
   handle that was never issued, or a handle that was already destroyed returns
   `GAM_ERROR_INVALID_HANDLE`. This does not deinitialize the library.
 
-- `gamGpuReset(GAMgpu gpu)` resets that GPU's state, clears GMMU mappings, and
-  walks the GPC, TPC, and SM tree, calling `reset()` on each node. It does not
-  destroy or rebuild the tree, the GMMU, or the default address space, and it
-  does not change counts. The object and handle remain valid. Handle value 0, a
-  handle that was never issued, or a handle that was already destroyed returns
-  `GAM_ERROR_INVALID_HANDLE`. Mapping state is internal and is cleared by
-  reset. A valid handle currently returns `GAM_SUCCESS`. The GPU does not yet
-  own work or context to release. TODO: Drain and free GPU-owned work, memory,
-  and context through this entry point when the GPU model owns that state.
-  This call is not a substitute for `gamGpuDestroy` or `gamDeinit`.
+- `gamGpuReset(GAMgpu gpu)` resets that GPU's state, clears GMMU translation
+  state, and walks the GPC, TPC, and SM tree, calling `reset()` on each node.
+  It does not destroy or rebuild the tree, the GMMU, or the 16 address-space
+  objects, and it does not change counts. The object and handle remain valid.
+  Handle value 0, a handle that was never issued, or a handle that was already
+  destroyed returns `GAM_ERROR_INVALID_HANDLE`. Translation state is internal
+  and is cleared by reset. A valid handle currently returns `GAM_SUCCESS`. The
+  GPU does not yet own work or context to release. TODO: Drain and free
+  GPU-owned work, memory, and context through this entry point when the GPU
+  model owns that state. This call is not a substitute for `gamGpuDestroy` or
+  `gamDeinit`.
 
 - `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
   `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
@@ -307,18 +310,33 @@ The workflow:
     per GPU, 16 TPCs per GPC, and 16 SMs per TPC.
   - A valid value is in `[1, cap]`. `0` or a value above the cap is invalid and
     is skipped at load.
-- OpenGAM does not expose public GPC, TPC, SM, GMMU, or address-space handles.
+- OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, or ASID
+  handles, and it does not provide a public map or unmap ABI.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
-- `gamGpuCreate` also creates one GMMU under the GPU, with one default address
-  space.
-- The address space is a software VA-to-PA interval map. The internal default
-  page size is 4 KiB. The internal software cap on mappings in one address
-  space is 1024. That cap is not declared in `include/opengam.h`.
+- `gamGpuCreate` also creates one GMMU under the GPU. The GMMU is a page-table
+  walker and owns 16 internal address spaces, ASIDs 0 through 15. All 16 are
+  equivalent walked spaces.
+- Each address space holds a programmed page-table root. The walker reads
+  8-byte entries from GMMU-owned table memory.
+- OpenGAM uses a 48-bit virtual address and a 4-level, 4 KiB page table:
+  - Level 0 (root): VA bits 47:39
+  - Level 1: bits 38:30
+  - Level 2: bits 29:21
+  - Level 3 (leaf PTE): bits 20:12
+  - Page offset: bits 11:0
+- Each PDE and PTE is a 64-bit OpenGAM entry:
+  - Bit 0 is the valid bit.
+  - Bits 11:1 are reserved and ignored by the walker.
+  - Bits 63:12 are the page-aligned physical address of the next table page
+    (PDE) or of the translated leaf page (PTE).
+- The internal cap on page-table pages in one GMMU is 1024. That cap is not
+  declared in `include/opengam.h`.
 - `gamGpuDestroy` and `gamDeinit` destroy the tree and the GMMU with the GPU.
 - `gamGpuReset` calls `reset()` on the GMMU and on each GPC, TPC, and SM. It
-  clears mappings and does not destroy or rebuild the tree, the GMMU, or the
-  default address space, and it does not change counts.
+  clears programmed translation state (page-table roots and table-memory
+  contents) and does not destroy or rebuild the tree, the GMMU, or the 16
+  address-space objects, and it does not change counts.
 
 When adding a new public function, do all of the following in the same change:
 
