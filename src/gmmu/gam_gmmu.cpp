@@ -130,7 +130,7 @@ void Gmmu::destroyTableMemory()
 }
 
 // =====================================================================================================================
-const AddressSpace* Gmmu::addressSpace(int asid) const
+const AddressSpace* Gmmu::getAddressSpace(int asid) const
 {
     if ((asid < 0) || (asid >= kAsidCount))
     {
@@ -141,9 +141,9 @@ const AddressSpace* Gmmu::addressSpace(int asid) const
 }
 
 // =====================================================================================================================
-AddressSpace* Gmmu::addressSpace(int asid)
+AddressSpace* Gmmu::getAddressSpace(int asid)
 {
-    return const_cast<AddressSpace*>(static_cast<const Gmmu*>(this)->addressSpace(asid));
+    return const_cast<AddressSpace*>(static_cast<const Gmmu*>(this)->getAddressSpace(asid));
 }
 
 // =====================================================================================================================
@@ -151,7 +151,7 @@ GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPa)
 {
     GAMresult result = GAM_SUCCESS;
 
-    AddressSpace* pAddressSpace = addressSpace(asid);
+    AddressSpace* pAddressSpace = getAddressSpace(asid);
     if (pAddressSpace == nullptr)
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -174,7 +174,7 @@ GAMresult Gmmu::translate(int asid, std::uint64_t va, std::uint64_t* pPa) const
 {
     GAMresult result = GAM_SUCCESS;
 
-    const AddressSpace* pAddressSpace = addressSpace(asid);
+    const AddressSpace* pAddressSpace = getAddressSpace(asid);
     if ((pPa == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(va)) ||
         (!pAddressSpace->hasPageTableRoot()) || (m_pTableMemory == nullptr))
     {

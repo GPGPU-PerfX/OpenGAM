@@ -48,10 +48,10 @@ public:
     Gmmu& operator=(const Gmmu&) = delete;
 
     // Return the address space for asid in the range 0 .. kAsidCount-1, or null.
-    const AddressSpace* addressSpace(int asid) const;
+    const AddressSpace* getAddressSpace(int asid) const;
 
     // Return the mutable address space for asid in the range 0 .. kAsidCount-1, or null.
-    AddressSpace* addressSpace(int asid);
+    AddressSpace* getAddressSpace(int asid);
 
     // Program the page-table root for asid to the given page-aligned physical address.
     GAMresult setPageTableRoot(int asid, std::uint64_t rootPa);

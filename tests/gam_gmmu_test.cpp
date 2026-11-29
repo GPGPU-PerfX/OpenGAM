@@ -44,12 +44,12 @@ void expectSixteenAddressSpaces(const gam::gmmu::Gmmu* pGmmu)
     ASSERT_NE(pGmmu, nullptr);
     for (int asid = 0; asid < gam::gmmu::kAsidCount; ++asid)
     {
-        ASSERT_NE(pGmmu->addressSpace(asid), nullptr) << "asid=" << asid;
-        EXPECT_FALSE(pGmmu->addressSpace(asid)->hasPageTableRoot()) << "asid=" << asid;
+        ASSERT_NE(pGmmu->getAddressSpace(asid), nullptr) << "asid=" << asid;
+        EXPECT_FALSE(pGmmu->getAddressSpace(asid)->hasPageTableRoot()) << "asid=" << asid;
     }
 
-    EXPECT_EQ(pGmmu->addressSpace(-1), nullptr);
-    EXPECT_EQ(pGmmu->addressSpace(gam::gmmu::kAsidCount), nullptr);
+    EXPECT_EQ(pGmmu->getAddressSpace(-1), nullptr);
+    EXPECT_EQ(pGmmu->getAddressSpace(gam::gmmu::kAsidCount), nullptr);
 }
 
 void expectGpuGmmu(const gam::core::Gpu* pGpu)
@@ -67,7 +67,7 @@ GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t va,
         return GAM_ERROR_INVALID_VALUE;
     }
 
-    const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->addressSpace(asid);
+    const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->getAddressSpace(asid);
     if (pAddressSpace == nullptr)
     {
         return GAM_ERROR_INVALID_VALUE;
@@ -176,7 +176,7 @@ TEST_F(GamGmmuTest, ResetClearsTranslationStateAndKeepsGmmuAndAddressSpaces)
     const gam::gmmu::AddressSpace* pAddressSpaces[gam::gmmu::kAsidCount] = {};
     for (int asid = 0; asid < gam::gmmu::kAsidCount; ++asid)
     {
-        pAddressSpaces[asid] = pGmmu->addressSpace(asid);
+        pAddressSpaces[asid] = pGmmu->getAddressSpace(asid);
     }
 
     const std::uint64_t page = gam::gmmu::kPageSize;
@@ -197,7 +197,7 @@ TEST_F(GamGmmuTest, ResetClearsTranslationStateAndKeepsGmmuAndAddressSpaces)
     EXPECT_EQ(pGpuAfter->handle(), gpu);
     for (int asid = 0; asid < gam::gmmu::kAsidCount; ++asid)
     {
-        EXPECT_EQ(pGpuAfter->gmmu()->addressSpace(asid), pAddressSpaces[asid]) << "asid=" << asid;
+        EXPECT_EQ(pGpuAfter->gmmu()->getAddressSpace(asid), pAddressSpaces[asid]) << "asid=" << asid;
         EXPECT_FALSE(pAddressSpaces[asid]->hasPageTableRoot()) << "asid=" << asid;
     }
 
@@ -260,8 +260,8 @@ TEST_F(GamGmmuWalkTest, UnsetRootAndEmptyTablesFailTranslate)
     std::uint64_t rootPa = 0;
     ASSERT_EQ(m_pGmmu->allocateTablePage(&rootPa), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->setPageTableRoot(0, rootPa), GAM_SUCCESS);
-    EXPECT_TRUE(m_pGmmu->addressSpace(0)->hasPageTableRoot());
-    EXPECT_EQ(m_pGmmu->addressSpace(0)->pageTableRoot(), rootPa);
+    EXPECT_TRUE(m_pGmmu->getAddressSpace(0)->hasPageTableRoot());
+    EXPECT_EQ(m_pGmmu->getAddressSpace(0)->pageTableRoot(), rootPa);
     EXPECT_EQ(m_pGmmu->translate(0, 0, &pa), GAM_ERROR_INVALID_VALUE);
 }
 
@@ -347,7 +347,7 @@ TEST_F(GamGmmuWalkTest, InvalidOrMissingPteFailsTranslate)
     EXPECT_EQ(pa, leafPa);
 
     // Follow the installed tables to the leaf entry and clear it.
-    std::uint64_t tablePa = m_pGmmu->addressSpace(4)->pageTableRoot();
+    std::uint64_t tablePa = m_pGmmu->getAddressSpace(4)->pageTableRoot();
     std::uint64_t entryPa = 0;
     for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
     {
@@ -375,7 +375,7 @@ TEST_F(GamGmmuWalkTest, RejectsUnalignedRootAndInvalidTableAccess)
     std::uint64_t rootPa = 0;
     ASSERT_EQ(m_pGmmu->allocateTablePage(&rootPa), GAM_SUCCESS);
     EXPECT_EQ(m_pGmmu->setPageTableRoot(0, rootPa + 1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_FALSE(m_pGmmu->addressSpace(0)->hasPageTableRoot());
+    EXPECT_FALSE(m_pGmmu->getAddressSpace(0)->hasPageTableRoot());
 
     ASSERT_EQ(m_pGmmu->setPageTableRoot(0, rootPa), GAM_SUCCESS);
     EXPECT_EQ(m_pGmmu->writeTableEntry(rootPa + 1, gam::gmmu::makePageTableEntry(rootPa)), GAM_ERROR_INVALID_VALUE);
@@ -415,9 +415,9 @@ TEST(GamGmmuCreateTest, RejectsNullOutPointerAndSecondCreateOnGpu)
     ASSERT_NE(pGmmu, nullptr);
     expectSixteenAddressSpaces(pGmmu);
 
-    const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->addressSpace(0);
+    const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->getAddressSpace(0);
     pGmmu->reset();
-    EXPECT_EQ(pGmmu->addressSpace(0), pAddressSpace);
+    EXPECT_EQ(pGmmu->getAddressSpace(0), pAddressSpace);
     EXPECT_FALSE(pAddressSpace->hasPageTableRoot());
 
     delete pGmmu;
