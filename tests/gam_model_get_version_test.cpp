@@ -7,12 +7,12 @@
 
 #include <gtest/gtest.h>
 
-TEST(ModelGetVersionTest, NullPointerReturnsInvalidValue)
+TEST(GamModelGetVersionTest, NullPointerReturnsInvalidValue)
 {
     EXPECT_EQ(gamModelGetVersion(nullptr), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST(ModelGetVersionTest, ValidPointerWritesPackedVersion)
+TEST(GamModelGetVersionTest, ValidPointerWritesPackedVersion)
 {
     int version = -1;
     ASSERT_EQ(gamModelGetVersion(&version), GAM_SUCCESS);

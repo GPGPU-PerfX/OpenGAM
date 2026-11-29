@@ -29,7 +29,7 @@ void captureCallback(gam::util::LogLevel level, const char* message, void* user)
     capture->records.emplace_back(level, message != nullptr ? message : "");
 }
 
-class UtilLogTest : public ::testing::Test
+class GamUtilLogTest : public ::testing::Test
 {
 protected:
     void TearDown() override
@@ -47,7 +47,7 @@ std::string readFile(const std::string& path)
 
 } // namespace
 
-TEST_F(UtilLogTest, MacrosAreNoOpsInReleaseOrEmitInDebug)
+TEST_F(GamUtilLogTest, MacrosAreNoOpsInReleaseOrEmitInDebug)
 {
     Capture capture;
     gam::util::registerLogCallback(captureCallback, &capture);
@@ -92,7 +92,7 @@ TEST_F(UtilLogTest, MacrosAreNoOpsInReleaseOrEmitInDebug)
 #endif
 }
 
-TEST_F(UtilLogTest, UnregisterLogCallbackClearsCallback)
+TEST_F(GamUtilLogTest, UnregisterLogCallbackClearsCallback)
 {
     Capture first;
     Capture second;
@@ -113,7 +113,7 @@ TEST_F(UtilLogTest, UnregisterLogCallbackClearsCallback)
 #endif
 }
 
-TEST_F(UtilLogTest, DumpLogsToMemoryCopiesAccumulatedRecords)
+TEST_F(GamUtilLogTest, DumpLogsToMemoryCopiesAccumulatedRecords)
 {
     std::size_t needed = 0;
     ASSERT_TRUE(gam::util::dumpLogsToMemory(nullptr, &needed));
@@ -141,7 +141,7 @@ TEST_F(UtilLogTest, DumpLogsToMemoryCopiesAccumulatedRecords)
     EXPECT_FALSE(gam::util::dumpLogsToMemory(nullptr, nullptr));
 }
 
-TEST_F(UtilLogTest, DumpLogsToFileWritesAccumulatedRecords)
+TEST_F(GamUtilLogTest, DumpLogsToFileWritesAccumulatedRecords)
 {
     GAM_LOG_WARN("dump-file-token");
 
@@ -164,7 +164,7 @@ TEST_F(UtilLogTest, DumpLogsToFileWritesAccumulatedRecords)
     std::remove(path.c_str());
 }
 
-TEST_F(UtilLogTest, EnvLogFileWritesToDestination)
+TEST_F(GamUtilLogTest, EnvLogFileWritesToDestination)
 {
     const std::string path = testing::TempDir() + "opengam-env-log.txt";
     std::remove(path.c_str());

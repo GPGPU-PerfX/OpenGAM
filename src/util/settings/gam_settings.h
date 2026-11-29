@@ -31,6 +31,24 @@ inline constexpr const char kDefaultConfigDir[] = "/etc/opengam";
 /** Configuration file name joined with the config directory when `OPENGAM_SETTINGS_FILE` is unset. */
 inline constexpr const char kSettingsFileName[] = "gamModelSettings.cfg";
 
+/** Catalog default number of GPCs per GPU. */
+inline constexpr int kDefaultGpcCount = 1;
+
+/** Catalog default number of TPCs per GPC. */
+inline constexpr int kDefaultTpcCountPerGpc = 1;
+
+/** Catalog default number of SMs per TPC. */
+inline constexpr int kDefaultSmCountPerTpc = 1;
+
+/** Internal software cap on GPCs per GPU. Not a public ABI constant and not `GAM_MAX_GPUS`. */
+inline constexpr int kMaxGpcCount = 32;
+
+/** Internal software cap on TPCs per GPC. Not a public ABI constant. */
+inline constexpr int kMaxTpcCountPerGpc = 16;
+
+/** Internal software cap on SMs per TPC. Not a public ABI constant. */
+inline constexpr int kMaxSmCountPerTpc = 16;
+
 /**
  * Origin of an effective setting value, from lowest to highest precedence.
  */
@@ -72,6 +90,24 @@ struct Settings
 
     // Origin of logFile.
     Source logFileSource;
+
+    // Number of GPCs created under each GPU.
+    int gpcCount;
+
+    // Origin of gpcCount.
+    Source gpcCountSource;
+
+    // Number of TPCs created under each GPC.
+    int tpcCountPerGpc;
+
+    // Origin of tpcCountPerGpc.
+    Source tpcCountPerGpcSource;
+
+    // Number of SMs created under each TPC.
+    int smCountPerTpc;
+
+    // Origin of smCountPerTpc.
+    Source smCountPerTpcSource;
 };
 
 /**

@@ -33,11 +33,31 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+- `src/gpc/` — internal Graphics Processing Cluster type `gam::gpc::Gpc`.
+  - Built as the static library `libgpc.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+- `src/tpc/` — internal Texture Processing Cluster type `gam::tpc::Tpc`.
+  - Built as the static library `libtpc.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+- `src/sm/` — internal Streaming Multiprocessor type `gam::sm::Sm`.
+  - Built as the static library `libsm.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
 - Internal C++ namespaces mirror the directory layout:
   - `gam::util` in `src/util/`.
   - `gam::util::settings` in `src/util/settings/`.
   - `gam::core` in `src/core/`.
-  - Each future hardware block gets its own namespace and directory.
+  - `gam::gpc` in `src/gpc/`.
+  - `gam::tpc` in `src/tpc/`.
+  - `gam::sm` in `src/sm/`.
+  - Each hardware block has its own namespace and directory. The GPC, TPC, and SM
+    namespaces stay flat; ownership of the tree is expressed by object membership,
+    not by nested namespaces.
 - `opengam.def` — the public export list on Linux (GNU version script).
 - `opengam_macos.exports` — the public export list on macOS (ld64 exported-symbols list).
   Names use the leading underscore the Mach-O linker expects.
@@ -50,6 +70,8 @@ This file is the working guide for changes in this repository:
   - Internal settings tests include the headers under `src/util/settings/` and call that
     library directly.
   - Tests that use process-level core types include the headers under `src/core/`.
+  - Tests that use GPC, TPC, or SM types include the headers under `src/gpc/`,
+    `src/tpc/`, and `src/sm/`.
 - `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
 
 - `CMakeLists.txt` — builds `libopengam.so` (soname `libopengam.so.0`) on Linux, and
@@ -58,6 +80,9 @@ This file is the working guide for changes in this repository:
   - `src/util/CMakeLists.txt` builds the internal `util` static library.
   - `src/util/settings/CMakeLists.txt` builds the internal `settings` static library.
   - `src/core/CMakeLists.txt` builds the internal `core` static library.
+  - `src/gpc/CMakeLists.txt` builds the internal `gpc` static library.
+  - `src/tpc/CMakeLists.txt` builds the internal `tpc` static library.
+  - `src/sm/CMakeLists.txt` builds the internal `sm` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.
 - `run_tests.sh` — runs `build/gamUnittests` against the existing `build/` tree.
@@ -141,11 +166,12 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 `./run_tests.sh` does not take a build mode and does not rebuild. It runs `build/gamUnittests`.
 
 - If that binary is missing, it exits with a short message to build first.
-- Extra arguments are passed through, so `./run_tests.sh --gtest_filter=ModelGetVersionTest.*`
+- Extra arguments are passed through, so `./run_tests.sh --gtest_filter=GamModelGetVersionTest.*`
   runs one module.
-- Util coverage lives in `UtilAlignTest`, `UtilLogTest`, and `UtilAssertTest`.
-- Init, GPU, and settings coverage lives in `GamInitTest`, `GamGpuTest`, `GpuRegistryTest`,
-  and `SettingsLoadTest`.
+- Util coverage lives in `GamUtilAlignTest`, `GamUtilLogTest`, and `GamUtilAssertTest`.
+- Init, GPU, settings, and topology coverage lives in `GamInitTest`, `GamGpuTest`,
+  `GamGpuRegistryTest`, `GamUtilSettingsLoadTest`, `GamTopologyTest`, `GamGpuTopologyTest`,
+  `GamGpuRegistryTopologyTest`, and `GamGpcTpcCreateTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -216,28 +242,30 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE`.
 
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
-  free slot and writes its handle. This is the only way to register a GPU.
+  free slot, builds its GPC, TPC, and SM tree from process settings, and writes
+  its handle. This is the only way to register a GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
-    written.
+    written, no GPU is registered, and no handle is consumed.
   - Reaching `GAM_MAX_GPUS` returns `GAM_ERROR_INVALID_VALUE`.
   - An allocation failure returns `GAM_ERROR_OUT_OF_MEMORY`.
   - Destroying every GPU is allowed; the library stays initialized and the
     count may be 0.
 
-- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU. The handle
-  becomes invalid. Handle value 0, a handle that was never issued, or a handle
-  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This does not
-  deinitialize the library.
+- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU and its
+  GPC, TPC, and SM tree. The handle becomes invalid. Handle value 0, a handle
+  that was never issued, or a handle that was already destroyed returns
+  `GAM_ERROR_INVALID_HANDLE`. This does not deinitialize the library.
 
-- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. The object and handle
-  remain valid. Handle value 0, a handle that was never issued, or a handle
-  that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. A valid handle
-  currently returns `GAM_SUCCESS` with no
-  observable state change, because the GPU does not yet own work, memory, or
-  context to release. TODO: Drain and free GPU-owned work, memory, and context
-  through this entry point when the GPU model owns that state. This call is
-  not a substitute for `gamGpuDestroy` or `gamDeinit`.
+- `gamGpuReset(GAMgpu gpu)` resets that GPU's state and walks the GPC, TPC, and
+  SM tree, calling `reset()` on each node. It does not destroy or rebuild the
+  tree or change counts. The object and handle remain valid. Handle value 0, a
+  handle that was never issued, or a handle that was already destroyed returns
+  `GAM_ERROR_INVALID_HANDLE`. A valid handle currently returns `GAM_SUCCESS`
+  with no observable public-state change, because the GPU does not yet own
+  work, memory, or context to release. TODO: Drain and free GPU-owned work,
+  memory, and context through this entry point when the GPU model owns that
+  state. This call is not a substitute for `gamGpuDestroy` or `gamDeinit`.
 
 - `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
   `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
@@ -255,6 +283,23 @@ The workflow:
   `/gamModelSettings.cfg`.
 - A missing configuration file is not an error.
 - Unknown or invalid keys are reported and skipped.
+- Topology counts are process settings, not public ABI constants, and are not
+  `GAM_MAX_GPUS`.
+  - Configuration keys: `GpcCount`, `TpcCountPerGpc`, and `SmCountPerTpc`.
+  - Environment variables: `OPENGAM_GPC_COUNT`, `OPENGAM_TPC_COUNT_PER_GPC`, and
+    `OPENGAM_SM_COUNT_PER_TPC`.
+  - Catalog defaults are 1, 1, and 1, which builds one GPC with one TPC and one
+    SM.
+  - Internal software caps, not declared in `include/opengam.h`, are 32 GPCs
+    per GPU, 16 TPCs per GPC, and 16 SMs per TPC.
+  - A valid value is in `[1, cap]`. `0` or a value above the cap is invalid and
+    is skipped at load.
+- OpenGAM does not expose public GPC, TPC, or SM handles.
+- `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
+  every TPC has the same SM count.
+- `gamGpuDestroy` and `gamDeinit` destroy the tree with the GPU.
+- `gamGpuReset` calls `reset()` on each GPC, TPC, and SM. It does not destroy
+  or rebuild the tree or change counts.
 
 When adding a new public function, do all of the following in the same change:
 

@@ -5,6 +5,11 @@
 
 #include "gam_gpu.h"
 
+#include "gam_log.h"
+#include "gam_settings.h"
+
+#include <new>
+
 namespace gam
 {
 namespace core
@@ -17,7 +22,17 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_pciVendorId(pciVendorId)
     , m_pciDeviceId(pciDeviceId)
     , m_pciClassCode(pciClassCode)
+    , m_gpcCount(0)
+    , m_tpcCountPerGpc(0)
+    , m_smCountPerTpc(0)
+    , m_pGpcs(nullptr)
 {
+}
+
+// =====================================================================================================================
+Gpu::~Gpu()
+{
+    destroyTopology();
 }
 
 // =====================================================================================================================
@@ -51,9 +66,112 @@ std::uint32_t Gpu::pciClassCode() const
 }
 
 // =====================================================================================================================
+GAMresult Gpu::createTopology(int gpcCount, int tpcCountPerGpc, int smCountPerTpc)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((m_pGpcs != nullptr) || (gpcCount < 1) || (gpcCount > util::settings::kMaxGpcCount) || (tpcCountPerGpc < 1) ||
+        (tpcCountPerGpc > util::settings::kMaxTpcCountPerGpc) || (smCountPerTpc < 1) ||
+        (smCountPerTpc > util::settings::kMaxSmCountPerTpc))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu topology, result=%d", result);
+        return result;
+    }
+
+    gpc::Gpc** pGpcs = new (std::nothrow) gpc::Gpc*[gpcCount];
+    if (pGpcs == nullptr)
+    {
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create gpu topology, result=%d", result);
+        return result;
+    }
+
+    for (int i = 0; i < gpcCount; ++i)
+    {
+        pGpcs[i] = nullptr;
+    }
+
+    m_pGpcs          = pGpcs;
+    m_gpcCount       = 0;
+    m_tpcCountPerGpc = tpcCountPerGpc;
+    m_smCountPerTpc  = smCountPerTpc;
+
+    for (int i = 0; i < gpcCount; ++i)
+    {
+        gpc::Gpc* pGpc = nullptr;
+        result         = gpc::Gpc::create(&pGpc, i, tpcCountPerGpc, smCountPerTpc);
+        if (result != GAM_SUCCESS)
+        {
+            destroyTopology();
+            GAM_LOG_ERROR("failed to create gpu topology, result=%d", result);
+            return result;
+        }
+
+        m_pGpcs[i] = pGpc;
+        ++m_gpcCount;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::destroyTopology()
+{
+    if (m_pGpcs == nullptr)
+    {
+        return;
+    }
+
+    for (int i = 0; i < m_gpcCount; ++i)
+    {
+        delete m_pGpcs[i];
+    }
+
+    delete[] m_pGpcs;
+    m_pGpcs          = nullptr;
+    m_gpcCount       = 0;
+    m_tpcCountPerGpc = 0;
+    m_smCountPerTpc  = 0;
+}
+
+// =====================================================================================================================
+int Gpu::gpcCount() const
+{
+    return m_gpcCount;
+}
+
+// =====================================================================================================================
+const gpc::Gpc* Gpu::gpcAt(int index) const
+{
+    if ((index < 0) || (index >= m_gpcCount) || (m_pGpcs == nullptr))
+    {
+        return nullptr;
+    }
+
+    return m_pGpcs[index];
+}
+
+// =====================================================================================================================
+gpc::Gpc* Gpu::gpcAt(int index)
+{
+    return const_cast<gpc::Gpc*>(static_cast<const Gpu*>(this)->gpcAt(index));
+}
+
+// =====================================================================================================================
+int Gpu::smCount() const
+{
+    return m_gpcCount * m_tpcCountPerGpc * m_smCountPerTpc;
+}
+
+// =====================================================================================================================
 void Gpu::reset()
 {
     // TODO: Drain and free per-GPU work, memory, and context when the GPU model owns that state.
+    for (int i = 0; i < m_gpcCount; ++i)
+    {
+        m_pGpcs[i]->reset();
+    }
 }
 
 } // namespace core

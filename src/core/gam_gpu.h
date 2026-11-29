@@ -8,13 +8,16 @@
  * @brief Internal representation of one physical software GPU.
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
- * issued public handle, and a minimal PCI identity. It does not model BAR MMIO or execute work.
+ * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree and does not model BAR
+ * MMIO or execute work.
  *
  * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H
 #define OPENGAM_CORE_GAM_GPU_H
+
+#include "gam_gpc.h"
 
 #include <opengam.h>
 
@@ -36,6 +39,15 @@ public:
     // Construct a software GPU with a stable ordinal, an issued handle, and the given PCI identity fields.
     Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
 
+    // Destroy the GPC, TPC, and SM tree owned by this GPU.
+    ~Gpu();
+
+    // Not copyable.
+    Gpu(const Gpu&) = delete;
+
+    // Not assignable.
+    Gpu& operator=(const Gpu&) = delete;
+
     // Return the stable ordinal assigned when the GPU was registered.
     int ordinal() const;
 
@@ -51,10 +63,28 @@ public:
     // Return the PCI class code stored for this GPU.
     std::uint32_t pciClassCode() const;
 
-    // Reset per-GPU state. The object and issued handle remain valid.
+    // Build a uniform GPC, TPC, and SM tree from the given counts.
+    GAMresult createTopology(int gpcCount, int tpcCountPerGpc, int smCountPerTpc);
+
+    // Return the number of GPCs owned by this GPU.
+    int gpcCount() const;
+
+    // Return the GPC at index in the range 0 .. gpcCount()-1, or null.
+    const gpc::Gpc* gpcAt(int index) const;
+
+    // Return the mutable GPC at index in the range 0 .. gpcCount()-1, or null.
+    gpc::Gpc* gpcAt(int index);
+
+    // Return the total number of SMs in the tree, gpcCount * tpcCountPerGpc * smCountPerTpc.
+    int smCount() const;
+
+    // Reset per-GPU state and walk owned GPCs. The object, handle, and topology remain valid.
     void reset();
 
 private:
+    // Destroy owned GPCs and release the GPC array.
+    void destroyTopology();
+
     // Stable ordinal assigned by the registry for the lifetime of this GPU.
     int m_ordinal;
 
@@ -69,6 +99,18 @@ private:
 
     // PCI class code for this software GPU.
     std::uint32_t m_pciClassCode;
+
+    // Number of GPCs currently owned by this GPU.
+    int m_gpcCount;
+
+    // TPC count configured for every GPC in this tree.
+    int m_tpcCountPerGpc;
+
+    // SM count configured for every TPC in this tree.
+    int m_smCountPerTpc;
+
+    // Owned GPC pointers, or null when this GPU has no GPC array.
+    gpc::Gpc** m_pGpcs;
 };
 
 } // namespace core

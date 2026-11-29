@@ -9,7 +9,7 @@
 
 #include <gtest/gtest.h>
 
-class UtilAssertTest : public ::testing::Test
+class GamUtilAssertTest : public ::testing::Test
 {
 protected:
     void SetUp() override { ::testing::FLAGS_gtest_death_test_style = "threadsafe"; }
@@ -17,7 +17,7 @@ protected:
     void TearDown() override { gam::util::unregisterLogCallback(); }
 };
 
-TEST_F(UtilAssertTest, MacrosAreNoOpsInReleaseOrPassWhenTrue)
+TEST_F(GamUtilAssertTest, MacrosAreNoOpsInReleaseOrPassWhenTrue)
 {
     int evaluated = 0;
 
@@ -37,23 +37,23 @@ TEST_F(UtilAssertTest, MacrosAreNoOpsInReleaseOrPassWhenTrue)
 
 #if defined(OGAM_ENABLE_DEBUG)
 
-TEST_F(UtilAssertTest, AssertFailureLogsAndTraps)
+TEST_F(GamUtilAssertTest, AssertFailureLogsAndTraps)
 {
     ASSERT_DEATH({ GAM_ASSERT(false); }, "assertion failed: false");
 }
 
-TEST_F(UtilAssertTest, AssertMessageFailureLogsAndTraps)
+TEST_F(GamUtilAssertTest, AssertMessageFailureLogsAndTraps)
 {
     ASSERT_DEATH(
         { GAM_ASSERT_MSG(1 == 2, "values %d and %d", 1, 2); }, "assertion failed: 1 == 2 \\(values 1 and 2\\)");
 }
 
-TEST_F(UtilAssertTest, NotImplementedLogsAndTraps)
+TEST_F(GamUtilAssertTest, NotImplementedLogsAndTraps)
 {
     ASSERT_DEATH({ GAM_NOT_IMPLEMENTED(); }, "assertion failed: GAM_NOT_IMPLEMENTED");
 }
 
-TEST_F(UtilAssertTest, NeverReachedLogsAndTraps)
+TEST_F(GamUtilAssertTest, NeverReachedLogsAndTraps)
 {
     ASSERT_DEATH({ GAM_NEVER_REACHED(); }, "assertion failed: GAM_NEVER_REACHED");
 }
