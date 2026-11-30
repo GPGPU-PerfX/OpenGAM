@@ -427,9 +427,9 @@ GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, 
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * @param dst Destination buffer. Must be non-null.
  * @param gpu Handle of the GPU to read.
  * @param physAddr Starting physical address.
+ * @param dst Destination buffer. Must be non-null.
  * @param size Number of bytes to read.
  *
  * @return
@@ -440,7 +440,7 @@ GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, 
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
  */
-GAMresult GAMAPI gamPhysMemRead(void* dst, GAMgpu gpu, uint64_t physAddr, size_t size);
+GAMresult GAMAPI gamPhysMemRead(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size);
 
 /**
  * @brief Writes bytes to device physical memory on a registered GPU.

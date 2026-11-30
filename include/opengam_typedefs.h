@@ -171,7 +171,7 @@ typedef GAMresult GAMAPI (*PFN_gamGpuGetAttribute_v20)(uint64_t* value, GAMgpuAt
  * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
  * physical address \p physAddr on \p gpu into \p dst after a successful ::gamInit.
  */
-typedef GAMresult GAMAPI (*PFN_gamPhysMemRead_v20)(void* dst, GAMgpu gpu, uint64_t physAddr, size_t size);
+typedef GAMresult GAMAPI (*PFN_gamPhysMemRead_v20)(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size);
 
 /**
  * @def PFN_gamPhysMemWrite

@@ -42,9 +42,9 @@ TEST_F(GamPhysMemTest, NewGpuReadsZeroAtFirstAndLastByte)
 {
     std::uint8_t first = 0xFFU;
     std::uint8_t last  = 0xFFU;
-    ASSERT_EQ(gamPhysMemRead(&first, m_gpu, 0, 1), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, 0, &first, 1), GAM_SUCCESS);
     EXPECT_EQ(first, 0U);
-    ASSERT_EQ(gamPhysMemRead(&last, m_gpu, kTestDeviceMemorySize - 1U, 1), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, kTestDeviceMemorySize - 1U, &last, 1), GAM_SUCCESS);
     EXPECT_EQ(last, 0U);
 }
 
@@ -53,7 +53,7 @@ TEST_F(GamPhysMemTest, WriteThenReadBack)
     const std::uint32_t written = 0x44332211U;
     std::uint32_t       read    = 0U;
     ASSERT_EQ(gamPhysMemWrite(m_gpu, 0x88000U, &written, sizeof(written)), GAM_SUCCESS);
-    ASSERT_EQ(gamPhysMemRead(&read, m_gpu, 0x88000U, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, 0x88000U, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, written);
 }
 
@@ -65,7 +65,7 @@ TEST_F(GamPhysMemTest, UnalignedAndCrossPageAccessesSucceed)
     std::uint8_t        read[8]    = {};
 
     ASSERT_EQ(gamPhysMemWrite(m_gpu, physAddr, written, sizeof(written)), GAM_SUCCESS);
-    ASSERT_EQ(gamPhysMemRead(read, m_gpu, physAddr, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, physAddr, read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(std::memcmp(read, written, sizeof(written)), 0);
 }
 
@@ -76,28 +76,28 @@ TEST_F(GamPhysMemTest, OutOfRangeAccessesRejectTheEntireRequest)
 
     std::uint8_t dst[4];
     std::memset(dst, kSentinelByte, sizeof(dst));
-    EXPECT_EQ(gamPhysMemRead(dst, m_gpu, kTestDeviceMemorySize, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, kTestDeviceMemorySize, dst, 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(dst[0], kSentinelByte);
 
     // Partial out-of-range: starts in range, extends past the end.
     std::memset(dst, kSentinelByte, sizeof(dst));
-    EXPECT_EQ(gamPhysMemRead(dst, m_gpu, kTestDeviceMemorySize - 1U, 2), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, kTestDeviceMemorySize - 1U, dst, 2), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(dst[0], kSentinelByte);
     EXPECT_EQ(dst[1], kSentinelByte);
 
     std::uint8_t confirm = 0xFFU;
-    ASSERT_EQ(gamPhysMemRead(&confirm, m_gpu, kTestDeviceMemorySize - 1U, 1), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, kTestDeviceMemorySize - 1U, &confirm, 1), GAM_SUCCESS);
     EXPECT_EQ(confirm, existing);
 
     const std::uint8_t src[2] = {0xAAU, 0xBBU};
     EXPECT_EQ(gamPhysMemWrite(m_gpu, kTestDeviceMemorySize - 1U, src, 2), GAM_ERROR_INVALID_VALUE);
     confirm = 0xFFU;
-    ASSERT_EQ(gamPhysMemRead(&confirm, m_gpu, kTestDeviceMemorySize - 1U, 1), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, kTestDeviceMemorySize - 1U, &confirm, 1), GAM_SUCCESS);
     EXPECT_EQ(confirm, existing);
 
     // Overflow-safe: physAddr + size would wrap.
     std::memset(dst, kSentinelByte, sizeof(dst));
-    EXPECT_EQ(gamPhysMemRead(dst, m_gpu, UINT64_MAX, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, UINT64_MAX, dst, 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(dst[0], kSentinelByte);
     EXPECT_EQ(gamPhysMemWrite(m_gpu, UINT64_MAX, src, 1), GAM_ERROR_INVALID_VALUE);
 }
@@ -105,7 +105,7 @@ TEST_F(GamPhysMemTest, OutOfRangeAccessesRejectTheEntireRequest)
 TEST_F(GamPhysMemTest, ZeroSizeAtMemoryLimitSucceeds)
 {
     std::uint8_t byte = kSentinelByte;
-    EXPECT_EQ(gamPhysMemRead(&byte, m_gpu, kTestDeviceMemorySize, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, kTestDeviceMemorySize, &byte, 0), GAM_SUCCESS);
     EXPECT_EQ(byte, kSentinelByte);
     EXPECT_EQ(gamPhysMemWrite(m_gpu, kTestDeviceMemorySize, &byte, 0), GAM_SUCCESS);
 }
@@ -113,11 +113,11 @@ TEST_F(GamPhysMemTest, ZeroSizeAtMemoryLimitSucceeds)
 TEST_F(GamPhysMemTest, NullPointerIsInvalidRegardlessOfSize)
 {
     std::uint8_t byte = 0U;
-    EXPECT_EQ(gamPhysMemRead(nullptr, m_gpu, 0, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, 0, nullptr, 1), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gamPhysMemWrite(m_gpu, 0, nullptr, 1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamPhysMemRead(nullptr, m_gpu, 0, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gamPhysMemWrite(m_gpu, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamPhysMemRead(&byte, m_gpu, 0, 1), GAM_SUCCESS);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, 0, &byte, 1), GAM_SUCCESS);
     EXPECT_EQ(byte, 0U);
 }
 
@@ -130,14 +130,14 @@ TEST_F(GamPhysMemTest, ResetZerosMemoryAndLeavesHandleUsable)
     ASSERT_EQ(gamGpuReset(m_gpu), GAM_SUCCESS);
 
     std::uint32_t read = 0xFFFFFFFFU;
-    ASSERT_EQ(gamPhysMemRead(&read, m_gpu, 0, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, 0, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, 0U);
-    ASSERT_EQ(gamPhysMemRead(&read, m_gpu, kTestDeviceMemorySize - sizeof(read), sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, kTestDeviceMemorySize - sizeof(read), &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, 0U);
 
     const std::uint32_t again = 0xA5A5A5A5U;
     ASSERT_EQ(gamPhysMemWrite(m_gpu, 0, &again, sizeof(again)), GAM_SUCCESS);
-    ASSERT_EQ(gamPhysMemRead(&read, m_gpu, 0, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(gamPhysMemRead(m_gpu, 0, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, again);
 }
 
@@ -145,15 +145,15 @@ TEST_F(GamPhysMemTest, InvalidHandleDoesNotAccessMemory)
 {
     std::uint8_t       dst = kSentinelByte;
     const std::uint8_t src = 0x11U;
-    EXPECT_EQ(gamPhysMemRead(&dst, 0, 0, 1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamPhysMemRead(0, 0, &dst, 1), GAM_ERROR_INVALID_HANDLE);
     EXPECT_EQ(dst, kSentinelByte);
     EXPECT_EQ(gamPhysMemWrite(0, 0, &src, 1), GAM_ERROR_INVALID_HANDLE);
-    EXPECT_EQ(gamPhysMemRead(&dst, -1, 0, 1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamPhysMemRead(-1, 0, &dst, 1), GAM_ERROR_INVALID_HANDLE);
     EXPECT_EQ(gamPhysMemWrite(-1, 0, &src, 1), GAM_ERROR_INVALID_HANDLE);
 
     const GAMgpu destroyed = m_gpu;
     ASSERT_EQ(gamGpuDestroy(destroyed), GAM_SUCCESS);
-    EXPECT_EQ(gamPhysMemRead(&dst, destroyed, 0, 1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamPhysMemRead(destroyed, 0, &dst, 1), GAM_ERROR_INVALID_HANDLE);
     EXPECT_EQ(dst, kSentinelByte);
     EXPECT_EQ(gamPhysMemWrite(destroyed, 0, &src, 1), GAM_ERROR_INVALID_HANDLE);
 }
@@ -164,7 +164,7 @@ TEST_F(GamPhysMemTest, AfterDeinitReturnsDeinitializedAndDoesNotWriteDestination
 
     std::uint8_t       dst = kSentinelByte;
     const std::uint8_t src = 0x11U;
-    EXPECT_EQ(gamPhysMemRead(&dst, m_gpu, 0, 1), GAM_ERROR_DEINITIALIZED);
+    EXPECT_EQ(gamPhysMemRead(m_gpu, 0, &dst, 1), GAM_ERROR_DEINITIALIZED);
     EXPECT_EQ(dst, kSentinelByte);
     EXPECT_EQ(gamPhysMemWrite(m_gpu, 0, &src, 1), GAM_ERROR_DEINITIALIZED);
 }
@@ -176,7 +176,7 @@ TEST(GamPhysMemInitTest, NotInitializedReturnsErrorAndDoesNotWriteDestination)
         {
             std::uint8_t       dst = kSentinelByte;
             const std::uint8_t src = 0x11U;
-            if (gamPhysMemRead(&dst, 1, 0, 1) != GAM_ERROR_NOT_INITIALIZED)
+            if (gamPhysMemRead(1, 0, &dst, 1) != GAM_ERROR_NOT_INITIALIZED)
             {
                 std::_Exit(2);
             }

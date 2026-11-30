@@ -354,7 +354,7 @@ The workflow:
     `GAM_GPU_ATTRIBUTE_MAX`), returns `GAM_ERROR_INVALID_VALUE`. On
     failure `*value` is not written.
 
-- `gamPhysMemRead(void* dst, GAMgpu gpu, uint64_t physAddr, size_t size)`
+- `gamPhysMemRead(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)`
   copies `size` bytes from physical address `physAddr` into `dst`.
   `gamPhysMemWrite(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)`
   copies `size` bytes from `src` into physical address `physAddr`. These calls
