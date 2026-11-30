@@ -98,6 +98,9 @@ add_executable(gamUnittests
     tests/gam_tlb_test.cpp
     tests/gam_cmd_processor_test.cpp
     tests/gam_device_memory_test.cpp
+    tests/gam_gpu_attribute_test.cpp
+    tests/gam_phys_mem_test.cpp
+    tests/gam_data_path_concurrency_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE

@@ -162,3 +162,93 @@ extern "C" GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
 
     return result;
 }
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (value == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->getAttribute(attribute, value);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (dst == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read physical device memory, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read physical device memory, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->readPhysicalMemory(physAddr, dst, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read physical device memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (src == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write physical device memory, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write physical device memory, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->writePhysicalMemory(physAddr, src, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write physical device memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}

@@ -57,6 +57,9 @@ public:
     // Reset the GPU identified by gpu. Requires initialization.
     GAMresult gpuReset(GAMgpu gpu);
 
+    // Check initialization and write the registered GPU with handle gpu to *ppGpu. Takes and releases m_mutex.
+    GAMresult getGpuByHandle(GAMgpu gpu, Gpu** ppGpu);
+
     // Return the registered GPU with this issued handle, or null.
     const Gpu* findGpuByHandle(GAMgpu handle) const;
 

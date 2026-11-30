@@ -261,13 +261,18 @@ The workflow:
   - `GAM_ERROR_OUT_OF_MEMORY` is 2.
   - `GAM_ERROR_NOT_INITIALIZED` is 3.
   - `GAM_ERROR_DEINITIALIZED` is 4.
+  - `GAM_ERROR_MAP_FAILED` is 205.
+  - `GAM_ERROR_UNMAP_FAILED` is 206.
+  - `GAM_ERROR_ALREADY_MAPPED` is 208.
+  - `GAM_ERROR_NOT_MAPPED` is 211.
   - `GAM_ERROR_INVALID_HANDLE` is 400.
   - `GAM_ERROR_ILLEGAL_STATE` is 401.
   - `GAM_ERROR_UNKNOWN` is 999.
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
-  `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`, and
-  `gamGpuReset`.
+  `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`,
+  `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and
+  `gamGpuWritePhysicalMemory`.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.
   It does not register a GPU.
@@ -332,13 +337,52 @@ The workflow:
   model owns outstanding work. This call is not a substitute for
   `gamGpuDestroy` or `gamDeinit`.
 
-- `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset` return
-  `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same
-  conditions as `gamGpuGetCount` and `gamGpuGet`.
+- `gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu)`
+  writes a read-only hardware attribute of that GPU into `*value`. Attribute
+  values are fixed after the GPU is created. This is a host-side query for
+  facts the caller should not have to discover by walking BAR or MMIO; it is
+  not a wrapper around registers.
+  - `GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE` (1) is the size in bytes of the
+    device physical address space, which starts at physical address 0.
+  - `GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT` (2) is the number of GMMU
+    address-space slots. Valid ASIDs are 0 through this value minus 1.
+  - `GAM_GPU_ATTRIBUTE_MAX` is the exclusive upper bound of published
+    attribute identifiers. It is not itself a queryable attribute.
+  - Only `DEVICE_MEMORY_SIZE` and `ADDRESS_SPACE_COUNT` are queryable.
+    Control, status, and doorbell registers stay for a later MMIO path.
+  - A null `value`, or an unknown `attribute` (including
+    `GAM_GPU_ATTRIBUTE_MAX`), returns `GAM_ERROR_INVALID_VALUE`. On
+    failure `*value` is not written.
+
+- `gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)`
+  copies `size` bytes from physical address `physAddr` into `dst`.
+  `gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)`
+  copies `size` bytes from `src` into physical address `physAddr`. These calls
+  access the device physical address space directly; they do not translate
+  through the GMMU.
+  - The call succeeds only when the entire range
+    `[physAddr, physAddr + size)` lies in `[0, memSize)`. A partial
+    out-of-range access is rejected in full: the call returns
+    `GAM_ERROR_INVALID_VALUE` and does not modify `dst` or device memory.
+  - The range check is `physAddr <= memSize && size <= memSize - physAddr`
+    and does not compute `physAddr + size`.
+  - Accesses may be unaligned and may cross a 4 KiB page boundary. Bytes that
+    have not been written read as 0.
+  - A zero `size` succeeds when the pointer is non-null and
+    `physAddr <= memSize`, and does not access memory. A null pointer returns
+    `GAM_ERROR_INVALID_VALUE` regardless of `size`.
+  - Physical out-of-range access does not return `GAM_ERROR_NOT_MAPPED`.
+
+- `gamGpuCreate`, `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetAttribute`,
+  `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory` return `GAM_ERROR_NOT_INITIALIZED`
+  or `GAM_ERROR_DEINITIALIZED` under the same conditions as `gamGpuGetCount`
+  and `gamGpuGet`. An invalid handle, including handle value 0, a handle that
+  was never issued, or a handle that was already destroyed, returns
+  `GAM_ERROR_INVALID_HANDLE`.
 
 - `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
-- The current model version is 0.1, which is 10.
+- The current model version is 0.2, which is 20.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.
 
 - Process settings come from catalog defaults, then `gamModelSettings.cfg`, then
@@ -442,24 +486,40 @@ The workflow:
 
 - The `GlobalManager` mutex serializes `gamInit`, `gamDeinit`, `gamGpuCreate`,
   `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
-  access to the GPU registry.
+  access to the GPU registry, including the handle lookup used by
+  `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory`.
 - The logger has its own mutex. Log callbacks must not log, because the logger
   holds its mutex around the callback.
 
 ### GPU lifetime
 
 - The caller guarantees that no other call is in flight on a GPU while that GPU
-  is destroyed or reset.
+  is destroyed or reset, and that no call is in flight on any GPU during
+  `gamDeinit`.
 - Under that guarantee, a GPU resolved from its handle stays valid for the
   duration of the caller's use. OpenGAM does not reference-count GPU objects.
+
+### Locks
+
+- Each GPU has a non-recursive mutex, taken once at the GPU boundary on each
+  of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, and
+  `gamGpuReset`. Components take no locks of their own.
+- Internal paths that already hold the GPU mutex use the `Locked` suffix, never
+  `Held`. `*Locked` paths must not take the same mutex again.
+- Lock order is the `GlobalManager` mutex, then the per-GPU mutex, then the
+  logger mutex. Data-path entry points release the `GlobalManager` mutex
+  before taking the per-GPU mutex. Only `gamGpuReset` holds the
+  `GlobalManager` mutex when it takes the per-GPU mutex. `gamGpuDestroy` and
+  `gamDeinit` do not take the per-GPU mutex.
+- No path takes the `GlobalManager` mutex while holding a per-GPU mutex. No
+  path holds two per-GPU mutexes at once.
+- The logger mutex is a leaf: a holder must not take another lock, and a log
+  callback must not log.
 
 ### Components
 
 - `Gmmu`, `Tlb`, `DeviceMemory`, and `CmdProcessor` take no locks. They rely on
   the caller and on the GPU that owns them for serialization.
-- A per-GPU lock, taken once at the GPU boundary on each call, will be added
-  together with the first data-path public interface. Components will continue
-  to take no locks of their own.
 - OpenGAM does not share one GPU across processes.
 
 When adding a new public function, do all of the following in the same change:
