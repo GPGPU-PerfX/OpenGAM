@@ -5,6 +5,7 @@
 
 #include "gam_gpu.h"
 
+#include "gam_assert.h"
 #include "gam_log.h"
 #include "gam_settings.h"
 
@@ -372,23 +373,12 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (pValue == nullptr)
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
-        return result;
-    }
+    GAM_ASSERT(pValue != nullptr);
 
     switch (static_cast<std::uint32_t>(attribute))
     {
     case GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE: {
-        if (m_pDeviceMemory == nullptr)
-        {
-            result = GAM_ERROR_ILLEGAL_STATE;
-            GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
-            return result;
-        }
-
+        GAM_ASSERT(m_pDeviceMemory != nullptr);
         *pValue = m_pDeviceMemory->getSize();
         return result;
     }
@@ -419,13 +409,7 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t 
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (m_pDeviceMemory == nullptr)
-    {
-        result = GAM_ERROR_ILLEGAL_STATE;
-        GAM_LOG_ERROR("failed to read device memory, result=%d", result);
-        return result;
-    }
-
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
     result = m_pDeviceMemory->read(physAddr, pDst, size);
     if (result != GAM_SUCCESS)
     {
@@ -452,13 +436,7 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (m_pDeviceMemory == nullptr)
-    {
-        result = GAM_ERROR_ILLEGAL_STATE;
-        GAM_LOG_ERROR("failed to write device memory, result=%d", result);
-        return result;
-    }
-
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
     result = m_pDeviceMemory->write(physAddr, pSrc, size);
     if (result != GAM_SUCCESS)
     {
