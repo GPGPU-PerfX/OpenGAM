@@ -249,28 +249,6 @@ void Gmmu::invalidateAllAsids()
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::allocateTablePage(std::uint64_t* pPhysAddr)
-{
-    GAMresult result = GAM_SUCCESS;
-
-    if (m_pDeviceMemory == nullptr)
-    {
-        result = GAM_ERROR_ILLEGAL_STATE;
-        GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
-        return result;
-    }
-
-    result = m_pDeviceMemory->allocate(1, pPhysAddr);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to allocate table page, result=%d", result);
-        return result;
-    }
-
-    return result;
-}
-
-// =====================================================================================================================
 GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
 {
     GAMresult result = GAM_SUCCESS;
