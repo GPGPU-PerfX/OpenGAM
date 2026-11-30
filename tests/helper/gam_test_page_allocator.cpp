@@ -10,6 +10,11 @@
 
 #include <cstdint>
 
+namespace tests
+{
+namespace helper
+{
+
 // =====================================================================================================================
 GamTestPageAllocator::GamTestPageAllocator(std::uint64_t memorySize)
     : m_memorySize(memorySize)
@@ -55,3 +60,6 @@ void GamTestPageAllocator::reset()
 {
     m_nextPhysAddr = 0;
 }
+
+} // namespace helper
+} // namespace tests

@@ -90,6 +90,8 @@ This file is the working guide for changes in this repository:
   - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
   - `gam::cp` in `src/cp/`.
+  - Test helper types use `tests::helper`, which mirrors `tests/helper/`.
+    Those types are not in `gam::`.
   - Each hardware block has its own namespace and directory. The GPC, TPC, SM,
     memory, GMMU, and command-processor namespaces stay flat; ownership is
     expressed by object membership, not by nested namespaces.
@@ -98,9 +100,10 @@ This file is the working guide for changes in this repository:
   Names use the leading underscore the Mach-O linker expects.
 
 - `tests/` — unit-test modules, linked into the `gamUnittests` binary.
-  - `tests/helper/` holds test-only helpers such as `GamTestPageAllocator`.
-    Those sources are linked into `gamUnittests` only and are not linked into
-    `libopengam`.
+  - `tests/helper/` holds test-only helpers such as
+    `tests::helper::GamTestPageAllocator`. Those types live in `tests::helper`,
+    which mirrors `tests/helper/`, and are not in `gam::`. Those sources are
+    linked into `gamUnittests` only and are not linked into `libopengam`.
   - Public C ABI tests include only the public headers (`opengam.h` /
     `opengam_typedefs.h`).
   - Internal util tests include the headers under `src/util/` and call that library

@@ -19,6 +19,11 @@
 
 #include <cstdint>
 
+namespace tests
+{
+namespace helper
+{
+
 class GamTestPageAllocator
 {
 public:
@@ -38,5 +43,8 @@ private:
     // Next page-aligned physical address to issue.
     std::uint64_t m_nextPhysAddr;
 };
+
+} // namespace helper
+} // namespace tests
 
 #endif /* OPENGAM_TESTS_HELPER_GAM_TEST_PAGE_ALLOCATOR_H */
