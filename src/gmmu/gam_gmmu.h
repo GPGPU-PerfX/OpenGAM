@@ -73,9 +73,6 @@ public:
     // Programmed page-table roots and device memory are not changed.
     void invalidateAllAsids();
 
-    // Allocate a 4 KiB page-table page from device memory and write its physical address to *pPhysAddr.
-    GAMresult allocateTablePage(std::uint64_t* pPhysAddr);
-
     // Write an 8-byte page-table entry at the 8-byte-aligned physical address physAddr in device memory. This does
     // not invalidate the TLB; a later translate may return a stale translation until software invalidates.
     GAMresult writeTableEntry(std::uint64_t physAddr, std::uint64_t entry);

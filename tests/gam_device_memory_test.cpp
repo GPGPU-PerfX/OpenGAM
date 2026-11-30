@@ -100,57 +100,8 @@ TEST_F(GamDeviceMemoryTest, OutOfRangeAndNullAccessFail)
     EXPECT_EQ(m_pDeviceMemory->write(UINT64_MAX - 8, &payload, 16), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamDeviceMemoryTest, AllocateMayReturnZeroAndFreeReleasesPages)
+TEST_F(GamDeviceMemoryTest, ResetZerosMemoryAndKeepsSize)
 {
-    std::uint64_t first  = 1;
-    std::uint64_t second = 1;
-    ASSERT_EQ(m_pDeviceMemory->allocate(1, &first), GAM_SUCCESS);
-    EXPECT_EQ(first, 0U);
-    ASSERT_EQ(m_pDeviceMemory->allocate(3, &second), GAM_SUCCESS);
-    EXPECT_EQ(second, gam::memory::kDeviceMemoryPageSize);
-
-    EXPECT_EQ(m_pDeviceMemory->allocate(0, &first), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pDeviceMemory->allocate(1, nullptr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pDeviceMemory->free(second, 0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pDeviceMemory->free(second + 1, 3), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pDeviceMemory->free(second, 4), GAM_ERROR_INVALID_VALUE);
-
-    ASSERT_EQ(m_pDeviceMemory->free(second, 3), GAM_SUCCESS);
-    EXPECT_EQ(m_pDeviceMemory->free(second, 3), GAM_ERROR_INVALID_VALUE);
-
-    std::uint64_t reused = 1;
-    ASSERT_EQ(m_pDeviceMemory->allocate(3, &reused), GAM_SUCCESS);
-    EXPECT_EQ(reused, second);
-}
-
-TEST_F(GamDeviceMemoryTest, AllocateZerosPagesAndExhaustsCapacity)
-{
-    const std::uint64_t pageCount = m_pDeviceMemory->getSize() / gam::memory::kDeviceMemoryPageSize;
-    std::uint64_t       physAddr  = 1;
-    ASSERT_EQ(m_pDeviceMemory->allocate(pageCount, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 0U);
-
-    std::uint8_t byte = 0xFFU;
-    ASSERT_EQ(m_pDeviceMemory->read(0, &byte, 1), GAM_SUCCESS);
-    EXPECT_EQ(byte, 0U);
-    ASSERT_EQ(m_pDeviceMemory->read(m_pDeviceMemory->getSize() - 1, &byte, 1), GAM_SUCCESS);
-    EXPECT_EQ(byte, 0U);
-
-    std::uint64_t rejected = 1;
-    EXPECT_EQ(m_pDeviceMemory->allocate(1, &rejected), GAM_ERROR_OUT_OF_MEMORY);
-    EXPECT_EQ(m_pDeviceMemory->allocate(pageCount + 1, &rejected), GAM_ERROR_OUT_OF_MEMORY);
-
-    ASSERT_EQ(m_pDeviceMemory->free(0, pageCount), GAM_SUCCESS);
-    ASSERT_EQ(m_pDeviceMemory->allocate(1, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 0U);
-}
-
-TEST_F(GamDeviceMemoryTest, ResetZerosMemoryAndAllowsReallocation)
-{
-    std::uint64_t physAddr = 1;
-    ASSERT_EQ(m_pDeviceMemory->allocate(2, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 0U);
-
     const std::uint32_t value = 0x44332211U;
     ASSERT_EQ(m_pDeviceMemory->write(0, &value, sizeof(value)), GAM_SUCCESS);
     ASSERT_EQ(m_pDeviceMemory->write(0x88000U, &value, sizeof(value)), GAM_SUCCESS);
@@ -164,9 +115,6 @@ TEST_F(GamDeviceMemoryTest, ResetZerosMemoryAndAllowsReallocation)
     EXPECT_EQ(read, 0U);
     ASSERT_EQ(m_pDeviceMemory->read(0x88000U, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, 0U);
-
-    ASSERT_EQ(m_pDeviceMemory->allocate(2, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 0U);
 }
 
 TEST(GamDeviceMemoryCreateTest, RejectsNullOutPointerAndInvalidSizes)
@@ -277,9 +225,7 @@ TEST_F(GamGpuDeviceMemoryTest, ResetKeepsObjectsAndClearsMemory)
     ASSERT_NE(pDeviceMemory, nullptr);
     ASSERT_NE(pGmmu, nullptr);
 
-    std::uint64_t rootPhysAddr = 1;
-    ASSERT_EQ(pGmmu->allocateTablePage(&rootPhysAddr), GAM_SUCCESS);
-    EXPECT_EQ(rootPhysAddr, 0U);
+    const std::uint64_t rootPhysAddr = 0;
     ASSERT_EQ(pGmmu->setPageTableRoot(0, rootPhysAddr), GAM_SUCCESS);
 
     const std::uint32_t value = 0xABCD1234U;
@@ -300,10 +246,6 @@ TEST_F(GamGpuDeviceMemoryTest, ResetKeepsObjectsAndClearsMemory)
     EXPECT_EQ(read, 0U);
     ASSERT_EQ(pDeviceMemory->read(0x88000U, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, 0U);
-
-    std::uint64_t physAddr = 1;
-    ASSERT_EQ(pGmmu->allocateTablePage(&physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 0U);
 }
 
 TEST_F(GamGpuDeviceMemoryTest, DefaultMinAndInvalidSettings)

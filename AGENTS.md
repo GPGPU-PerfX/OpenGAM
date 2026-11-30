@@ -90,6 +90,8 @@ This file is the working guide for changes in this repository:
   - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
   - `gam::cp` in `src/cp/`.
+  - Test helper types use `tests::helper`, which mirrors `tests/helper/`.
+    Those types are not in `gam::`.
   - Each hardware block has its own namespace and directory. The GPC, TPC, SM,
     memory, GMMU, and command-processor namespaces stay flat; ownership is
     expressed by object membership, not by nested namespaces.
@@ -98,6 +100,10 @@ This file is the working guide for changes in this repository:
   Names use the leading underscore the Mach-O linker expects.
 
 - `tests/` — unit-test modules, linked into the `gamUnittests` binary.
+  - `tests/helper/` holds test-only helpers such as
+    `tests::helper::GamTestPageAllocator`. Those types live in `tests::helper`,
+    which mirrors `tests/helper/`, and are not in `gam::`. Those sources are
+    linked into `gamUnittests` only and are not linked into `libopengam`.
   - Public C ABI tests include only the public headers (`opengam.h` /
     `opengam_typedefs.h`).
   - Internal util tests include the headers under `src/util/` and call that library
@@ -312,13 +318,13 @@ The workflow:
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first resets the
   command processor, which destroys all channels and contexts and releases
   ASID assignments, then clears the GMMU TLB and programmed page-table roots,
-  then resets device memory (releases touched pages and frees all heap
-  allocations), and then walks the GPC, TPC, and SM tree, calling `reset()`
-  on each node. It does not destroy or rebuild the tree, the device memory,
-  the command processor, the GMMU, or the 16 address-space objects, and it
-  does not change the device-memory size or topology counts. The object and
-  handle remain valid. Handle value 0, a handle that was never issued, or a
-  handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`.
+  then resets device memory (releases touched pages), and then walks the GPC,
+  TPC, and SM tree, calling `reset()` on each node. It does not destroy or
+  rebuild the tree, the device memory, the command processor, the GMMU, or
+  the 16 address-space objects, and it does not change the device-memory size
+  or topology counts. The object and handle remain valid. Handle value 0, a
+  handle that was never issued, or a handle that was already destroyed
+  returns `GAM_ERROR_INVALID_HANDLE`.
   Translation state, including TLB contents, is internal and is cleared by
   reset. Context, channel, and device-memory contents are also internal and
   are cleared by reset. A valid handle currently returns `GAM_SUCCESS`.
@@ -400,13 +406,12 @@ The workflow:
   device-memory address; it is not an identity-map sentinel and is not used
   to mean "unset".
 - Device memory is a flat physical address space `[0, size)`. Any in-range
-  physical address may be read or written without a prior heap allocation.
-  Out-of-range accesses fail. The 4 KiB `allocate` / `free` interface is only
-  a heap helper used to find non-overlapping pages and zero them.
+  physical address may be read or written. Out-of-range accesses fail. OpenGAM
+  does not allocate or free device-memory pages; software chooses physical
+  addresses and writes page tables through the read and write interfaces.
 - The walker reads 8-byte, 8-byte-aligned entries from the GPU's device
   memory by physical address. It checks range, alignment, and the entry valid
-  bit; it does not require the page to have been allocated through the heap
-  helper.
+  bit.
 - OpenGAM uses a 48-bit virtual address and a 4-level, 4 KiB page table:
   - Level 0 (root): VA bits 47:39
   - Level 1: bits 38:30
@@ -427,10 +432,9 @@ The workflow:
   command-processor reset destroys all channels and contexts, releases ASID
   assignments, and invalidates each released ASID in the TLB. The GMMU reset
   clears the TLB and programmed page-table roots. The device-memory reset
-  releases touched pages and frees all heap allocations. Reset does not
-  destroy or rebuild the tree, the device memory, the command processor, the
-  GMMU, or the 16 address-space objects, and it does not change the
-  device-memory size or topology counts.
+  releases touched pages. Reset does not destroy or rebuild the tree, the
+  device memory, the command processor, the GMMU, or the 16 address-space
+  objects, and it does not change the device-memory size or topology counts.
 
 ## Calling contract
 

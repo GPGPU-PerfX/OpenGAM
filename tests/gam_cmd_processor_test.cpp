@@ -5,6 +5,8 @@
 
 #include <opengam.h>
 
+#include "gam_test_page_allocator.h"
+
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
 #include "gam_context.h"
@@ -46,9 +48,14 @@ void unsetOpenGamEnv()
 
 // Write directory pages and a leaf PTE for one 4 KiB translation. This is a test helper, not a GMMU
 // hardware interface.
-GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t virtAddr, std::uint64_t physAddr)
+GAMresult installTranslation(gam::gmmu::Gmmu*                     pGmmu,
+                             tests::helper::GamTestPageAllocator* pPageAllocator,
+                             int                                  asid,
+                             std::uint64_t                        virtAddr,
+                             std::uint64_t                        physAddr)
 {
-    if ((pGmmu == nullptr) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)) || (!gam::gmmu::isPageAligned(physAddr)))
+    if ((pGmmu == nullptr) || (pPageAllocator == nullptr) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)) ||
+        (!gam::gmmu::isPageAligned(physAddr)))
     {
         return GAM_ERROR_INVALID_VALUE;
     }
@@ -62,7 +69,7 @@ GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t vir
     std::uint64_t tablePhysAddr = 0;
     if (!pAddressSpace->hasPageTableRoot())
     {
-        const GAMresult result = pGmmu->allocateTablePage(&tablePhysAddr);
+        const GAMresult result = pPageAllocator->allocate(1, &tablePhysAddr);
         if (result != GAM_SUCCESS)
         {
             return result;
@@ -97,7 +104,7 @@ GAMresult installTranslation(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t vir
         }
 
         std::uint64_t   nextPhysAddr = 0;
-        const GAMresult allocate     = pGmmu->allocateTablePage(&nextPhysAddr);
+        const GAMresult allocate     = pPageAllocator->allocate(1, &nextPhysAddr);
         if (allocate != GAM_SUCCESS)
         {
             return allocate;
@@ -187,7 +194,8 @@ protected:
         unsetOpenGamEnv();
     }
 
-    std::string m_dir;
+    std::string                         m_dir;
+    tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kDefaultDeviceMemorySize};
 };
 
 TEST_F(GamCmdProcessorTest, CreateBuildsCmdProcessor)
@@ -224,7 +232,7 @@ TEST_F(GamCmdProcessorTest, ResetClearsContextsAndChannelsAndKeepsCmdProcessor)
     ASSERT_NE(pChannel, nullptr);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(pGpu->getGmmu(), pContext->getAsid(), page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(pGpu->getGmmu(), &m_pageAllocator, pContext->getAsid(), page, 2 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
@@ -304,8 +312,10 @@ TEST_F(GamCmdProcessorTest, SecondGpuHasItsOwnCmdProcessorAndAsidPool)
     ASSERT_EQ(pSecond->getCmdProcessor()->createChannel(pSecondContext, &pSecondChannel), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(pFirst->getGmmu(), pFirstContext->getAsid(), page, 2 * page), GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(pSecond->getGmmu(), pSecondContext->getAsid(), page, 7 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(pFirst->getGmmu(), &m_pageAllocator, pFirstContext->getAsid(), page, 2 * page),
+              GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(pSecond->getGmmu(), &m_pageAllocator, pSecondContext->getAsid(), page, 7 * page),
+              GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(pFirst->getCmdProcessor()->translate(pFirstChannel, page, &physAddr), GAM_SUCCESS);
@@ -339,9 +349,10 @@ protected:
         m_pDeviceMemory = nullptr;
     }
 
-    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
+    gam::memory::DeviceMemory*          m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*                    m_pGmmu         = nullptr;
+    gam::cp::CmdProcessor*              m_pCmdProcessor = nullptr;
+    tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
 };
 
 TEST_F(GamContextTest, SixteenContextsSucceedAndSeventeenthFails)
@@ -435,9 +446,10 @@ protected:
         m_pDeviceMemory = nullptr;
     }
 
-    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
+    gam::memory::DeviceMemory*          m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*                    m_pGmmu         = nullptr;
+    gam::cp::CmdProcessor*              m_pCmdProcessor = nullptr;
+    tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
 };
 
 TEST_F(GamChannelTest, ThirtyTwoChannelsSucceedAndThirtyThirdFails)
@@ -492,7 +504,7 @@ TEST_F(GamChannelTest, TranslateReturnsLeafPhysicalAddressPlusOffset)
 
     const std::uint64_t virtAddr = 0x8800604ABCULL;
     const std::uint64_t leafPage = 0x88000ULL;
-    ASSERT_EQ(installTranslation(m_pGmmu, pContext->getAsid(), virtAddr, leafPage), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, pContext->getAsid(), virtAddr, leafPage), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, virtAddr, &physAddr), GAM_SUCCESS);
@@ -514,8 +526,8 @@ TEST_F(GamChannelTest, TwoContextsCanMapTheSameVaToDifferentPhysicalAddresses)
     ASSERT_EQ(m_pCmdProcessor->createChannel(pSecondContext, &pSecondChannel), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, pFirstContext->getAsid(), page, 2 * page), GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(m_pGmmu, pSecondContext->getAsid(), page, 7 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, pFirstContext->getAsid(), page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, pSecondContext->getAsid(), page, 7 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pFirstChannel, page + 16, &physAddr), GAM_SUCCESS);
@@ -541,7 +553,7 @@ TEST_F(GamChannelTest, TranslateFailsForNullUnknownChannelUnsetRootAndOutOfRange
     EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
 
     std::uint64_t rootPhysAddr = 0;
-    ASSERT_EQ(m_pGmmu->allocateTablePage(&rootPhysAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_pageAllocator.allocate(1, &rootPhysAddr), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->setPageTableRoot(pContext->getAsid(), rootPhysAddr), GAM_SUCCESS);
     EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
 
@@ -559,7 +571,7 @@ TEST_F(GamChannelTest, HitReturnsCachedTranslationWithoutInvalidate)
 
     const std::uint64_t page = gam::gmmu::kPageSize;
     const int           asid = pContext->getAsid();
-    ASSERT_EQ(installTranslation(m_pGmmu, asid, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
@@ -588,8 +600,8 @@ TEST_F(GamChannelTest, TwoContextsIsolateCachedTranslations)
     const std::uint64_t page       = gam::gmmu::kPageSize;
     const int           firstAsid  = pFirstContext->getAsid();
     const int           secondAsid = pSecondContext->getAsid();
-    ASSERT_EQ(installTranslation(m_pGmmu, firstAsid, page, 2 * page), GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(m_pGmmu, secondAsid, page, 7 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, firstAsid, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, secondAsid, page, 7 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pFirstChannel, page, &physAddr), GAM_SUCCESS);
@@ -617,7 +629,7 @@ TEST_F(GamChannelTest, DestroyContextInvalidatesAsidBeforeReuse)
     ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, asid, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_SUCCESS);
@@ -653,7 +665,7 @@ TEST_F(GamChannelTest, DestroyContextWithUnchangedTablesWalksToTheSamePhysicalAd
     ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, asid, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
@@ -684,7 +696,7 @@ TEST_F(GamChannelTest, DestroyChannelDoesNotDropAHitUsedByAnotherChannel)
     ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pSecond), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, asid, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pFirst, page, &physAddr), GAM_SUCCESS);
@@ -706,7 +718,7 @@ TEST_F(GamChannelTest, CmdProcessorResetInvalidatesTlbAndKeepsRoots)
     ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, asid, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_SUCCESS);
