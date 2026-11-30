@@ -432,6 +432,32 @@ The workflow:
   GMMU, or the 16 address-space objects, and it does not change the
   device-memory size or topology counts.
 
+## Calling contract
+
+### Process-wide serialization
+
+- The `GlobalManager` mutex serializes `gamInit`, `gamDeinit`, `gamGpuCreate`,
+  `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
+  access to the GPU registry.
+- The logger has its own mutex. Log callbacks must not log, because the logger
+  holds its mutex around the callback.
+
+### GPU lifetime
+
+- The caller guarantees that no other call is in flight on a GPU while that GPU
+  is destroyed or reset.
+- Under that guarantee, a GPU resolved from its handle stays valid for the
+  duration of the caller's use. OpenGAM does not reference-count GPU objects.
+
+### Components
+
+- `Gmmu`, `Tlb`, `DeviceMemory`, and `CmdProcessor` take no locks. They rely on
+  the caller and on the GPU that owns them for serialization.
+- A per-GPU lock, taken once at the GPU boundary on each call, will be added
+  together with the first data-path public interface. Components will continue
+  to take no locks of their own.
+- OpenGAM does not share one GPU across processes.
+
 When adding a new public function, do all of the following in the same change:
 
 1. Declare it in `include/opengam.h`.
