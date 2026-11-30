@@ -213,7 +213,7 @@ extern "C" GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAd
         return result;
     }
 
-    result = pGpu->readMemory(physAddr, dst, size);
+    result = pGpu->readPhysicalMemory(physAddr, dst, size);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read physical device memory, result=%d", result);
@@ -243,7 +243,7 @@ extern "C" GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physA
         return result;
     }
 
-    result = pGpu->writeMemory(physAddr, src, size);
+    result = pGpu->writePhysicalMemory(physAddr, src, size);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write physical device memory, result=%d", result);

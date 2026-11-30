@@ -394,18 +394,18 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
 }
 
 // =====================================================================================================================
-GAMresult Gpu::readMemory(std::uint64_t physAddr, void* pDst, std::size_t size) const
+GAMresult Gpu::readPhysicalMemory(std::uint64_t physAddr, void* pDst, std::size_t size) const
 {
     GAMresult result = GAM_SUCCESS;
 
     pthread_mutex_lock(&m_mutex);
-    result = readMemoryLocked(physAddr, pDst, size);
+    result = readPhysicalMemoryLocked(physAddr, pDst, size);
     pthread_mutex_unlock(&m_mutex);
     return result;
 }
 
 // =====================================================================================================================
-GAMresult Gpu::readMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t size) const
+GAMresult Gpu::readPhysicalMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t size) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -421,18 +421,18 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t 
 }
 
 // =====================================================================================================================
-GAMresult Gpu::writeMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size)
+GAMresult Gpu::writePhysicalMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
     pthread_mutex_lock(&m_mutex);
-    result = writeMemoryLocked(physAddr, pSrc, size);
+    result = writePhysicalMemoryLocked(physAddr, pSrc, size);
     pthread_mutex_unlock(&m_mutex);
     return result;
 }
 
 // =====================================================================================================================
-GAMresult Gpu::writeMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size)
+GAMresult Gpu::writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 

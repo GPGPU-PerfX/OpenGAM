@@ -117,10 +117,10 @@ public:
     GAMresult getAttribute(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
 
     // Copy size bytes from physical address physAddr into pDst. Takes m_mutex once.
-    GAMresult readMemory(std::uint64_t physAddr, void* pDst, std::size_t size) const;
+    GAMresult readPhysicalMemory(std::uint64_t physAddr, void* pDst, std::size_t size) const;
 
     // Copy size bytes from pSrc into physical address physAddr. Takes m_mutex once.
-    GAMresult writeMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size);
+    GAMresult writePhysicalMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size);
 
     // Reset the command processor, GMMU translation state, and device memory, then walk owned GPCs. The object,
     // handle, topology, device memory, command processor, and GMMU remain valid. Takes m_mutex once.
@@ -143,10 +143,10 @@ private:
     GAMresult getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
 
     // Copy size bytes from physical address physAddr into pDst. Caller holds m_mutex.
-    GAMresult readMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t size) const;
+    GAMresult readPhysicalMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t size) const;
 
     // Copy size bytes from pSrc into physical address physAddr. Caller holds m_mutex.
-    GAMresult writeMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size);
+    GAMresult writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size);
 
     // Reset owned components. Caller holds m_mutex.
     void resetLocked();
