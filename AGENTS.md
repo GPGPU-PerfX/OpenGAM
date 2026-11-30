@@ -346,10 +346,13 @@ The workflow:
     device physical address space, which starts at physical address 0.
   - `GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT` (2) is the number of GMMU
     address-space slots. Valid ASIDs are 0 through this value minus 1.
-  - Only these two attributes are defined. Control, status, and doorbell
-    registers stay for a later MMIO path.
-  - A null `value`, or an unknown `attribute`, returns
-    `GAM_ERROR_INVALID_VALUE`. On failure `*value` is not written.
+  - `GAM_GPU_ATTRIBUTE_MAX` is the exclusive upper bound of published
+    attribute identifiers. It is not itself a queryable attribute.
+  - Only `DEVICE_MEMORY_SIZE` and `ADDRESS_SPACE_COUNT` are queryable.
+    Control, status, and doorbell registers stay for a later MMIO path.
+  - A null `value`, or an unknown `attribute` (including
+    `GAM_GPU_ATTRIBUTE_MAX`), returns `GAM_ERROR_INVALID_VALUE`. On
+    failure `*value` is not written.
 
 - `gamPhysMemRead(void* dst, GAMgpu gpu, uint64_t physAddr, size_t size)`
   copies `size` bytes from physical address `physAddr` into `dst`.

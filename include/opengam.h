@@ -184,15 +184,28 @@ typedef int GAMgpu;
 
 /**
  * @brief Read-only hardware attributes of a physical GPU, queried with ::gamGpuGetAttribute.
+ *
+ * In C++ this enumeration has a fixed 32-bit underlying type, so a value that does not name a published attribute is
+ * still a defined input. ::gamGpuGetAttribute returns ::GAM_ERROR_INVALID_VALUE for such a value.
  */
-typedef enum GAMgpuAttribute_enum
+#if defined(__cplusplus)
+enum GAMgpuAttribute_enum : uint32_t
+#else
+enum GAMgpuAttribute_enum
+#endif
 {
     /** Size in bytes of the device physical address space. The space starts at physical address 0. */
     GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE = 1,
 
     /** Number of GMMU address-space slots. Valid ASIDs are 0 through this value minus 1. */
-    GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT = 2
-} GAMgpuAttribute;
+    GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT = 2,
+
+    /**
+     * Exclusive upper bound of published attribute identifiers. This value is not itself a queryable attribute.
+     */
+    GAM_GPU_ATTRIBUTE_MAX
+};
+typedef enum GAMgpuAttribute_enum GAMgpuAttribute;
 
 /** @} */
 

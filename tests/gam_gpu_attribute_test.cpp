@@ -62,6 +62,9 @@ TEST_F(GamGpuAttributeTest, NullValueAndUnknownAttributeDoNotWriteValue)
 
     EXPECT_EQ(gamGpuGetAttribute(&value, static_cast<GAMgpuAttribute>(99), m_gpu), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(value, kSentinel);
+
+    EXPECT_EQ(gamGpuGetAttribute(&value, GAM_GPU_ATTRIBUTE_MAX, m_gpu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(value, kSentinel);
 }
 
 TEST_F(GamGpuAttributeTest, InvalidHandleDoesNotWriteValue)

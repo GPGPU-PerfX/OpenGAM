@@ -379,7 +379,7 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
         return result;
     }
 
-    switch (attribute)
+    switch (static_cast<std::uint32_t>(attribute))
     {
     case GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE: {
         if (m_pDeviceMemory == nullptr)
@@ -396,11 +396,11 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
         *pValue = static_cast<std::uint64_t>(gmmu::kAsidCount);
         return result;
     }
+    default:
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
+        return result;
     }
-
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
-    return result;
 }
 
 // =====================================================================================================================
