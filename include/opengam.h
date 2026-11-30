@@ -17,9 +17,10 @@
  * this header.
  *
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
- * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, and ::gamGpuReset. Additional functions will be added to this header
- * without changing the meaning of existing symbols, result codes, or version encoding. New public functions must also
- * be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
+ * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamPhysMemRead, and
+ * ::gamPhysMemWrite. Additional functions will be added to this header without changing the meaning of existing
+ * symbols, result codes, or version encoding. New public functions must also be added to `opengam.def`, to
+ * `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -31,6 +32,9 @@
 
 #ifndef __opengam_h__
 #define __opengam_h__
+
+#include <stddef.h>
+#include <stdint.h>
 
 /**
  * @def GAMAPI
@@ -60,7 +64,7 @@ extern "C" {
  * @defgroup GAM_VERSION Version Management
  *
  * Compile-time and run-time identification of the OpenGAM library. The packed encoding is always (1000 * major + 10 *
- * minor). For example, OpenGAM 0.1 is 10 and OpenGAM 0.2 would be 20.
+ * minor). For example, OpenGAM 0.1 is 10 and OpenGAM 0.2 is 20.
  *
  * @{
  */
@@ -69,7 +73,7 @@ extern "C" {
 #define GAM_MODEL_VERSION_MAJOR 0
 
 /** Compile-time minor version of this header and library. */
-#define GAM_MODEL_VERSION_MINOR 1
+#define GAM_MODEL_VERSION_MINOR 2
 
 /**
  * Packed compile-time version: (1000 * ::GAM_MODEL_VERSION_MAJOR + 10 * ::GAM_MODEL_VERSION_MINOR).
@@ -121,6 +125,26 @@ typedef enum GAMresult_enum
     GAM_ERROR_DEINITIALIZED = 4,
 
     /**
+     * This indicates that a map or register operation has failed.
+     */
+    GAM_ERROR_MAP_FAILED = 205,
+
+    /**
+     * This indicates that an unmap or unregister operation has failed.
+     */
+    GAM_ERROR_UNMAP_FAILED = 206,
+
+    /**
+     * This indicates that the resource is already mapped.
+     */
+    GAM_ERROR_ALREADY_MAPPED = 208,
+
+    /**
+     * This indicates that a resource is not mapped.
+     */
+    GAM_ERROR_NOT_MAPPED = 211,
+
+    /**
      * A resource handle passed to the API was not valid. Resource handles are opaque types such as ::GAMgpu, and later
      * opaque handles. ::gamGpuDestroy and ::gamGpuReset return this code for handle value 0, a handle that was never
      * issued, or a handle that was already destroyed.
@@ -158,13 +182,25 @@ typedef enum GAMresult_enum
  */
 typedef int GAMgpu;
 
+/**
+ * @brief Read-only hardware attributes of a physical GPU, queried with ::gamGpuGetAttribute.
+ */
+typedef enum GAMgpuAttribute_enum
+{
+    /** Size in bytes of the device physical address space. The space starts at physical address 0. */
+    GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE = 1,
+
+    /** Number of GMMU address-space slots. Valid ASIDs are 0 through this value minus 1. */
+    GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT = 2
+} GAMgpuAttribute;
+
 /** @} */
 
 /**
  * @brief Returns the OpenGAM model version.
  *
  * Writes the version number of the loaded OpenGAM library into \p *version. The version is encoded as (1000 * major +
- * 10 * minor). For example, OpenGAM 0.1 is 10.
+ * 10 * minor). For example, OpenGAM 0.2 is 20.
  *
  * The value is the version of the library implementation, not merely the version of this header. Compare it with
  * ::GAM_MODEL_VERSION when a program needs to detect a header/library mismatch.
@@ -340,6 +376,88 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  * ::GAM_ERROR_DEINITIALIZED
  */
 GAMresult GAMAPI gamGpuReset(GAMgpu gpu);
+
+/**
+ * @brief Reads a read-only hardware attribute of a registered physical GPU.
+ *
+ * Writes the value of \p attribute for \p gpu into \p *value. Attribute values are fixed after the GPU is created. A
+ * prior successful ::gamInit is required. A null \p value, or an unknown \p attribute, returns
+ * ::GAM_ERROR_INVALID_VALUE. An invalid handle, including handle value 0, a handle that was never issued, or a handle
+ * that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE. On failure \p *value is not written.
+ *
+ * @param value Returns the attribute value. Must be non-null.
+ * @param attribute Hardware attribute to query.
+ * @param gpu Handle of the GPU to query.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_ILLEGAL_STATE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu);
+
+/**
+ * @brief Reads bytes from device physical memory on a registered GPU.
+ *
+ * Copies \p size bytes from physical address \p physAddr on \p gpu into \p dst. The call succeeds only when the entire
+ * range `[physAddr, physAddr + size)` lies in the device physical address space `[0, memSize)`. A partial out-of-range
+ * access is rejected in full: the call returns ::GAM_ERROR_INVALID_VALUE and does not modify \p dst or device memory.
+ * The range check is `physAddr <= memSize && size <= memSize - physAddr` and does not compute `physAddr + size`.
+ * Accesses may be unaligned and may cross a 4 KiB page boundary. Bytes that have not been written read as 0.
+ *
+ * A zero \p size succeeds when \p dst is non-null and \p physAddr is at most `memSize`, and does not access memory. A
+ * null \p dst returns ::GAM_ERROR_INVALID_VALUE regardless of \p size.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param dst Destination buffer. Must be non-null.
+ * @param gpu Handle of the GPU to read.
+ * @param physAddr Starting physical address.
+ * @param size Number of bytes to read.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_ILLEGAL_STATE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamPhysMemRead(void* dst, GAMgpu gpu, uint64_t physAddr, size_t size);
+
+/**
+ * @brief Writes bytes to device physical memory on a registered GPU.
+ *
+ * Copies \p size bytes from \p src into physical address \p physAddr on \p gpu. The call succeeds only when the entire
+ * range `[physAddr, physAddr + size)` lies in the device physical address space `[0, memSize)`. A partial out-of-range
+ * access is rejected in full: the call returns ::GAM_ERROR_INVALID_VALUE and does not modify device memory. The range
+ * check is `physAddr <= memSize && size <= memSize - physAddr` and does not compute `physAddr + size`. Accesses may be
+ * unaligned and may cross a 4 KiB page boundary.
+ *
+ * A zero \p size succeeds when \p src is non-null and \p physAddr is at most `memSize`, and does not access memory. A
+ * null \p src returns ::GAM_ERROR_INVALID_VALUE regardless of \p size.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param gpu Handle of the GPU to write.
+ * @param physAddr Starting physical address.
+ * @param src Source buffer. Must be non-null.
+ * @param size Number of bytes to write.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_ILLEGAL_STATE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamPhysMemWrite(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size);
 
 /** @} */
 

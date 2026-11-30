@@ -16,6 +16,9 @@ opengam {
         gamGpuCreate;
         gamGpuDestroy;
         gamGpuReset;
+        gamGpuGetAttribute;
+        gamPhysMemRead;
+        gamPhysMemWrite;
     local:
         *;
 };

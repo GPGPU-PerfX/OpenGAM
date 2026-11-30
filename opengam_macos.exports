@@ -14,3 +14,6 @@ _gamGpuGet
 _gamGpuCreate
 _gamGpuDestroy
 _gamGpuReset
+_gamGpuGetAttribute
+_gamPhysMemRead
+_gamPhysMemWrite

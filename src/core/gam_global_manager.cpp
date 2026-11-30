@@ -294,6 +294,41 @@ GAMresult GlobalManager::gpuReset(GAMgpu gpu)
 }
 
 // =====================================================================================================================
+GAMresult GlobalManager::getGpuByHandle(GAMgpu gpu, Gpu** ppGpu)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (ppGpu == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get gpu by handle, result=%d", result);
+        return result;
+    }
+
+    pthread_mutex_lock(&m_mutex);
+    result = checkInitializedLocked();
+    if (result != GAM_SUCCESS)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        GAM_LOG_ERROR("failed to get gpu by handle, result=%d", result);
+        return result;
+    }
+
+    Gpu* pFound = m_gpuRegistry.findGpuByHandle(gpu);
+    if (pFound == nullptr)
+    {
+        pthread_mutex_unlock(&m_mutex);
+        result = GAM_ERROR_INVALID_HANDLE;
+        GAM_LOG_ERROR("failed to get gpu by handle, result=%d", result);
+        return result;
+    }
+
+    pthread_mutex_unlock(&m_mutex);
+    *ppGpu = pFound;
+    return result;
+}
+
+// =====================================================================================================================
 const Gpu* GlobalManager::findGpuByHandle(GAMgpu handle) const
 {
     pthread_mutex_lock(&m_mutex);

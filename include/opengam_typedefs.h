@@ -144,6 +144,49 @@ typedef GAMresult GAMAPI (*PFN_gamGpuDestroy_v10)(GAMgpu gpu);
  */
 typedef GAMresult GAMAPI (*PFN_gamGpuReset_v10)(GAMgpu gpu);
 
+/**
+ * @def PFN_gamGpuGetAttribute
+ * @brief Latest function-pointer type for ::gamGpuGetAttribute.
+ */
+#define PFN_gamGpuGetAttribute PFN_gamGpuGetAttribute_v20
+
+/**
+ * @brief Function pointer for ::gamGpuGetAttribute, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it writes the value of
+ * \p attribute for \p gpu into \p *value after a successful ::gamInit, and returns ::GAM_ERROR_INVALID_VALUE when
+ * \p value is null or \p attribute is unknown.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuGetAttribute_v20)(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu);
+
+/**
+ * @def PFN_gamPhysMemRead
+ * @brief Latest function-pointer type for ::gamPhysMemRead.
+ */
+#define PFN_gamPhysMemRead PFN_gamPhysMemRead_v20
+
+/**
+ * @brief Function pointer for ::gamPhysMemRead, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
+ * physical address \p physAddr on \p gpu into \p dst after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamPhysMemRead_v20)(void* dst, GAMgpu gpu, uint64_t physAddr, size_t size);
+
+/**
+ * @def PFN_gamPhysMemWrite
+ * @brief Latest function-pointer type for ::gamPhysMemWrite.
+ */
+#define PFN_gamPhysMemWrite PFN_gamPhysMemWrite_v20
+
+/**
+ * @brief Function pointer for ::gamPhysMemWrite, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
+ * \p src into physical address \p physAddr on \p gpu after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamPhysMemWrite_v20)(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size);
+
 #ifdef __cplusplus
 }
 #endif

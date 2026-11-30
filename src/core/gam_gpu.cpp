@@ -30,6 +30,7 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_pGmmu(nullptr)
     , m_pCmdProcessor(nullptr)
 {
+    pthread_mutex_init(&m_mutex, nullptr);
 }
 
 // =====================================================================================================================
@@ -39,6 +40,7 @@ Gpu::~Gpu()
     destroyGmmu();
     destroyDeviceMemory();
     destroyTopology();
+    pthread_mutex_destroy(&m_mutex);
 }
 
 // =====================================================================================================================
@@ -172,6 +174,14 @@ int Gpu::smCount() const
 
 // =====================================================================================================================
 void Gpu::reset()
+{
+    pthread_mutex_lock(&m_mutex);
+    resetLocked();
+    pthread_mutex_unlock(&m_mutex);
+}
+
+// =====================================================================================================================
+void Gpu::resetLocked()
 {
     // TODO: Drain and free per-GPU work when the GPU model owns outstanding work.
     if (m_pCmdProcessor != nullptr)
@@ -344,6 +354,119 @@ const gmmu::Gmmu* Gpu::getGmmu() const
 gmmu::Gmmu* Gpu::getGmmu()
 {
     return const_cast<gmmu::Gmmu*>(static_cast<const Gpu*>(this)->getGmmu());
+}
+
+// =====================================================================================================================
+GAMresult Gpu::getAttribute(GAMgpuAttribute attribute, std::uint64_t* pValue) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = getAttributeLocked(attribute, pValue);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pValue) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (pValue == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
+        return result;
+    }
+
+    switch (attribute)
+    {
+    case GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE: {
+        if (m_pDeviceMemory == nullptr)
+        {
+            result = GAM_ERROR_ILLEGAL_STATE;
+            GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
+            return result;
+        }
+
+        *pValue = m_pDeviceMemory->getSize();
+        return result;
+    }
+    case GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT: {
+        *pValue = static_cast<std::uint64_t>(gmmu::kAsidCount);
+        return result;
+    }
+    }
+
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::readMemory(std::uint64_t physAddr, void* pDst, std::size_t size) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = readMemoryLocked(physAddr, pDst, size);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::readMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t size) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pDeviceMemory == nullptr)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to read device memory, result=%d", result);
+        return result;
+    }
+
+    result = m_pDeviceMemory->read(physAddr, pDst, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read device memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::writeMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = writeMemoryLocked(physAddr, pSrc, size);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::writeMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pDeviceMemory == nullptr)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to write device memory, result=%d", result);
+        return result;
+    }
+
+    result = m_pDeviceMemory->write(physAddr, pSrc, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write device memory, result=%d", result);
+        return result;
+    }
+
+    return result;
 }
 
 } // namespace core

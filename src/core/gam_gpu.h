@@ -10,6 +10,8 @@
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
  * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one device-memory
  * object, one GMMU with 16 address spaces, and one command processor. It does not model BAR MMIO or execute work.
+ * Boundary methods may be called concurrently from multiple threads. The caller must guarantee that no call is in
+ * flight on this GPU during reset or destruction.
  *
  * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
  */
@@ -24,7 +26,9 @@
 
 #include <opengam.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <pthread.h>
 
 namespace gam
 {
@@ -109,8 +113,17 @@ public:
     // Return the mutable command processor owned by this GPU, or null if none has been created.
     cp::CmdProcessor* getCmdProcessor();
 
+    // Write the value of attribute into *pValue. Takes m_mutex once.
+    GAMresult getAttribute(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
+
+    // Copy size bytes from physical address physAddr into pDst. Takes m_mutex once.
+    GAMresult readMemory(std::uint64_t physAddr, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into physical address physAddr. Takes m_mutex once.
+    GAMresult writeMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size);
+
     // Reset the command processor, GMMU translation state, and device memory, then walk owned GPCs. The object,
-    // handle, topology, device memory, command processor, and GMMU remain valid.
+    // handle, topology, device memory, command processor, and GMMU remain valid. Takes m_mutex once.
     void reset();
 
 private:
@@ -125,6 +138,21 @@ private:
 
     // Destroy the owned command processor.
     void destroyCmdProcessor();
+
+    // Write the value of attribute into *pValue. Caller holds m_mutex.
+    GAMresult getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
+
+    // Copy size bytes from physical address physAddr into pDst. Caller holds m_mutex.
+    GAMresult readMemoryLocked(std::uint64_t physAddr, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into physical address physAddr. Caller holds m_mutex.
+    GAMresult writeMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size);
+
+    // Reset owned components. Caller holds m_mutex.
+    void resetLocked();
+
+    // Serializes every boundary call on this GPU. Not recursive. Initialized in the constructor.
+    mutable pthread_mutex_t m_mutex;
 
     // Stable ordinal assigned by the registry for the lifetime of this GPU.
     int m_ordinal;
