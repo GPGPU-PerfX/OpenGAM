@@ -160,32 +160,35 @@ typedef GAMresult GAMAPI (*PFN_gamGpuReset_v10)(GAMgpu gpu);
 typedef GAMresult GAMAPI (*PFN_gamGpuGetAttribute_v20)(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu);
 
 /**
- * @def PFN_gamPhysMemRead
- * @brief Latest function-pointer type for ::gamPhysMemRead.
+ * @def PFN_gamGpuReadPhysicalMemory
+ * @brief Latest function-pointer type for ::gamGpuReadPhysicalMemory.
  */
-#define PFN_gamPhysMemRead PFN_gamPhysMemRead_v20
+#define PFN_gamGpuReadPhysicalMemory PFN_gamGpuReadPhysicalMemory_v20
 
 /**
- * @brief Function pointer for ::gamPhysMemRead, introduced in OpenGAM 0.2.
+ * @brief Function pointer for ::gamGpuReadPhysicalMemory, introduced in OpenGAM 0.2.
  *
  * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
  * physical address \p physAddr on \p gpu into \p dst after a successful ::gamInit.
  */
-typedef GAMresult GAMAPI (*PFN_gamPhysMemRead_v20)(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size);
+typedef GAMresult GAMAPI (*PFN_gamGpuReadPhysicalMemory_v20)(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size);
 
 /**
- * @def PFN_gamPhysMemWrite
- * @brief Latest function-pointer type for ::gamPhysMemWrite.
+ * @def PFN_gamGpuWritePhysicalMemory
+ * @brief Latest function-pointer type for ::gamGpuWritePhysicalMemory.
  */
-#define PFN_gamPhysMemWrite PFN_gamPhysMemWrite_v20
+#define PFN_gamGpuWritePhysicalMemory PFN_gamGpuWritePhysicalMemory_v20
 
 /**
- * @brief Function pointer for ::gamPhysMemWrite, introduced in OpenGAM 0.2.
+ * @brief Function pointer for ::gamGpuWritePhysicalMemory, introduced in OpenGAM 0.2.
  *
  * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
  * \p src into physical address \p physAddr on \p gpu after a successful ::gamInit.
  */
-typedef GAMresult GAMAPI (*PFN_gamPhysMemWrite_v20)(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size);
+typedef GAMresult GAMAPI (*PFN_gamGpuWritePhysicalMemory_v20)(GAMgpu      gpu,
+                                                              uint64_t    physAddr,
+                                                              const void* src,
+                                                              size_t      size);
 
 #ifdef __cplusplus
 }

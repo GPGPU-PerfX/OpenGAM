@@ -17,9 +17,9 @@
  * this header.
  *
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
- * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamPhysMemRead, and
- * ::gamPhysMemWrite. Additional functions will be added to this header without changing the meaning of existing
- * symbols, result codes, or version encoding. New public functions must also be added to `opengam.def`, to
+ * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory, and
+ * ::gamGpuWritePhysicalMemory. Additional functions will be added to this header without changing the meaning of
+ * existing symbols, result codes, or version encoding. New public functions must also be added to `opengam.def`, to
  * `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
@@ -438,7 +438,7 @@ GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, 
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
  */
-GAMresult GAMAPI gamPhysMemRead(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size);
+GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size);
 
 /**
  * @brief Writes bytes to device physical memory on a registered GPU.
@@ -467,7 +467,7 @@ GAMresult GAMAPI gamPhysMemRead(GAMgpu gpu, uint64_t physAddr, void* dst, size_t
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
  */
-GAMresult GAMAPI gamPhysMemWrite(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size);
+GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size);
 
 /** @} */
 

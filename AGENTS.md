@@ -271,8 +271,8 @@ The workflow:
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
   `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`,
-  `gamGpuReset`, `gamGpuGetAttribute`, `gamPhysMemRead`, and
-  `gamPhysMemWrite`.
+  `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and
+  `gamGpuWritePhysicalMemory`.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.
   It does not register a GPU.
@@ -354,9 +354,9 @@ The workflow:
     `GAM_GPU_ATTRIBUTE_MAX`), returns `GAM_ERROR_INVALID_VALUE`. On
     failure `*value` is not written.
 
-- `gamPhysMemRead(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)`
+- `gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)`
   copies `size` bytes from physical address `physAddr` into `dst`.
-  `gamPhysMemWrite(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)`
+  `gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)`
   copies `size` bytes from `src` into physical address `physAddr`. These calls
   access the device physical address space directly; they do not translate
   through the GMMU.
@@ -374,7 +374,7 @@ The workflow:
   - Physical out-of-range access does not return `GAM_ERROR_NOT_MAPPED`.
 
 - `gamGpuCreate`, `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetAttribute`,
-  `gamPhysMemRead`, and `gamPhysMemWrite` return `GAM_ERROR_NOT_INITIALIZED`
+  `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory` return `GAM_ERROR_NOT_INITIALIZED`
   or `GAM_ERROR_DEINITIALIZED` under the same conditions as `gamGpuGetCount`
   and `gamGpuGet`. An invalid handle, including handle value 0, a handle that
   was never issued, or a handle that was already destroyed, returns
@@ -487,7 +487,7 @@ The workflow:
 - The `GlobalManager` mutex serializes `gamInit`, `gamDeinit`, `gamGpuCreate`,
   `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
   access to the GPU registry, including the handle lookup used by
-  `gamGpuGetAttribute`, `gamPhysMemRead`, and `gamPhysMemWrite`.
+  `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory`.
 - The logger has its own mutex. Log callbacks must not log, because the logger
   holds its mutex around the callback.
 
@@ -502,7 +502,7 @@ The workflow:
 ### Locks
 
 - Each GPU has a non-recursive mutex, taken once at the GPU boundary on each
-  of `gamGpuGetAttribute`, `gamPhysMemRead`, `gamPhysMemWrite`, and
+  of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, and
   `gamGpuReset`. Components take no locks of their own.
 - Internal paths that already hold the GPU mutex use the `Locked` suffix, never
   `Held`. `*Locked` paths must not take the same mutex again.

@@ -194,7 +194,7 @@ extern "C" GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute 
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamPhysMemRead(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)
+extern "C" GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -224,7 +224,7 @@ extern "C" GAMresult GAMAPI gamPhysMemRead(GAMgpu gpu, uint64_t physAddr, void* 
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamPhysMemWrite(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)
+extern "C" GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 

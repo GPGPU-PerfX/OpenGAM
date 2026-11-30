@@ -68,7 +68,7 @@ TEST_F(GamDataPathConcurrencyTest, OverlappingWritesAreSerializedOnOneGpu)
     auto writeLoop = [gpu, &mismatches](const std::vector<std::uint8_t>& pattern) {
         for (int i = 0; i < kOverlapIterations; ++i)
         {
-            if (gamPhysMemWrite(gpu, 0, pattern.data(), pattern.size()) != GAM_SUCCESS)
+            if (gamGpuWritePhysicalMemory(gpu, 0, pattern.data(), pattern.size()) != GAM_SUCCESS)
             {
                 mismatches.fetch_add(1);
                 return;
@@ -82,7 +82,7 @@ TEST_F(GamDataPathConcurrencyTest, OverlappingWritesAreSerializedOnOneGpu)
         std::vector<std::uint8_t> read(kOverlapSize, 0U);
         for (int i = 0; i < kOverlapIterations; ++i)
         {
-            if (gamPhysMemRead(gpu, 0, read.data(), read.size()) != GAM_SUCCESS)
+            if (gamGpuReadPhysicalMemory(gpu, 0, read.data(), read.size()) != GAM_SUCCESS)
             {
                 mismatches.fetch_add(1);
                 return;
@@ -101,7 +101,7 @@ TEST_F(GamDataPathConcurrencyTest, OverlappingWritesAreSerializedOnOneGpu)
     EXPECT_EQ(mismatches.load(), 0);
 
     std::vector<std::uint8_t> finalRead(kOverlapSize, 0U);
-    ASSERT_EQ(gamPhysMemRead(gpu, 0, finalRead.data(), finalRead.size()), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuReadPhysicalMemory(gpu, 0, finalRead.data(), finalRead.size()), GAM_SUCCESS);
     EXPECT_TRUE(isUniform(finalRead.data(), finalRead.size(), 0xAAU) ||
                 isUniform(finalRead.data(), finalRead.size(), 0xBBU));
 
@@ -131,14 +131,14 @@ TEST_F(GamDataPathConcurrencyTest, FourGpusRunInParallelWithoutInterference)
 
             for (int n = 0; n < kParallelIterations; ++n)
             {
-                if (gamPhysMemWrite(gpus[i], physAddr, written, sizeof(written)) != GAM_SUCCESS)
+                if (gamGpuWritePhysicalMemory(gpus[i], physAddr, written, sizeof(written)) != GAM_SUCCESS)
                 {
                     failures.fetch_add(1);
                     return;
                 }
 
                 std::uint8_t read[64] = {};
-                if (gamPhysMemRead(gpus[i], physAddr, read, sizeof(read)) != GAM_SUCCESS)
+                if (gamGpuReadPhysicalMemory(gpus[i], physAddr, read, sizeof(read)) != GAM_SUCCESS)
                 {
                     failures.fetch_add(1);
                     return;
@@ -164,7 +164,7 @@ TEST_F(GamDataPathConcurrencyTest, FourGpusRunInParallelWithoutInterference)
         const std::uint8_t  pattern  = static_cast<std::uint8_t>(0x10U + i);
         const std::uint64_t physAddr = static_cast<std::uint64_t>(i) * 4096U;
         std::uint8_t        read[64] = {};
-        ASSERT_EQ(gamPhysMemRead(gpus[i], physAddr, read, sizeof(read)), GAM_SUCCESS);
+        ASSERT_EQ(gamGpuReadPhysicalMemory(gpus[i], physAddr, read, sizeof(read)), GAM_SUCCESS);
         EXPECT_TRUE(isUniform(read, sizeof(read), pattern));
         ASSERT_EQ(gamGpuDestroy(gpus[i]), GAM_SUCCESS);
     }
