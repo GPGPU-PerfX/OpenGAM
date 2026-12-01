@@ -30,7 +30,7 @@ constexpr gam::mmio::ChipIdentity kTestChipIdentity = {0x12, 0x34, 0x56, 0x78};
 // Offsets in the register space that do not name a register.
 constexpr std::uint32_t kUnimplementedOffsets[] = {
     GAM_REG_MC_BOOT_0 + 4U,
-    gam::mmio::kMcBankBase + gam::mmio::kMcBankSize - 4U,
+    gam::mmio::kChipIdentificationBankBase + gam::mmio::kChipIdentificationBankSize - 4U,
     gam::mmio::kBusBankBase,
     GAM_REG_BUS_SW_SCRATCH(0) - 4U,
     GAM_REG_BUS_SW_SCRATCH(GAM_REG_BUS_SW_SCRATCH__COUNT),

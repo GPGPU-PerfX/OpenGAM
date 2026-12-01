@@ -86,7 +86,7 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/mmio/` — internal register-space types, including `gam::mmio::RegisterFile`,
-  `gam::mmio::McBank`, and `gam::mmio::BusBank`.
+  `gam::mmio::ChipIdentificationBank`, and `gam::mmio::BusBank`.
   - Each GPU owns one register file, a 16 MiB space of 32-bit registers. It holds a fixed
     bank table sorted by base offset. A bank handles one hardware unit, receives
     bank-relative offsets, and dispatches to named registers; there is no flat backing
@@ -411,7 +411,7 @@ The workflow:
     these cases.
   - Reserved bits are ignored on write and read as 0.
   - Every effect of a write completes inside the call, under the GPU mutex.
-  - The register space has two banks: the MC bank at `0x0000`, with the
+  - The register space has two banks: the chip identification bank at `0x0000`, with the
     read-only chip identification register `GAM_REG_MC_BOOT_0` at offset 0,
     and the BUS bank at `0x1000`, with 64 read-write software scratch
     registers `GAM_REG_BUS_SW_SCRATCH(i)` at `0x1100 + 4 * i` that reset to 0.

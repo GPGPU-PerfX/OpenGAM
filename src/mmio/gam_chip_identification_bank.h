@@ -4,15 +4,15 @@
  */
 
 /**
- * @file gam_mc_bank.h
- * @brief Internal chip identification (MC) register bank.
+ * @file gam_chip_identification_bank.h
+ * @brief Internal chip identification register bank.
  *
- * A `gam::mmio::McBank` holds `GAM_REG_MC_BOOT_0`. The register is read-only. Its value is built from the chip
- * identity given when the bank is constructed and does not change on reset.
+ * A `gam::mmio::ChipIdentificationBank` holds `GAM_REG_MC_BOOT_0`. The register is read-only. Its value is built from
+ * the chip identity given when the bank is constructed and does not change on reset.
  */
 
-#ifndef OPENGAM_MMIO_GAM_MC_BANK_H
-#define OPENGAM_MMIO_GAM_MC_BANK_H
+#ifndef OPENGAM_MMIO_GAM_CHIP_IDENTIFICATION_BANK_H
+#define OPENGAM_MMIO_GAM_CHIP_IDENTIFICATION_BANK_H
 
 #include <opengam.h>
 
@@ -38,22 +38,22 @@ struct ChipIdentity
     std::uint8_t minorRevision;
 };
 
-class McBank
+class ChipIdentificationBank
 {
 public:
     // Construct the bank with GAM_REG_MC_BOOT_0 built from chipIdentity.
-    explicit McBank(const ChipIdentity& chipIdentity);
+    explicit ChipIdentificationBank(const ChipIdentity& chipIdentity);
 
     // Not copyable.
-    McBank(const McBank&) = delete;
+    ChipIdentificationBank(const ChipIdentificationBank&) = delete;
 
     // Not assignable.
-    McBank& operator=(const McBank&) = delete;
+    ChipIdentificationBank& operator=(const ChipIdentificationBank&) = delete;
 
     // Read the register at the bank-relative offset into *pValue.
     GAMresult read(std::uint32_t offset, std::uint32_t* pValue) const;
 
-    // Reject the write: every MC register is read-only.
+    // Reject the write: every chip identification register is read-only.
     GAMresult write(std::uint32_t offset, std::uint32_t value);
 
     // Leave the bank unchanged: the identification value is fixed at construction.
@@ -67,4 +67,4 @@ private:
 } // namespace mmio
 } // namespace gam
 
-#endif /* OPENGAM_MMIO_GAM_MC_BANK_H */
+#endif /* OPENGAM_MMIO_GAM_CHIP_IDENTIFICATION_BANK_H */

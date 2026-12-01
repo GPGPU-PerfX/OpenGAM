@@ -7,7 +7,7 @@
 
 add_library(mmio STATIC
     gam_bus_bank.cpp
-    gam_mc_bank.cpp
+    gam_chip_identification_bank.cpp
     gam_register_file.cpp
 )
 

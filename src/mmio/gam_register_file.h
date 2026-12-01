@@ -20,7 +20,7 @@
 #define OPENGAM_MMIO_GAM_REGISTER_FILE_H
 
 #include "gam_bus_bank.h"
-#include "gam_mc_bank.h"
+#include "gam_chip_identification_bank.h"
 #include "gam_reg_bus.h"
 #include "gam_reg_mc.h"
 
@@ -42,8 +42,8 @@ inline constexpr std::uint32_t kRegisterSize = 4U;
 // Identifies one register bank in the bank table.
 enum class BankId : std::uint32_t
 {
-    // Chip identification bank, gam::mmio::McBank.
-    Mc,
+    // Chip identification bank, gam::mmio::ChipIdentificationBank.
+    ChipIdentification,
 
     // Host bus interface bank, gam::mmio::BusBank.
     Bus
@@ -63,7 +63,7 @@ struct BankEntry
 
 // Bank table sorted by base offset. Bank ranges do not overlap.
 inline constexpr BankEntry kBanks[] = {
-    {kMcBankBase, kMcBankSize, BankId::Mc},
+    {kChipIdentificationBankBase, kChipIdentificationBankSize, BankId::ChipIdentification},
     {kBusBankBase, kBusBankSize, BankId::Bus},
 };
 
@@ -89,7 +89,7 @@ public:
     void reset();
 
 private:
-    // Construct a register file whose MC bank reports chipIdentity.
+    // Construct a register file whose chip identification bank reports chipIdentity.
     explicit RegisterFile(const ChipIdentity& chipIdentity);
 
     // Return the bank entry whose range holds offset, or null when no bank holds it.
@@ -99,7 +99,7 @@ private:
     static GAMresult checkOffset(std::uint32_t offset);
 
     // Chip identification bank.
-    McBank m_mcBank;
+    ChipIdentificationBank m_chipIdentificationBank;
 
     // Host bus interface bank.
     BusBank m_busBank;

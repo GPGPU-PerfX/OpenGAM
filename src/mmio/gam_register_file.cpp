@@ -57,7 +57,7 @@ GAMresult RegisterFile::create(RegisterFile** ppRegisterFile, const ChipIdentity
 
 // =====================================================================================================================
 RegisterFile::RegisterFile(const ChipIdentity& chipIdentity)
-    : m_mcBank(chipIdentity)
+    : m_chipIdentificationBank(chipIdentity)
     , m_busBank()
 {
 }
@@ -121,8 +121,8 @@ GAMresult RegisterFile::read(std::uint32_t offset, std::uint32_t* pValue) const
     const std::uint32_t bankOffset = offset - pEntry->base;
     switch (pEntry->bank)
     {
-    case BankId::Mc:
-        result = m_mcBank.read(bankOffset, pValue);
+    case BankId::ChipIdentification:
+        result = m_chipIdentificationBank.read(bankOffset, pValue);
         break;
     case BankId::Bus:
         result = m_busBank.read(bankOffset, pValue);
@@ -161,8 +161,8 @@ GAMresult RegisterFile::write(std::uint32_t offset, std::uint32_t value)
     const std::uint32_t bankOffset = offset - pEntry->base;
     switch (pEntry->bank)
     {
-    case BankId::Mc:
-        result = m_mcBank.write(bankOffset, value);
+    case BankId::ChipIdentification:
+        result = m_chipIdentificationBank.write(bankOffset, value);
         break;
     case BankId::Bus:
         result = m_busBank.write(bankOffset, value);
@@ -181,7 +181,7 @@ GAMresult RegisterFile::write(std::uint32_t offset, std::uint32_t value)
 // =====================================================================================================================
 void RegisterFile::reset()
 {
-    m_mcBank.reset();
+    m_chipIdentificationBank.reset();
     m_busBank.reset();
 }
 
