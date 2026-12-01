@@ -17,10 +17,12 @@
  * this header.
  *
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
- * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory, and
- * ::gamGpuWritePhysicalMemory. Additional functions will be added to this header without changing the meaning of
- * existing symbols, result codes, or version encoding. New public functions must also be added to `opengam.def`, to
- * `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
+ * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory,
+ * ::gamGpuWritePhysicalMemory, ::gamGpuReadRegister, and ::gamGpuWriteRegister. Register offsets and fields are
+ * declared in `opengam_registers.h`, which this header does not include. Additional functions will be added to this
+ * header without changing the meaning of existing symbols, result codes, or version encoding. New public functions must
+ * also be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in
+ * `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -373,8 +375,8 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  * An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already destroyed,
  * returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * This call resets command-processor, translation, and device-memory state owned by the GPU. It does not destroy the
- * GPU or change its handle.
+ * This call first restores every register to its reset value, then resets command-processor, translation, and
+ * device-memory state owned by the GPU. It does not destroy the GPU or change its handle.
  *
  * @todo Drain and free GPU-owned work through this entry point when the GPU model owns outstanding work.
  *
@@ -468,6 +470,59 @@ GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* d
  * ::GAM_ERROR_DEINITIALIZED
  */
 GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size);
+
+/**
+ * @brief Reads a 32-bit register of a registered GPU.
+ *
+ * Writes the value of the register at byte offset \p offset in the register space of \p gpu into \p *value. Offsets
+ * and fields are declared in `opengam_registers.h`. The register space is 16 MiB, offsets 0 through 0xFFFFFC. Reserved
+ * bits read as 0.
+ *
+ * A null \p value, an \p offset that is not a multiple of 4, an \p offset at or above 16 MiB, or an \p offset that
+ * does not name a register returns ::GAM_ERROR_INVALID_VALUE. On failure \p *value is not written.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param gpu Handle of the GPU to read.
+ * @param offset Byte offset of the register in the register space.
+ * @param value Returns the register value. Must be non-null.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value);
+
+/**
+ * @brief Writes a 32-bit register of a registered GPU.
+ *
+ * Writes \p value to the register at byte offset \p offset in the register space of \p gpu. Offsets and fields are
+ * declared in `opengam_registers.h`. The register space is 16 MiB, offsets 0 through 0xFFFFFC. Reserved bits of
+ * \p value are ignored. Every effect of the write completes before the call returns.
+ *
+ * An \p offset that is not a multiple of 4, an \p offset at or above 16 MiB, an \p offset that does not name a
+ * register, or an \p offset that names a read-only register returns ::GAM_ERROR_INVALID_VALUE. On failure no register
+ * changes.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param gpu Handle of the GPU to write.
+ * @param offset Byte offset of the register in the register space.
+ * @param value Value to write.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value);
 
 /** @} */
 

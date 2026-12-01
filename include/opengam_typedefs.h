@@ -190,6 +190,34 @@ typedef GAMresult GAMAPI (*PFN_gamGpuWritePhysicalMemory_v20)(GAMgpu      gpu,
                                                               const void* src,
                                                               size_t      size);
 
+/**
+ * @def PFN_gamGpuReadRegister
+ * @brief Latest function-pointer type for ::gamGpuReadRegister.
+ */
+#define PFN_gamGpuReadRegister PFN_gamGpuReadRegister_v20
+
+/**
+ * @brief Function pointer for ::gamGpuReadRegister, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it writes the 32-bit register at
+ * \p offset on \p gpu into \p *value after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuReadRegister_v20)(GAMgpu gpu, uint32_t offset, uint32_t* value);
+
+/**
+ * @def PFN_gamGpuWriteRegister
+ * @brief Latest function-pointer type for ::gamGpuWriteRegister.
+ */
+#define PFN_gamGpuWriteRegister PFN_gamGpuWriteRegister_v20
+
+/**
+ * @brief Function pointer for ::gamGpuWriteRegister, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it writes \p value to the 32-bit
+ * register at \p offset on \p gpu after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuWriteRegister_v20)(GAMgpu gpu, uint32_t offset, uint32_t value);
+
 #ifdef __cplusplus
 }
 #endif

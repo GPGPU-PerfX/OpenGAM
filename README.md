@@ -13,8 +13,11 @@ GPUs after a successful `gamInit`. `gamGpuCreate` registers a software GPU,
 `gamGpuDestroy` removes one, and `gamGpuReset` resets one GPU's state. `gamGpuCreate`
 takes `flags`, which must be 0. `GAMgpu` is an opaque handle for one physical GPU, and
 `GAM_MAX_GPUS` is 16. `gamModelGetVersion` stays callable without `gamInit` and after
-deinit. Function-pointer types for loading the library dynamically (for example with
-`dlopen`) are in [`include/opengam_typedefs.h`](include/opengam_typedefs.h). Building the
+deinit. `gamGpuReadRegister` and `gamGpuWriteRegister` access a GPU's 32-bit register
+space; register offsets and fields are in
+[`include/opengam_registers.h`](include/opengam_registers.h). Function-pointer types for
+loading the library dynamically (for example with `dlopen`) are in
+[`include/opengam_typedefs.h`](include/opengam_typedefs.h). Building the
 tree produces the shared library `libopengam.so` on Linux, or `libopengam.dylib` on macOS.
 Linux and macOS are the supported platforms.
 

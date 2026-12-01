@@ -17,3 +17,5 @@ _gamGpuReset
 _gamGpuGetAttribute
 _gamGpuReadPhysicalMemory
 _gamGpuWritePhysicalMemory
+_gamGpuReadRegister
+_gamGpuWriteRegister

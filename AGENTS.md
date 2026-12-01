@@ -18,8 +18,13 @@ This file is the working guide for changes in this repository:
   Opaque handles such as `GAMgpu` are grouped in a dedicated section of this header.
 - `include/opengam_typedefs.h` — function-pointer types (`PFN_*`) for loading those
   entry points dynamically (for example with `dlopen`).
+- `include/opengam_registers.h` — the public register reference: offsets and fields of the
+  GPU register space used with `gamGpuReadRegister` and `gamGpuWriteRegister`. It is
+  installed, and `opengam.h` does not include it. It is the single definition of each
+  caller-visible offset and field; internal bank headers derive from it.
 - `src/opengam.cpp` — the shared-library implementation of that ABI.
-- `src/util/` — internal utilities: logging, assertions, and alignment helpers.
+- `src/util/` — internal utilities: logging, assertions, alignment helpers, and
+  `high:low` register-field helpers (`gam_field.h`).
   - Built as the static library `libutil.a` (the archive name follows the platform).
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -80,6 +85,18 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+- `src/mmio/` — internal register-space types, including `gam::mmio::RegisterFile`,
+  `gam::mmio::McBank`, and `gam::mmio::BusBank`.
+  - Each GPU owns one register file, a 16 MiB space of 32-bit registers. It holds a fixed
+    bank table sorted by base offset. A bank handles one hardware unit, receives
+    bank-relative offsets, and dispatches to named registers; there is no flat backing
+    store.
+  - Each bank has a handwritten layout header (`gam_reg_mc.h`, `gam_reg_bus.h`) that
+    derives its bank-relative offsets from `include/opengam_registers.h`.
+  - Built as the static library `libmmio.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
 - Internal C++ namespaces mirror the directory layout:
   - `gam::util` in `src/util/`.
   - `gam::util::settings` in `src/util/settings/`.
@@ -90,10 +107,11 @@ This file is the working guide for changes in this repository:
   - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
   - `gam::cp` in `src/cp/`.
+  - `gam::mmio` in `src/mmio/`.
   - Test helper types use `tests::helper`, which mirrors `tests/helper/`.
     Those types are not in `gam::`.
   - Each hardware block has its own namespace and directory. The GPC, TPC, SM,
-    memory, GMMU, and command-processor namespaces stay flat; ownership is
+    memory, GMMU, command-processor, and register-space namespaces stay flat; ownership is
     expressed by object membership, not by nested namespaces.
 - `opengam.def` — the public export list on Linux (GNU version script).
 - `opengam_macos.exports` — the public export list on macOS (ld64 exported-symbols list).
@@ -116,6 +134,7 @@ This file is the working guide for changes in this repository:
   - Tests that use device-memory types include the headers under `src/memory/`.
   - Tests that use GMMU types include the headers under `src/gmmu/`.
   - Tests that use command-processor types include the headers under `src/cp/`.
+  - Tests that use register-space types include the headers under `src/mmio/`.
 - `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
 
 - `CMakeLists.txt` — builds `libopengam.so` (soname `libopengam.so.0`) on Linux, and
@@ -130,6 +149,7 @@ This file is the working guide for changes in this repository:
   - `src/memory/CMakeLists.txt` builds the internal `memory` static library.
   - `src/gmmu/CMakeLists.txt` builds the internal `gmmu` static library.
   - `src/cp/CMakeLists.txt` builds the internal `cp` static library.
+  - `src/mmio/CMakeLists.txt` builds the internal `mmio` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.
 - `run_tests.sh` — runs `build/gamUnittests` against the existing `build/` tree.
@@ -215,7 +235,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - If that binary is missing, it exits with a short message to build first.
 - Extra arguments are passed through, so `./run_tests.sh --gtest_filter=GamModelGetVersionTest.*`
   runs one module.
-- Util coverage lives in `GamUtilAlignTest`, `GamUtilLogTest`, and `GamUtilAssertTest`.
+- Util coverage lives in `GamUtilAlignTest`, `GamUtilLogTest`, `GamUtilAssertTest`, and
+  `GamUtilFieldTest`.
 - Init, GPU, settings, and topology coverage lives in `GamInitTest`, `GamGpuTest`,
   `GamGpuRegistryTest`, `GamUtilSettingsLoadTest`, `GamTopologyTest`, `GamGpuTopologyTest`,
   `GamGpuRegistryTopologyTest`, and `GamGpcTpcCreateTest`.
@@ -226,6 +247,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Command-processor coverage lives in `GamCmdProcessorTest`,
   `GamContextTest`, `GamChannelTest`, `GamCmdProcessorCreateTest`, and
   `GamGpuRegistryCmdProcessorTest`.
+- Register-space coverage lives in `GamRegisterFileTest`, `GamRegisterTest`,
+  `GamRegisterInitTest`, and `GamGpuRegistryRegisterFileTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -271,8 +294,8 @@ The workflow:
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
   `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`,
-  `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and
-  `gamGpuWritePhysicalMemory`.
+  `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`,
+  `gamGpuWritePhysicalMemory`, `gamGpuReadRegister`, and `gamGpuWriteRegister`.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.
   It does not register a GPU.
@@ -304,8 +327,8 @@ The workflow:
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
   free slot, builds its GPC, TPC, and SM tree from process settings, creates
   device memory from the process `DeviceMemorySize` setting, creates a GMMU
-  with 16 internal address spaces, creates a command processor, and writes
-  its handle. This is the only way to register a GPU.
+  with 16 internal address spaces, creates a command processor, creates a
+  register file, and writes its handle. This is the only way to register a GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
     written, no GPU is registered, and no handle is consumed.
@@ -314,19 +337,20 @@ The workflow:
   - Destroying every GPU is allowed; the library stays initialized and the
     count may be 0.
 
-- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its command
-  processor, its GMMU, its device memory, and its GPC, TPC, and SM tree. The
+- `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its register
+  file, its command processor, its GMMU, its device memory, and its GPC, TPC, and SM tree. The
   handle becomes invalid. Handle value 0, a handle that was never issued, or
   a handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This
   does not deinitialize the library.
 
-- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first resets the
-  command processor, which destroys all channels and contexts and releases
-  ASID assignments, then clears the GMMU TLB and programmed page-table roots,
-  then resets device memory (releases touched pages), and then walks the GPC,
-  TPC, and SM tree, calling `reset()` on each node. It does not destroy or
-  rebuild the tree, the device memory, the command processor, the GMMU, or
-  the 16 address-space objects, and it does not change the device-memory size
+- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first restores every
+  register to its reset value, then resets the command processor, which
+  destroys all channels and contexts and releases ASID assignments, then
+  clears the GMMU TLB and programmed page-table roots, then resets device
+  memory (releases touched pages), and then walks the GPC, TPC, and SM tree,
+  calling `reset()` on each node. It does not destroy or rebuild the tree, the
+  device memory, the command processor, the GMMU, the register file, or the
+  16 address-space objects, and it does not change the device-memory size
   or topology counts. The object and handle remain valid. Handle value 0, a
   handle that was never issued, or a handle that was already destroyed
   returns `GAM_ERROR_INVALID_HANDLE`.
@@ -373,8 +397,34 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE` regardless of `size`.
   - Physical out-of-range access does not return `GAM_ERROR_NOT_MAPPED`.
 
+- `gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value)` writes the
+  32-bit register at byte offset `offset` into `*value`.
+  `gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value)` writes
+  `value` to that register. Offsets and fields are declared in
+  `include/opengam_registers.h`.
+  - The register space of each GPU is 16 MiB, offsets 0 through `0xFFFFFC`. The
+    size is an internal constant, not a GPU attribute.
+  - A null `value`, an offset that is not a multiple of 4, an offset at or
+    above 16 MiB, an offset that does not name a register, or a write to a
+    read-only register returns `GAM_ERROR_INVALID_VALUE`. On failure `*value`
+    is not written and no register changes. No other result code is used for
+    these cases.
+  - Reserved bits are ignored on write and read as 0.
+  - Every effect of a write completes inside the call, under the GPU mutex.
+  - The register space has two banks: the MC bank at `0x0000`, with the
+    read-only chip identification register `GAM_REG_MC_BOOT_0` at offset 0,
+    and the BUS bank at `0x1000`, with 64 read-write software scratch
+    registers `GAM_REG_BUS_SW_SCRATCH(i)` at `0x1100 + 4 * i` that reset to 0.
+  - `GAM_REG_MC_BOOT_0` fields are architecture (31:24), implementation
+    (23:16), major revision (15:8), and minor revision (7:0). The value is
+    fixed when the GPU is created and is not changed by reset.
+  - Offsets are OpenGAM's own and are not the register layout of another GPU.
+    New registers are added without changing the offset or the fields of an
+    existing register.
+
 - `gamGpuCreate`, `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetAttribute`,
-  `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory` return `GAM_ERROR_NOT_INITIALIZED`
+  `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, `gamGpuReadRegister`,
+  and `gamGpuWriteRegister` return `GAM_ERROR_NOT_INITIALIZED`
   or `GAM_ERROR_DEINITIALIZED` under the same conditions as `gamGpuGetCount`
   and `gamGpuGet`. An invalid handle, including handle value 0, a handle that
   was never issued, or a handle that was already destroyed, returns
@@ -417,7 +467,7 @@ The workflow:
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
 - `gamGpuCreate` also creates one device-memory object, one GMMU under the
-  GPU, and one command processor. The GMMU is a page-table walker and owns 16
+  GPU, one command processor, and one register file. The GMMU is a page-table walker and owns 16
   internal address spaces, ASIDs 0 through 15. All 16 are equivalent walked
   spaces. Each GMMU also owns one shared ASID-tagged TLB. The TLB is tagged
   by `(ASID, virtual page)`. It has 8 sets and 4 ways. The set index is
@@ -469,16 +519,19 @@ The workflow:
     (PDE) or of the translated leaf page (PTE).
 - The number of page-table pages is limited only by the GPU's device-memory
   capacity. That capacity is not declared in `include/opengam.h`.
-- `gamGpuDestroy` and `gamDeinit` destroy the tree, the command processor,
-  the GMMU, and the device memory with the GPU.
-- `gamGpuReset` first calls `reset()` on the command processor, then on the
-  GMMU, then on device memory, and then on each GPC, TPC, and SM. The
+- `gamGpuDestroy` and `gamDeinit` destroy the register file, the tree, the
+  command processor, the GMMU, and the device memory with the GPU.
+- `gamGpuReset` first calls `reset()` on the register file, then on the
+  command processor, then on the GMMU, then on device memory, and then on each GPC, TPC, and SM. The
   command-processor reset destroys all channels and contexts, releases ASID
   assignments, and invalidates each released ASID in the TLB. The GMMU reset
   clears the TLB and programmed page-table roots. The device-memory reset
   releases touched pages. Reset does not destroy or rebuild the tree, the
-  device memory, the command processor, the GMMU, or the 16 address-space
-  objects, and it does not change the device-memory size or topology counts.
+  device memory, the command processor, the GMMU, the register file, or the
+  16 address-space objects, and it does not change the device-memory size or
+  topology counts.
+- The register file is created after the command processor, because register
+  banks control the other units, and is reset before them.
 
 ## Calling contract
 
@@ -487,7 +540,8 @@ The workflow:
 - The `GlobalManager` mutex serializes `gamInit`, `gamDeinit`, `gamGpuCreate`,
   `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
   access to the GPU registry, including the handle lookup used by
-  `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory`.
+  `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`,
+  `gamGpuReadRegister`, and `gamGpuWriteRegister`.
 - The logger has its own mutex. Log callbacks must not log, because the logger
   holds its mutex around the callback.
 
@@ -502,8 +556,9 @@ The workflow:
 ### Locks
 
 - Each GPU has a non-recursive mutex, taken once at the GPU boundary on each
-  of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, and
-  `gamGpuReset`. Components take no locks of their own.
+  of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`,
+  `gamGpuReadRegister`, `gamGpuWriteRegister`, and `gamGpuReset`. Components take no
+  locks of their own.
 - Internal paths that already hold the GPU mutex use the `Locked` suffix, never
   `Held`. `*Locked` paths must not take the same mutex again.
 - Lock order is the `GlobalManager` mutex, then the per-GPU mutex, then the
@@ -518,7 +573,8 @@ The workflow:
 
 ### Components
 
-- `Gmmu`, `Tlb`, `DeviceMemory`, and `CmdProcessor` take no locks. They rely on
+- `Gmmu`, `Tlb`, `DeviceMemory`, `CmdProcessor`, and `RegisterFile` and its
+  banks take no locks. They rely on
   the caller and on the GPU that owns them for serialization.
 - OpenGAM does not share one GPU across processes.
 
