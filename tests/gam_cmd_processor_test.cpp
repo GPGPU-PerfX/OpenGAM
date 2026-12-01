@@ -182,7 +182,7 @@ class GamCmdProcessorTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
@@ -190,7 +190,7 @@ protected:
 
     void TearDown() override
     {
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
     }
 

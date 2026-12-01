@@ -4,16 +4,16 @@ OpenGAM (Open-Source GPU Architecture Model) is an open-source GPU architecture 
 licensed under the Apache License 2.0.
 
 The public C API is declared in [`include/opengam.h`](include/opengam.h). The exported entry
-points are `gamInit`, `gamDeinit`, `gamModelGetVersion`, `gamGpuGetCount`, `gamGpuGet`,
+points are `gamInit`, `gamFini`, `gamModelGetVersion`, `gamGpuGetCount`, `gamGpuGet`,
 `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset`. `gamInit(int flags)` loads process
 settings and applies the log destination; it does not register a GPU. `flags` must be 0,
-and a second successful call does not reload settings or create a GPU. `gamDeinit` tears
+and a second successful call does not reload settings or create a GPU. `gamFini` tears
 that state down and is idempotent. `gamGpuGetCount` and `gamGpuGet` enumerate physical
 GPUs after a successful `gamInit`. `gamGpuCreate` registers a software GPU,
 `gamGpuDestroy` removes one, and `gamGpuReset` resets one GPU's state. `gamGpuCreate`
 takes `flags`, which must be 0. `GAMgpu` is an opaque handle for one physical GPU, and
 `GAM_MAX_GPUS` is 16. `gamModelGetVersion` stays callable without `gamInit` and after
-deinit. Function-pointer types for loading the library dynamically (for example with
+`gamFini`. Function-pointer types for loading the library dynamically (for example with
 `dlopen`) are in [`include/opengam_typedefs.h`](include/opengam_typedefs.h). Building the
 tree produces the shared library `libopengam.so` on Linux, or `libopengam.dylib` on macOS.
 Linux and macOS are the supported platforms.

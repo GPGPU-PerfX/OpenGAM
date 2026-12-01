@@ -20,11 +20,11 @@ namespace
 GlobalManager* g_pGlobalManager = nullptr;
 
 // =====================================================================================================================
-void deinitAtExit()
+void finiAtExit()
 {
     if (g_pGlobalManager != nullptr)
     {
-        g_pGlobalManager->deinit();
+        g_pGlobalManager->fini();
     }
 }
 
@@ -32,11 +32,11 @@ void deinitAtExit()
 #if defined(__GNUC__)
 __attribute__((destructor))
 #endif
-void deinitAtUnload()
+void finiAtUnload()
 {
     if (g_pGlobalManager != nullptr)
     {
-        g_pGlobalManager->deinit();
+        g_pGlobalManager->fini();
     }
 }
 
@@ -64,7 +64,7 @@ GlobalManager::GlobalManager()
 // =====================================================================================================================
 GlobalManager::~GlobalManager()
 {
-    deinit();
+    fini();
     g_pGlobalManager = nullptr;
 }
 
@@ -89,7 +89,7 @@ GAMresult GlobalManager::init()
 
     if (!m_atexitRegistered)
     {
-        if (std::atexit(deinitAtExit) != 0)
+        if (std::atexit(finiAtExit) != 0)
         {
             // Roll back first so the error is reported through the default log destination.
             util::resetLogDestination();
@@ -109,7 +109,7 @@ GAMresult GlobalManager::init()
 }
 
 // =====================================================================================================================
-void GlobalManager::deinit()
+void GlobalManager::fini()
 {
     pthread_mutex_lock(&m_mutex);
     if (m_initStatus != InitStatus::Initialized)
@@ -124,7 +124,7 @@ void GlobalManager::deinit()
     std::memset(&m_settings, 0, sizeof(m_settings));
     util::resetLogDestination();
 
-    m_initStatus = InitStatus::Deinitialized;
+    m_initStatus = InitStatus::Finalized;
     pthread_mutex_unlock(&m_mutex);
 }
 
@@ -351,7 +351,7 @@ GAMresult GlobalManager::checkInitializedLocked() const
     case InitStatus::Initialized: {
         return result;
     }
-    case InitStatus::Deinitialized: {
+    case InitStatus::Finalized: {
         result = GAM_ERROR_DEINITIALIZED;
         break;
     }

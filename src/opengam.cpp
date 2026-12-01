@@ -52,11 +52,11 @@ extern "C" GAMresult GAMAPI gamInit(int flags)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamDeinit(void)
+extern "C" GAMresult GAMAPI gamFini(void)
 {
     GAMresult result = GAM_SUCCESS;
 
-    gam::core::GlobalManager::getInstance().deinit();
+    gam::core::GlobalManager::getInstance().fini();
     return result;
 }
 

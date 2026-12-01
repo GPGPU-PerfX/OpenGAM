@@ -8,7 +8,7 @@
 
 _gamModelGetVersion
 _gamInit
-_gamDeinit
+_gamFini
 _gamGpuGetCount
 _gamGpuGet
 _gamGpuCreate

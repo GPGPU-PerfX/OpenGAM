@@ -7,7 +7,7 @@
  * @file gam_global_manager.h
  * @brief Internal process singleton that owns OpenGAM initialization and teardown.
  *
- * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
+ * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::fini, which
  * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
  * call is a no-op. The manager owns the process `GpuRegistry`. GPUs are created only through `gamGpuCreate`.
  */
@@ -37,7 +37,7 @@ public:
     GAMresult init();
 
     // Tear down registered GPUs, settings, and logging. Safe to call when uninitialized.
-    void deinit();
+    void fini();
 
     // Copy the settings from the last successful init into pSettings.
     bool tryGetSettings(util::settings::Settings* pSettings) const;
@@ -68,7 +68,7 @@ private:
     {
         NotInitialized = 0,
         Initialized,
-        Deinitialized
+        Finalized
     };
 
     // Construct an uninitialized manager and initialize the mutex.
@@ -86,7 +86,7 @@ private:
     // Return GAM_SUCCESS when initialized; otherwise log once and return the matching error. Caller holds m_mutex.
     GAMresult checkInitializedLocked() const;
 
-    // Serializes init, deinit, and settings snapshots.
+    // Serializes init, fini, and settings snapshots.
     mutable pthread_mutex_t m_mutex;
 
     // Current library initialization state.

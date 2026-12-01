@@ -93,7 +93,7 @@ class GamTopologyTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         m_cfg = m_dir + "opengam-topology-settings.cfg";
@@ -103,7 +103,7 @@ protected:
 
     void TearDown() override
     {
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
         std::remove(m_cfg.c_str());
     }

@@ -75,7 +75,7 @@ protected:
     void SetUp() override
     {
         ::testing::FLAGS_gtest_death_test_style = "threadsafe";
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         std::remove((m_dir + "gamModelSettings.cfg").c_str());
@@ -86,7 +86,7 @@ protected:
     void TearDown() override
     {
         gam::util::unregisterLogCallback();
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
         std::remove((m_dir + "gamModelSettings.cfg").c_str());
     }

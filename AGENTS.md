@@ -269,7 +269,7 @@ The workflow:
   - `GAM_ERROR_ILLEGAL_STATE` is 401.
   - `GAM_ERROR_UNKNOWN` is 999.
 
-- The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
+- The published entry points are `gamInit`, `gamFini`, `gamModelGetVersion`,
   `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`,
   `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and
   `gamGpuWritePhysicalMemory`.
@@ -279,13 +279,13 @@ The workflow:
   - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE`.
   - The call is idempotent: a second successful call does not reload settings or
     create a GPU.
-  - After `gamDeinit`, `gamInit(0)` may be called again.
+  - After `gamFini`, `gamInit(0)` may be called again.
 
-- `gamDeinit(void)` destroys any remaining registered GPUs and tears down
+- `gamFini(void)` destroys any remaining registered GPUs and tears down
   settings and logging.
-  - The call is idempotent: uninitialized or already deinitialized returns
+  - The call is idempotent: uninitialized or already finalized returns
     `GAM_SUCCESS`.
-  - After deinit, APIs that require init return `GAM_ERROR_DEINITIALIZED`.
+  - After `gamFini`, APIs that require init return `GAM_ERROR_DEINITIALIZED`.
 
 - `GAMgpu` is an opaque integer handle for one physical GPU (one PCIe function).
   Do not assume the value equals an ordinal or any other visible index. Opaque
@@ -318,7 +318,7 @@ The workflow:
   processor, its GMMU, its device memory, and its GPC, TPC, and SM tree. The
   handle becomes invalid. Handle value 0, a handle that was never issued, or
   a handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This
-  does not deinitialize the library.
+  does not finalize the library.
 
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first resets the
   command processor, which destroys all channels and contexts and releases
@@ -335,7 +335,7 @@ The workflow:
   are cleared by reset. A valid handle currently returns `GAM_SUCCESS`.
   TODO: Drain and free GPU-owned work through this entry point when the GPU
   model owns outstanding work. This call is not a substitute for
-  `gamGpuDestroy` or `gamDeinit`.
+  `gamGpuDestroy` or `gamFini`.
 
 - `gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu)`
   writes a read-only hardware attribute of that GPU into `*value`. Attribute
@@ -380,7 +380,7 @@ The workflow:
   was never issued, or a handle that was already destroyed, returns
   `GAM_ERROR_INVALID_HANDLE`.
 
-- `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
+- `gamModelGetVersion` stays callable without `gamInit` and after `gamFini`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
 - The current model version is 0.2, which is 20.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.
@@ -469,7 +469,7 @@ The workflow:
     (PDE) or of the translated leaf page (PTE).
 - The number of page-table pages is limited only by the GPU's device-memory
   capacity. That capacity is not declared in `include/opengam.h`.
-- `gamGpuDestroy` and `gamDeinit` destroy the tree, the command processor,
+- `gamGpuDestroy` and `gamFini` destroy the tree, the command processor,
   the GMMU, and the device memory with the GPU.
 - `gamGpuReset` first calls `reset()` on the command processor, then on the
   GMMU, then on device memory, and then on each GPC, TPC, and SM. The
@@ -484,7 +484,7 @@ The workflow:
 
 ### Process-wide serialization
 
-- The `GlobalManager` mutex serializes `gamInit`, `gamDeinit`, `gamGpuCreate`,
+- The `GlobalManager` mutex serializes `gamInit`, `gamFini`, `gamGpuCreate`,
   `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
   access to the GPU registry, including the handle lookup used by
   `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory`.
@@ -495,7 +495,7 @@ The workflow:
 
 - The caller guarantees that no other call is in flight on a GPU while that GPU
   is destroyed or reset, and that no call is in flight on any GPU during
-  `gamDeinit`.
+  `gamFini`.
 - Under that guarantee, a GPU resolved from its handle stays valid for the
   duration of the caller's use. OpenGAM does not reference-count GPU objects.
 
@@ -510,7 +510,7 @@ The workflow:
   logger mutex. Data-path entry points release the `GlobalManager` mutex
   before taking the per-GPU mutex. Only `gamGpuReset` holds the
   `GlobalManager` mutex when it takes the per-GPU mutex. `gamGpuDestroy` and
-  `gamDeinit` do not take the per-GPU mutex.
+  `gamFini` do not take the per-GPU mutex.
 - No path takes the `GlobalManager` mutex while holding a per-GPU mutex. No
   path holds two per-GPU mutexes at once.
 - The logger mutex is a leaf: a holder must not take another lock, and a log

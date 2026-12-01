@@ -31,7 +31,7 @@ protected:
 
     void TearDown() override
     {
-        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        EXPECT_EQ(gamFini(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
     }
 
@@ -82,9 +82,9 @@ TEST_F(GamGpuAttributeTest, InvalidHandleDoesNotWriteValue)
     EXPECT_EQ(value, kSentinel);
 }
 
-TEST_F(GamGpuAttributeTest, AfterDeinitReturnsDeinitializedAndDoesNotWriteValue)
+TEST_F(GamGpuAttributeTest, AfterFiniReturnsDeinitializedAndDoesNotWriteValue)
 {
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
 
     std::uint64_t value = kSentinel;
     EXPECT_EQ(gamGpuGetAttribute(&value, GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE, m_gpu), GAM_ERROR_DEINITIALIZED);

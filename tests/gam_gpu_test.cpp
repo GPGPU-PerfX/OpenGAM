@@ -75,7 +75,7 @@ protected:
     void SetUp() override
     {
         ::testing::FLAGS_gtest_death_test_style = "threadsafe";
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
@@ -84,7 +84,7 @@ protected:
     void TearDown() override
     {
         gam::util::unregisterLogCallback();
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
     }
 
@@ -725,13 +725,13 @@ TEST_F(GamGpuTest, ApisWithoutInitReturnNotInitialized)
         "");
 }
 
-TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
+TEST_F(GamGpuTest, ApisAfterFiniReturnDeinitialized)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu oldGpu = -1;
     ASSERT_EQ(gamGpuCreate(&oldGpu, 0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
 
     int count = -1;
     EXPECT_EQ(gamGpuGetCount(&count), GAM_ERROR_DEINITIALIZED);
@@ -748,10 +748,10 @@ TEST_F(GamGpuTest, ApisAfterDeinitReturnDeinitialized)
     EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_DEINITIALIZED);
 }
 
-TEST_F(GamGpuTest, ApisAfterDeinitLogEachLayerInDebugBuilds)
+TEST_F(GamGpuTest, ApisAfterFiniLogEachLayerInDebugBuilds)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
 
     ErrorCapture capture;
     gam::util::registerLogCallback(captureErrors, &capture);
@@ -814,26 +814,26 @@ TEST_F(GamGpuTest, ApisAfterDeinitLogEachLayerInDebugBuilds)
 #endif
 }
 
-TEST_F(GamGpuTest, DeinitIsIdempotent)
+TEST_F(GamGpuTest, FiniIsIdempotent)
 {
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamFini(), GAM_SUCCESS);
+    EXPECT_EQ(gamFini(), GAM_SUCCESS);
 
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamFini(), GAM_SUCCESS);
+    EXPECT_EQ(gamFini(), GAM_SUCCESS);
 
     int count = -1;
     EXPECT_EQ(gamGpuGetCount(&count), GAM_ERROR_DEINITIALIZED);
 }
 
-TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
+TEST_F(GamGpuTest, ReinitAfterFiniIssuesANewHandle)
 {
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
 
     GAMgpu oldGpu = -1;
     ASSERT_EQ(gamGpuCreate(&oldGpu, 0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
 
     EXPECT_EQ(gamGpuDestroy(oldGpu), GAM_ERROR_DEINITIALIZED);
     EXPECT_EQ(gamGpuReset(oldGpu), GAM_ERROR_DEINITIALIZED);
@@ -853,29 +853,29 @@ TEST_F(GamGpuTest, ReinitAfterDeinitIssuesANewHandle)
     EXPECT_EQ(gamGpuDestroy(newGpu), GAM_SUCCESS);
 }
 
-TEST_F(GamGpuTest, GetVersionWorksWithoutInitAndAfterDeinit)
+TEST_F(GamGpuTest, GetVersionWorksWithoutInitAndAfterFini)
 {
     int version = -1;
     ASSERT_EQ(gamModelGetVersion(&version), GAM_SUCCESS);
     EXPECT_EQ(version, GAM_MODEL_VERSION);
 
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
 
     version = -1;
     ASSERT_EQ(gamModelGetVersion(&version), GAM_SUCCESS);
     EXPECT_EQ(version, GAM_MODEL_VERSION);
 }
 
-TEST_F(GamGpuTest, DeinitSuccessLogsNoError)
+TEST_F(GamGpuTest, FiniSuccessLogsNoError)
 {
     ErrorCapture capture;
     gam::util::registerLogCallback(captureErrors, &capture);
 
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamFini(), GAM_SUCCESS);
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamFini(), GAM_SUCCESS);
+    EXPECT_EQ(gamFini(), GAM_SUCCESS);
     EXPECT_EQ(capture.errorCount, 0);
 }
 

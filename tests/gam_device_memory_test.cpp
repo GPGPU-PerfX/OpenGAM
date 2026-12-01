@@ -163,7 +163,7 @@ class GamGpuDeviceMemoryTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
@@ -171,7 +171,7 @@ protected:
 
     void TearDown() override
     {
-        gam::core::GlobalManager::getInstance().deinit();
+        gam::core::GlobalManager::getInstance().fini();
         unsetOpenGamEnv();
     }
 
@@ -258,7 +258,7 @@ TEST_F(GamGpuDeviceMemoryTest, DefaultMinAndInvalidSettings)
     ASSERT_NE(pDefault, nullptr);
     ASSERT_NE(pDefault->getDeviceMemory(), nullptr);
     EXPECT_EQ(pDefault->getDeviceMemory()->getSize(), gam::util::settings::kDefaultDeviceMemorySize);
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
 
     ASSERT_EQ(::setenv("OPENGAM_DEVICE_MEMORY_SIZE", "268435457", 1), 0);
     ASSERT_EQ(gamInit(0), GAM_SUCCESS);
@@ -268,7 +268,7 @@ TEST_F(GamGpuDeviceMemoryTest, DefaultMinAndInvalidSettings)
     ASSERT_NE(pInvalid, nullptr);
     ASSERT_NE(pInvalid->getDeviceMemory(), nullptr);
     EXPECT_EQ(pInvalid->getDeviceMemory()->getSize(), gam::util::settings::kDefaultDeviceMemorySize);
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
     unsetOpenGamEnv();
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
 

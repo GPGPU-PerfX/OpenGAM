@@ -31,7 +31,7 @@ protected:
 
     void TearDown() override
     {
-        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        EXPECT_EQ(gamFini(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
     }
 
@@ -159,9 +159,9 @@ TEST_F(GamPhysMemTest, InvalidHandleDoesNotAccessMemory)
     EXPECT_EQ(gamGpuWritePhysicalMemory(destroyed, 0, &src, 1), GAM_ERROR_INVALID_HANDLE);
 }
 
-TEST_F(GamPhysMemTest, AfterDeinitReturnsDeinitializedAndDoesNotWriteDestination)
+TEST_F(GamPhysMemTest, AfterFiniReturnsDeinitializedAndDoesNotWriteDestination)
 {
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamFini(), GAM_SUCCESS);
 
     std::uint8_t       dst = kSentinelByte;
     const std::uint8_t src = 0x11U;
