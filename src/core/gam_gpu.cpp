@@ -9,6 +9,8 @@
 #include "gam_log.h"
 #include "gam_settings.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <new>
 
 namespace gam
@@ -441,6 +443,303 @@ GAMresult Gpu::writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSr
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write device memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::readMemory(int asid, std::uint64_t virtAddr, void* pDst, std::size_t size) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = readMemoryLocked(asid, virtAddr, pDst, size);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::writeMemory(int asid, std::uint64_t virtAddr, const void* pSrc, std::size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = writeMemoryLocked(asid, virtAddr, pSrc, size);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::setPageTableRoot(int asid, std::uint64_t rootPhysAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = setPageTableRootLocked(asid, rootPhysAddr);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = translateLocked(asid, virtAddr, pPhysAddr);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::invalidateAsid(int asid)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = invalidateAsidLocked(asid);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::invalidatePage(int asid, std::uint64_t virtAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = invalidatePageLocked(asid, virtAddr);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::translateRangeLocked(int            asid,
+                                    std::uint64_t  virtAddr,
+                                    std::size_t    size,
+                                    std::uint64_t* pPhysAddrs,
+                                    std::uint64_t  pageCount) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu != nullptr);
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(pPhysAddrs != nullptr);
+
+    const std::uint64_t memSize      = m_pDeviceMemory->getSize();
+    std::uint64_t       pageVirtAddr = virtAddr & ~(gmmu::kPageSize - 1U);
+    std::uint64_t       offset       = virtAddr & (gmmu::kPageSize - 1U);
+    std::uint64_t       remaining    = static_cast<std::uint64_t>(size);
+    for (std::uint64_t page = 0; page < pageCount; ++page)
+    {
+        const std::uint64_t chunkSize    = std::min(gmmu::kPageSize - offset, remaining);
+        std::uint64_t       pagePhysAddr = 0;
+        result                           = m_pGmmu->translate(asid, pageVirtAddr, &pagePhysAddr);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
+            return result;
+        }
+
+        // Translation does not range check the leaf page, so check this page's part of the access. The leaf page is
+        // page aligned and offset is below kPageSize, so physAddr does not overflow.
+        const std::uint64_t physAddr = pagePhysAddr + offset;
+        if ((physAddr > memSize) || (chunkSize > (memSize - physAddr)))
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
+            return result;
+        }
+
+        pPhysAddrs[page] = physAddr;
+        pageVirtAddr += gmmu::kPageSize;
+        remaining -= chunkSize;
+        offset = 0;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::readMemoryLocked(int asid, std::uint64_t virtAddr, void* pDst, std::size_t size) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(pDst != nullptr);
+    if (size == 0U)
+    {
+        return result;
+    }
+
+    const std::uint64_t offset = virtAddr & (gmmu::kPageSize - 1U);
+    const std::uint64_t pageCount =
+        (offset + static_cast<std::uint64_t>(size) + gmmu::kPageSize - 1U) / gmmu::kPageSize;
+    std::uint64_t  inlinePhysAddrs[kInlineTranslatedPageCount];
+    std::uint64_t* pPhysAddrs = inlinePhysAddrs;
+    if (pageCount > kInlineTranslatedPageCount)
+    {
+        pPhysAddrs = new (std::nothrow) std::uint64_t[pageCount];
+        if (pPhysAddrs == nullptr)
+        {
+            result = GAM_ERROR_OUT_OF_MEMORY;
+            GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+            return result;
+        }
+    }
+
+    // Translate every page before copying, so a failed translation leaves pDst unchanged.
+    result = translateRangeLocked(asid, virtAddr, size, pPhysAddrs, pageCount);
+    if (result == GAM_SUCCESS)
+    {
+        std::uint8_t* pBytes     = static_cast<std::uint8_t*>(pDst);
+        std::uint64_t pageOffset = offset;
+        std::uint64_t remaining  = static_cast<std::uint64_t>(size);
+        for (std::uint64_t page = 0; (page < pageCount) && (result == GAM_SUCCESS); ++page)
+        {
+            const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
+            result = m_pDeviceMemory->read(pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
+            pBytes += chunkSize;
+            remaining -= chunkSize;
+            pageOffset = 0;
+        }
+    }
+
+    if (pPhysAddrs != inlinePhysAddrs)
+    {
+        delete[] pPhysAddrs;
+    }
+
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::writeMemoryLocked(int asid, std::uint64_t virtAddr, const void* pSrc, std::size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(pSrc != nullptr);
+    if (size == 0U)
+    {
+        return result;
+    }
+
+    const std::uint64_t offset = virtAddr & (gmmu::kPageSize - 1U);
+    const std::uint64_t pageCount =
+        (offset + static_cast<std::uint64_t>(size) + gmmu::kPageSize - 1U) / gmmu::kPageSize;
+    std::uint64_t  inlinePhysAddrs[kInlineTranslatedPageCount];
+    std::uint64_t* pPhysAddrs = inlinePhysAddrs;
+    if (pageCount > kInlineTranslatedPageCount)
+    {
+        pPhysAddrs = new (std::nothrow) std::uint64_t[pageCount];
+        if (pPhysAddrs == nullptr)
+        {
+            result = GAM_ERROR_OUT_OF_MEMORY;
+            GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+            return result;
+        }
+    }
+
+    // Translate every page before writing, so a failed translation leaves device memory unchanged. The stored
+    // translations are used for the copy, so bytes written here that overwrite page-table entries do not change where
+    // the rest of this access goes.
+    result = translateRangeLocked(asid, virtAddr, size, pPhysAddrs, pageCount);
+    if (result == GAM_SUCCESS)
+    {
+        const std::uint8_t* pBytes     = static_cast<const std::uint8_t*>(pSrc);
+        std::uint64_t       pageOffset = offset;
+        std::uint64_t       remaining  = static_cast<std::uint64_t>(size);
+        for (std::uint64_t page = 0; (page < pageCount) && (result == GAM_SUCCESS); ++page)
+        {
+            const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
+            result = m_pDeviceMemory->write(pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
+            pBytes += chunkSize;
+            remaining -= chunkSize;
+            pageOffset = 0;
+        }
+    }
+
+    if (pPhysAddrs != inlinePhysAddrs)
+    {
+        delete[] pPhysAddrs;
+    }
+
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::setPageTableRootLocked(int asid, std::uint64_t rootPhysAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu != nullptr);
+    result = m_pGmmu->setPageTableRoot(asid, rootPhysAddr);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::translateLocked(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu != nullptr);
+    result = m_pGmmu->translate(asid, virtAddr, pPhysAddr);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::invalidateAsidLocked(int asid)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu != nullptr);
+    result = m_pGmmu->invalidateAsid(asid);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to invalidate address space, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::invalidatePageLocked(int asid, std::uint64_t virtAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu != nullptr);
+    result = m_pGmmu->invalidatePage(asid, virtAddr);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to invalidate page, result=%d", result);
         return result;
     }
 

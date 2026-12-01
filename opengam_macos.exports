@@ -17,3 +17,9 @@ _gamGpuReset
 _gamGpuGetAttribute
 _gamGpuReadPhysicalMemory
 _gamGpuWritePhysicalMemory
+_gamGpuReadMemory
+_gamGpuWriteMemory
+_gamMmuSetPageTableRoot
+_gamMmuTranslate
+_gamMmuInvalidateAsid
+_gamMmuInvalidatePage

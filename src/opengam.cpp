@@ -9,7 +9,33 @@
 #include <opengam.h>
 
 #include "gam_global_manager.h"
+#include "gam_gmmu.h"
 #include "gam_log.h"
+#include "gam_page_table.h"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace
+{
+
+// =====================================================================================================================
+// Return true if asid names one of the GMMU address-space slots.
+bool isAsidInRange(int asid)
+{
+    return (asid >= 0) && (asid < gam::gmmu::kAsidCount);
+}
+
+// =====================================================================================================================
+// Return true if [virtAddr, virtAddr + size) lies in the implemented virtual-address range. A zero size requires only
+// that virtAddr is in range. The check does not compute virtAddr + size.
+bool isVirtualRangeInRange(std::uint64_t virtAddr, std::size_t size)
+{
+    const std::uint64_t limit = gam::gmmu::kVirtualAddressMask + 1U;
+    return gam::gmmu::isVirtualAddressInRange(virtAddr) && (static_cast<std::uint64_t>(size) <= (limit - virtAddr));
+}
+
+} // namespace
 
 // =====================================================================================================================
 extern "C" GAMresult GAMAPI gamModelGetVersion(int* version)
@@ -247,6 +273,186 @@ extern "C" GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physA
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write physical device memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, int asid, uint64_t virtAddr, void* dst, size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((dst == nullptr) || (!isAsidInRange(asid)) || (!isVirtualRangeInRange(virtAddr, size)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->readMemory(asid, virtAddr, dst, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuWriteMemory(GAMgpu gpu, int asid, uint64_t virtAddr, const void* src, size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((src == nullptr) || (!isAsidInRange(asid)) || (!isVirtualRangeInRange(virtAddr, size)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->writeMemory(asid, virtAddr, src, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamMmuSetPageTableRoot(GAMgpu gpu, int asid, uint64_t rootPhysAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((!isAsidInRange(asid)) || (!gam::gmmu::isPageAligned(rootPhysAddr)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->setPageTableRoot(asid, rootPhysAddr);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamMmuTranslate(uint64_t* physAddr, GAMgpu gpu, int asid, uint64_t virtAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((physAddr == nullptr) || (!isAsidInRange(asid)) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->translate(asid, virtAddr, physAddr);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamMmuInvalidateAsid(GAMgpu gpu, int asid)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (!isAsidInRange(asid))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to invalidate address space, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to invalidate address space, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->invalidateAsid(asid);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to invalidate address space, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamMmuInvalidatePage(GAMgpu gpu, int asid, uint64_t virtAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((!isAsidInRange(asid)) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to invalidate page, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to invalidate page, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->invalidatePage(asid, virtAddr);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to invalidate page, result=%d", result);
         return result;
     }
 

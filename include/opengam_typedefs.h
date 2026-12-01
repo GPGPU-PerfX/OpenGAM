@@ -190,6 +190,94 @@ typedef GAMresult GAMAPI (*PFN_gamGpuWritePhysicalMemory_v20)(GAMgpu      gpu,
                                                               const void* src,
                                                               size_t      size);
 
+/**
+ * @def PFN_gamGpuReadMemory
+ * @brief Latest function-pointer type for ::gamGpuReadMemory.
+ */
+#define PFN_gamGpuReadMemory PFN_gamGpuReadMemory_v20
+
+/**
+ * @brief Function pointer for ::gamGpuReadMemory, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from virtual
+ * address \p virtAddr in address space \p asid of \p gpu into
+ * \p dst after every page of the range translates.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuReadMemory_v20)(GAMgpu gpu, int asid, uint64_t virtAddr, void* dst, size_t size);
+
+/**
+ * @def PFN_gamGpuWriteMemory
+ * @brief Latest function-pointer type for ::gamGpuWriteMemory.
+ */
+#define PFN_gamGpuWriteMemory PFN_gamGpuWriteMemory_v20
+
+/**
+ * @brief Function pointer for ::gamGpuWriteMemory, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from \p src
+ * into virtual address \p virtAddr in address space \p asid of
+ * \p gpu after every page of the range translates.
+ */
+typedef GAMresult GAMAPI (
+    *PFN_gamGpuWriteMemory_v20)(GAMgpu gpu, int asid, uint64_t virtAddr, const void* src, size_t size);
+
+/**
+ * @def PFN_gamMmuSetPageTableRoot
+ * @brief Latest function-pointer type for ::gamMmuSetPageTableRoot.
+ */
+#define PFN_gamMmuSetPageTableRoot PFN_gamMmuSetPageTableRoot_v20
+
+/**
+ * @brief Function pointer for ::gamMmuSetPageTableRoot, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it programs the page-aligned root of
+ * address space \p asid of \p gpu and invalidates the TLB entries of \p asid.
+ */
+typedef GAMresult GAMAPI (*PFN_gamMmuSetPageTableRoot_v20)(GAMgpu gpu, int asid, uint64_t rootPhysAddr);
+
+/**
+ * @def PFN_gamMmuTranslate
+ * @brief Latest function-pointer type for ::gamMmuTranslate.
+ */
+#define PFN_gamMmuTranslate PFN_gamMmuTranslate_v20
+
+/**
+ * @brief Function pointer for ::gamMmuTranslate, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it translates \p virtAddr in address
+ * space \p asid of \p gpu and writes the physical address into \p *physAddr.
+ */
+typedef GAMresult GAMAPI (*PFN_gamMmuTranslate_v20)(uint64_t* physAddr, GAMgpu gpu, int asid, uint64_t virtAddr);
+
+/**
+ * @def PFN_gamMmuInvalidateAsid
+ * @brief Latest function-pointer type for ::gamMmuInvalidateAsid.
+ */
+#define PFN_gamMmuInvalidateAsid PFN_gamMmuInvalidateAsid_v20
+
+/**
+ * @brief Function pointer for ::gamMmuInvalidateAsid, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it invalidates every TLB entry of
+ * address space \p asid of \p gpu.
+ */
+typedef GAMresult GAMAPI (*PFN_gamMmuInvalidateAsid_v20)(GAMgpu gpu, int asid);
+
+/**
+ * @def PFN_gamMmuInvalidatePage
+ * @brief Latest function-pointer type for ::gamMmuInvalidatePage.
+ */
+#define PFN_gamMmuInvalidatePage PFN_gamMmuInvalidatePage_v20
+
+/**
+ * @brief Function pointer for ::gamMmuInvalidatePage, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it invalidates the TLB entry of the
+ * page that contains \p virtAddr in address space
+ * \p asid of \p gpu.
+ */
+typedef GAMresult GAMAPI (*PFN_gamMmuInvalidatePage_v20)(GAMgpu gpu, int asid, uint64_t virtAddr);
+
 #ifdef __cplusplus
 }
 #endif

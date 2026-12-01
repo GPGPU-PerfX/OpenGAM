@@ -12,7 +12,8 @@
  * non-owning pointer to that device memory. It owns one internal shared ASID-tagged TLB. The TLB is not coherent with
  * device-memory page-table writes; after a page-table change, software must invalidate, or a later translate may
  * return a stale translation. It does not allocate general-purpose memory and does not expose a public handle, a
- * public map or unmap interface, a public TLB handle, public invalidate entry points, page-fault interrupts, or MMIO.
+ * public map or unmap interface, a public TLB handle, page-fault interrupts, or MMIO. The public `gamMmu*` entry points
+ * reach it through `gam::core::Gpu` under the per-GPU lock.
  */
 
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
@@ -60,7 +61,8 @@ public:
     GAMresult setPageTableRoot(int asid, std::uint64_t rootPhysAddr);
 
     // Translate virtAddr for asid, using the TLB on a hit and walking page tables on a miss, and write the physical
-    // address to *pPhysAddr.
+    // address to *pPhysAddr. Return GAM_ERROR_NOT_MAPPED when asid has no root, a PDE or PTE is invalid, or a table
+    // entry lies outside device memory. The leaf physical address is not checked against device memory.
     GAMresult translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
 
     // Invalidate every TLB entry for asid.
@@ -93,7 +95,8 @@ private:
     // Destroy the owned address spaces.
     void destroyAddressSpaces();
 
-    // Walk the page tables for asid and write the leaf page physical address of virtAddr to *pPhysAddrPage.
+    // Walk the page tables for asid and write the leaf page physical address of virtAddr to *pPhysAddrPage. Return
+    // GAM_ERROR_NOT_MAPPED under the same conditions as translate.
     GAMresult walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddrPage) const;
 
     // Non-owning pointer to the GPU's device memory, or null when this GMMU has none.

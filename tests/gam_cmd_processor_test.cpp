@@ -550,12 +550,12 @@ TEST_F(GamChannelTest, TranslateFailsForNullUnknownChannelUnsetRootAndOutOfRange
               GAM_ERROR_INVALID_VALUE);
 
     const std::uint64_t page = gam::gmmu::kPageSize;
-    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_NOT_MAPPED);
 
     std::uint64_t rootPhysAddr = 0;
     ASSERT_EQ(m_pageAllocator.allocate(1, &rootPhysAddr), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->setPageTableRoot(pContext->getAsid(), rootPhysAddr), GAM_SUCCESS);
-    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_NOT_MAPPED);
 
     EXPECT_EQ(m_pCmdProcessor->translate(pChannel, 1ULL << 48, &physAddr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, nullptr), GAM_ERROR_INVALID_VALUE);

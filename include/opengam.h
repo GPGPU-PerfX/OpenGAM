@@ -17,10 +17,11 @@
  * this header.
  *
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
- * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory, and
- * ::gamGpuWritePhysicalMemory. Additional functions will be added to this header without changing the meaning of
- * existing symbols, result codes, or version encoding. New public functions must also be added to `opengam.def`, to
- * `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
+ * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory,
+ * ::gamGpuWritePhysicalMemory, ::gamGpuReadMemory, ::gamGpuWriteMemory, ::gamMmuSetPageTableRoot, ::gamMmuTranslate,
+ * ::gamMmuInvalidateAsid, and ::gamMmuInvalidatePage. Additional functions will be added to this header without
+ * changing the meaning of existing symbols, result codes, or version encoding. New public functions must also be added
+ * to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -85,6 +86,57 @@ extern "C" {
 /** @} */
 
 /**
+ * @defgroup GAM_PAGE_TABLE Page-table format
+ *
+ * Format of the page tables that the GMMU walks. Software builds page tables in device physical memory with
+ * ::gamGpuWritePhysicalMemory and programs the root of an address space with ::gamMmuSetPageTableRoot. The model does
+ * not allocate table pages or data pages.
+ *
+ * A virtual address has ::GAM_VIRTUAL_ADDRESS_BITS implemented bits and is translated through
+ * ::GAM_PAGE_TABLE_LEVEL_COUNT levels of ::GAM_PAGE_SIZE table pages:
+ *
+ *     Level 0 (root)     : virtual-address bits 47:39
+ *     Level 1            : virtual-address bits 38:30
+ *     Level 2            : virtual-address bits 29:21
+ *     Level 3 (leaf PTE) : virtual-address bits 20:12
+ *     Page offset        : virtual-address bits 11:0
+ *
+ * The index at level L is `(virtAddr >> (12 + GAM_PAGE_TABLE_INDEX_BITS * (GAM_PAGE_TABLE_LEVEL_COUNT - 1 - L))) &
+ * ((1 << GAM_PAGE_TABLE_INDEX_BITS) - 1)`, and the entry is at `tablePhysAddr + index * GAM_PAGE_TABLE_ENTRY_SIZE`.
+ * Every PDE and PTE is one 64-bit entry: bit 0 is ::GAM_PAGE_TABLE_ENTRY_VALID, bits 11:1 are reserved and ignored by
+ * the walker, and bits 63:12 (::GAM_PAGE_TABLE_ENTRY_ADDRESS_MASK) hold the page-aligned physical address of the next
+ * table page (PDE) or of the leaf data page (PTE).
+ *
+ * @todo Define permission, aperture, and page-size fields in the reserved bits 11:1 when those capabilities are
+ * modeled. Only 4 KiB pages are supported.
+ *
+ * @{
+ */
+
+/** Size in bytes of one OpenGAM page and of one page-table page. */
+#define GAM_PAGE_SIZE 4096ULL
+
+/** Number of implemented virtual-address bits. Bits 63:48 of a virtual address must be zero. */
+#define GAM_VIRTUAL_ADDRESS_BITS 48
+
+/** Number of page-table levels. Level 0 is the root and level 3 holds leaf PTEs. */
+#define GAM_PAGE_TABLE_LEVEL_COUNT 4
+
+/** Number of virtual-address index bits consumed at each page-table level. */
+#define GAM_PAGE_TABLE_INDEX_BITS 9
+
+/** Size in bytes of one PDE or PTE. */
+#define GAM_PAGE_TABLE_ENTRY_SIZE 8ULL
+
+/** Valid bit of a PDE or PTE. If clear, the walk fails. */
+#define GAM_PAGE_TABLE_ENTRY_VALID 0x1ULL
+
+/** Mask for the page-aligned physical address in bits 63:12 of a PDE or PTE. Bits 11:1 are reserved. */
+#define GAM_PAGE_TABLE_ENTRY_ADDRESS_MASK 0xFFFFFFFFFFFFF000ULL
+
+/** @} */
+
+/**
  * @brief Result codes returned by every OpenGAM C ABI function.
  *
  * ::GAM_SUCCESS is zero and is the only success value. All failures are non-zero. The numeric values match the CUDA
@@ -101,7 +153,9 @@ typedef enum GAMresult_enum
     /**
      * One or more parameters are not within an acceptable range of values. This includes a required pointer that is
      * null, a non-zero flags value passed to ::gamInit or ::gamGpuCreate, an out-of-range ordinal passed to
-     * ::gamGpuGet, and a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered.
+     * ::gamGpuGet, a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered, an out-of-range ASID, a
+     * page-table root that is not page aligned, and a virtual address or virtual range outside the implemented
+     * ::GAM_VIRTUAL_ADDRESS_BITS.
      */
     GAM_ERROR_INVALID_VALUE = 1,
 
@@ -140,7 +194,10 @@ typedef enum GAMresult_enum
     GAM_ERROR_ALREADY_MAPPED = 208,
 
     /**
-     * This indicates that a resource is not mapped.
+     * This indicates that a resource is not mapped. The GMMU returns this code when an address space has no page-table
+     * root, when the valid bit of a PDE or PTE is clear, or when a table entry lies outside device memory.
+     * ::gamGpuReadMemory and ::gamGpuWriteMemory also return this code when a translated page lies outside device
+     * memory.
      */
     GAM_ERROR_NOT_MAPPED = 211,
 
@@ -468,6 +525,201 @@ GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* d
  * ::GAM_ERROR_DEINITIALIZED
  */
 GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size);
+
+/** @} */
+
+/**
+ * @defgroup GAM_MEMORY Virtual memory access
+ *
+ * Reads and writes through a GMMU address space. The model translates every page of the access with the same TLB and
+ * page-table walk as ::gamMmuTranslate, then accesses device physical memory.
+ *
+ * @{
+ */
+
+/**
+ * @brief Reads bytes from a virtual address range of a GMMU address space on a registered GPU.
+ *
+ * Copies \p size bytes from virtual address \p virtAddr in address space \p asid of \p gpu into \p dst. Every page of
+ * the range is translated first, under the same rules as ::gamMmuTranslate, including TLB fills. Bytes are copied only
+ * when every page translates and every translated byte lies in device memory. Otherwise the call returns
+ * ::GAM_ERROR_NOT_MAPPED and does not modify \p dst. Accesses may be unaligned and may cross page boundaries; each page
+ * is translated separately, so adjacent virtual pages may map to unrelated physical pages.
+ *
+ * \p asid must be in the range 0 through ::GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT minus 1. The range
+ * `[virtAddr, virtAddr + size)` must lie in `[0, 2^GAM_VIRTUAL_ADDRESS_BITS)`; the check does not compute
+ * `virtAddr + size`. A zero \p size succeeds without translating when \p dst is non-null and \p asid and \p virtAddr
+ * are valid. A null \p dst returns ::GAM_ERROR_INVALID_VALUE regardless of \p size.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported, and
+ * no permission checks are applied.
+ *
+ * @param gpu Handle of the GPU to read.
+ * @param asid Address-space slot that translates \p virtAddr.
+ * @param virtAddr Starting virtual address.
+ * @param dst Destination buffer. Must be non-null.
+ * @param size Number of bytes to read.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_OUT_OF_MEMORY,
+ * ::GAM_ERROR_NOT_MAPPED,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, int asid, uint64_t virtAddr, void* dst, size_t size);
+
+/**
+ * @brief Writes bytes to a virtual address range of a GMMU address space on a registered GPU.
+ *
+ * Copies \p size bytes from \p src into virtual address \p virtAddr in address space \p asid of \p gpu. Every page of
+ * the range is translated first, under the same rules as ::gamMmuTranslate, including TLB fills. Bytes are written
+ * only when every page translates and every translated byte lies in device memory. Otherwise the call returns
+ * ::GAM_ERROR_NOT_MAPPED and does not modify device memory. Accesses may be unaligned and may cross page boundaries.
+ * The written bytes do not invalidate the TLB, even when they overwrite page-table entries.
+ *
+ * \p asid must be in the range 0 through ::GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT minus 1. The range
+ * `[virtAddr, virtAddr + size)` must lie in `[0, 2^GAM_VIRTUAL_ADDRESS_BITS)`; the check does not compute
+ * `virtAddr + size`. A zero \p size succeeds without translating when \p src is non-null and \p asid and \p virtAddr
+ * are valid. A null \p src returns ::GAM_ERROR_INVALID_VALUE regardless of \p size.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported, and
+ * no permission checks are applied.
+ *
+ * @param gpu Handle of the GPU to write.
+ * @param asid Address-space slot that translates \p virtAddr.
+ * @param virtAddr Starting virtual address.
+ * @param src Source buffer. Must be non-null.
+ * @param size Number of bytes to write.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_OUT_OF_MEMORY,
+ * ::GAM_ERROR_NOT_MAPPED,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuWriteMemory(GAMgpu gpu, int asid, uint64_t virtAddr, const void* src, size_t size);
+
+/** @} */
+
+/**
+ * @defgroup GAM_MMU GMMU address spaces and TLB
+ *
+ * Each GPU has ::GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT address-space slots, each with one page-table root, and one
+ * shared ASID-tagged TLB. The TLB is not coherent with device memory: after software rewrites a PDE or PTE that may
+ * already be cached, it must call ::gamMmuInvalidatePage or ::gamMmuInvalidateAsid, or a later translation may return
+ * the earlier result. ::gamGpuReset clears the TLB and every root.
+ *
+ * @{
+ */
+
+/**
+ * @brief Programs the page-table root of a GMMU address space on a registered GPU.
+ *
+ * Sets the root of address space \p asid of \p gpu to \p rootPhysAddr, then invalidates every TLB entry of \p asid,
+ * even when the root is unchanged. \p rootPhysAddr must be a multiple of ::GAM_PAGE_SIZE. As with a root register, the
+ * call does not check that the root lies in device memory; a translation through a root outside device memory returns
+ * ::GAM_ERROR_NOT_MAPPED. On failure the root and the TLB are not changed.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param gpu Handle of the GPU.
+ * @param asid Address-space slot, 0 through ::GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT minus 1.
+ * @param rootPhysAddr Page-aligned physical address of the level 0 table page.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamMmuSetPageTableRoot(GAMgpu gpu, int asid, uint64_t rootPhysAddr);
+
+/**
+ * @brief Translates a virtual address of a GMMU address space on a registered GPU.
+ *
+ * Looks up the page of \p virtAddr in the TLB for \p asid. On a miss, walks the page tables from the root of \p asid
+ * and fills the TLB. Writes the leaf physical address plus the page offset into \p *physAddr. The call returns
+ * ::GAM_ERROR_NOT_MAPPED when \p asid has no root, when the valid bit of any PDE or PTE on the walk is clear, or when a
+ * table entry on the walk lies outside device memory. The leaf physical address itself is not checked against device
+ * memory. On failure \p *physAddr is not written.
+ *
+ * A null \p physAddr, an out-of-range \p asid, or a \p virtAddr with any bit at or above ::GAM_VIRTUAL_ADDRESS_BITS
+ * set returns ::GAM_ERROR_INVALID_VALUE. A prior successful ::gamInit is required. An invalid handle, including handle
+ * value 0, a handle that was never issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param physAddr Returns the translated physical address. Must be non-null.
+ * @param gpu Handle of the GPU.
+ * @param asid Address-space slot, 0 through ::GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT minus 1.
+ * @param virtAddr Virtual address to translate.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_NOT_MAPPED,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamMmuTranslate(uint64_t* physAddr, GAMgpu gpu, int asid, uint64_t virtAddr);
+
+/**
+ * @brief Invalidates every TLB entry of a GMMU address space on a registered GPU.
+ *
+ * Drops every cached translation of \p asid on \p gpu. The page-table root and device memory are not changed, and
+ * entries of other address spaces remain cached.
+ *
+ * An out-of-range \p asid returns ::GAM_ERROR_INVALID_VALUE. A prior successful ::gamInit is required. An invalid
+ * handle, including handle value 0, a handle that was never issued, or a handle that was already destroyed, returns
+ * ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param gpu Handle of the GPU.
+ * @param asid Address-space slot, 0 through ::GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT minus 1.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamMmuInvalidateAsid(GAMgpu gpu, int asid);
+
+/**
+ * @brief Invalidates the TLB entry of one page of a GMMU address space on a registered GPU.
+ *
+ * Drops the cached translation of the ::GAM_PAGE_SIZE page that contains \p virtAddr in \p asid on \p gpu, if one is
+ * cached. The page-table root and device memory are not changed, and other cached pages remain cached.
+ *
+ * An out-of-range \p asid, or a \p virtAddr with any bit at or above ::GAM_VIRTUAL_ADDRESS_BITS set, returns
+ * ::GAM_ERROR_INVALID_VALUE. A prior successful ::gamInit is required. An invalid handle, including handle value 0, a
+ * handle that was never issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
+ *
+ * @param gpu Handle of the GPU.
+ * @param asid Address-space slot, 0 through ::GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT minus 1.
+ * @param virtAddr Any virtual address in the page to invalidate.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamMmuInvalidatePage(GAMgpu gpu, int asid, uint64_t virtAddr);
 
 /** @} */
 

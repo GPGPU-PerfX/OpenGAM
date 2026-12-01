@@ -265,8 +265,8 @@ TEST_F(GamGmmuTest, ResetClearsTranslationStateAndKeepsGmmuAndAddressSpaces)
         EXPECT_FALSE(pAddressSpaces[asid]->hasPageTableRoot()) << "asid=" << asid;
     }
 
-    EXPECT_EQ(pGmmu->translate(0, page, &physAddr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(pGmmu->translate(15, page, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(pGmmu->translate(0, page, &physAddr), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(pGmmu->translate(15, page, &physAddr), GAM_ERROR_NOT_MAPPED);
 
     ASSERT_EQ(installTranslation(pGmmu, &m_pageAllocator, 0, page, 3 * page), GAM_SUCCESS);
     ASSERT_EQ(pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);
@@ -292,7 +292,7 @@ TEST_F(GamGmmuTest, DestroyThenCreateBuildsANewGmmu)
     expectGpuGmmu(pSecond);
 
     std::uint64_t physAddr = 0;
-    EXPECT_EQ(pSecond->getGmmu()->translate(0, gam::gmmu::kPageSize, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(pSecond->getGmmu()->translate(0, gam::gmmu::kPageSize, &physAddr), GAM_ERROR_NOT_MAPPED);
 }
 
 class GamGmmuWalkTest : public ::testing::Test
@@ -325,7 +325,7 @@ TEST_F(GamGmmuWalkTest, UnsetRootAndEmptyTablesFailTranslate)
     expectSixteenAddressSpaces(m_pGmmu);
 
     std::uint64_t physAddr = 0;
-    EXPECT_EQ(m_pGmmu->translate(0, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->translate(0, 0, &physAddr), GAM_ERROR_NOT_MAPPED);
     EXPECT_EQ(m_pGmmu->translate(0, gam::gmmu::kPageSize, nullptr), GAM_ERROR_INVALID_VALUE);
 
     std::uint64_t rootPhysAddr = 0;
@@ -333,7 +333,7 @@ TEST_F(GamGmmuWalkTest, UnsetRootAndEmptyTablesFailTranslate)
     ASSERT_EQ(m_pGmmu->setPageTableRoot(0, rootPhysAddr), GAM_SUCCESS);
     EXPECT_TRUE(m_pGmmu->getAddressSpace(0)->hasPageTableRoot());
     EXPECT_EQ(m_pGmmu->getAddressSpace(0)->pageTableRoot(), rootPhysAddr);
-    EXPECT_EQ(m_pGmmu->translate(0, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->translate(0, 0, &physAddr), GAM_ERROR_NOT_MAPPED);
 }
 
 TEST_F(GamGmmuWalkTest, TranslateReturnsLeafPhysAddrPlusPageOffset)
@@ -440,10 +440,10 @@ TEST_F(GamGmmuWalkTest, InvalidOrMissingPteFailsTranslate)
 
     ASSERT_EQ(m_pGmmu->writeTableEntry(entryPhysAddr, 0), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->invalidatePage(4, virtAddr), GAM_SUCCESS);
-    EXPECT_EQ(m_pGmmu->translate(4, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->translate(4, virtAddr, &physAddr), GAM_ERROR_NOT_MAPPED);
 
     const std::uint64_t missingVirtAddr = virtAddr + gam::gmmu::kPageSize;
-    EXPECT_EQ(m_pGmmu->translate(4, missingVirtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->translate(4, missingVirtAddr, &physAddr), GAM_ERROR_NOT_MAPPED);
 }
 
 TEST_F(GamGmmuWalkTest, RejectsUnalignedRootAndInvalidTableAccess)
@@ -655,7 +655,7 @@ TEST_F(GamGmmuTlbTest, ResetClearsTlbAndRoots)
 
     m_pGmmu->reset();
     EXPECT_FALSE(m_pGmmu->getAddressSpace(0)->hasPageTableRoot());
-    EXPECT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_ERROR_NOT_MAPPED);
 }
 
 TEST_F(GamGmmuTlbTest, FifoEvictionWalksTheEvictedPageAndHitsAResidentPage)
@@ -713,7 +713,7 @@ TEST_F(GamGmmuTlbTest, SetPageTableRootToANewRootDropsTheCachedTranslation)
     std::uint64_t newRoot = 0;
     ASSERT_EQ(m_pageAllocator.allocate(1, &newRoot), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->setPageTableRoot(0, newRoot), GAM_SUCCESS);
-    EXPECT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_ERROR_NOT_MAPPED);
 
     ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, 0, page, 9 * page), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_SUCCESS);

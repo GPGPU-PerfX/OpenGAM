@@ -35,6 +35,9 @@ namespace gam
 namespace core
 {
 
+// Number of per-page physical addresses that a virtual access keeps on the stack before it allocates.
+inline constexpr std::uint64_t kInlineTranslatedPageCount = 16;
+
 // OpenGAM software/model PCI identifiers, not a PCI-SIG assigned vendor ID.
 inline constexpr std::uint16_t kSoftwarePciVendorId  = 0x0824;
 inline constexpr std::uint16_t kSoftwarePciDeviceId  = 0x1978;
@@ -122,6 +125,26 @@ public:
     // Copy size bytes from pSrc into physical address physAddr. Takes m_mutex once.
     GAMresult writePhysicalMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size);
 
+    // Copy size bytes from virtual address virtAddr in address space asid into pDst. Every page is translated before
+    // any byte is copied. Takes m_mutex once.
+    GAMresult readMemory(int asid, std::uint64_t virtAddr, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into virtual address virtAddr in address space asid. Every page is translated before
+    // any byte is written. Takes m_mutex once.
+    GAMresult writeMemory(int asid, std::uint64_t virtAddr, const void* pSrc, std::size_t size);
+
+    // Program the page-table root of address space asid and invalidate its TLB entries. Takes m_mutex once.
+    GAMresult setPageTableRoot(int asid, std::uint64_t rootPhysAddr);
+
+    // Translate virtAddr in address space asid and write the physical address to *pPhysAddr. Takes m_mutex once.
+    GAMresult translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
+
+    // Invalidate every TLB entry of address space asid. Takes m_mutex once.
+    GAMresult invalidateAsid(int asid);
+
+    // Invalidate the TLB entry of the page that contains virtAddr in address space asid. Takes m_mutex once.
+    GAMresult invalidatePage(int asid, std::uint64_t virtAddr);
+
     // Reset the command processor, GMMU translation state, and device memory, then walk owned GPCs. The object,
     // handle, topology, device memory, command processor, and GMMU remain valid. Takes m_mutex once.
     void reset();
@@ -147,6 +170,33 @@ private:
 
     // Copy size bytes from pSrc into physical address physAddr. Caller holds m_mutex.
     GAMresult writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size);
+
+    // Translate every page of [virtAddr, virtAddr + size) in address space asid and write the physical address of each
+    // page's part of the range to pPhysAddrs[0 .. pageCount-1]. Return GAM_ERROR_NOT_MAPPED when a page does not
+    // translate or a translated part lies outside device memory. Caller holds m_mutex.
+    GAMresult translateRangeLocked(int            asid,
+                                   std::uint64_t  virtAddr,
+                                   std::size_t    size,
+                                   std::uint64_t* pPhysAddrs,
+                                   std::uint64_t  pageCount) const;
+
+    // Copy size bytes from virtual address virtAddr in address space asid into pDst. Caller holds m_mutex.
+    GAMresult readMemoryLocked(int asid, std::uint64_t virtAddr, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into virtual address virtAddr in address space asid. Caller holds m_mutex.
+    GAMresult writeMemoryLocked(int asid, std::uint64_t virtAddr, const void* pSrc, std::size_t size);
+
+    // Program the page-table root of address space asid and invalidate its TLB entries. Caller holds m_mutex.
+    GAMresult setPageTableRootLocked(int asid, std::uint64_t rootPhysAddr);
+
+    // Translate virtAddr in address space asid and write the physical address to *pPhysAddr. Caller holds m_mutex.
+    GAMresult translateLocked(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
+
+    // Invalidate every TLB entry of address space asid. Caller holds m_mutex.
+    GAMresult invalidateAsidLocked(int asid);
+
+    // Invalidate the TLB entry of the page that contains virtAddr in address space asid. Caller holds m_mutex.
+    GAMresult invalidatePageLocked(int asid, std::uint64_t virtAddr);
 
     // Reset owned components. Caller holds m_mutex.
     void resetLocked();

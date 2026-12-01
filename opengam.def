@@ -19,6 +19,12 @@ opengam {
         gamGpuGetAttribute;
         gamGpuReadPhysicalMemory;
         gamGpuWritePhysicalMemory;
+        gamGpuReadMemory;
+        gamGpuWriteMemory;
+        gamMmuSetPageTableRoot;
+        gamMmuTranslate;
+        gamMmuInvalidateAsid;
+        gamMmuInvalidatePage;
     local:
         *;
 };

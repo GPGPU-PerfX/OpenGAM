@@ -271,8 +271,11 @@ The workflow:
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
   `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`,
-  `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and
-  `gamGpuWritePhysicalMemory`.
+  `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`,
+  `gamGpuWritePhysicalMemory`, `gamGpuReadMemory`, `gamGpuWriteMemory`,
+  `gamMmuSetPageTableRoot`, `gamMmuTranslate`, `gamMmuInvalidateAsid`, and
+  `gamMmuInvalidatePage`. The entry points added in 0.2 use `PFN_*_v20`
+  function-pointer types.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.
   It does not register a GPU.
@@ -373,8 +376,69 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE` regardless of `size`.
   - Physical out-of-range access does not return `GAM_ERROR_NOT_MAPPED`.
 
+- The page-table format is public. `include/opengam.h` defines
+  `GAM_PAGE_SIZE` (4096), `GAM_VIRTUAL_ADDRESS_BITS` (48),
+  `GAM_PAGE_TABLE_LEVEL_COUNT` (4), `GAM_PAGE_TABLE_INDEX_BITS` (9),
+  `GAM_PAGE_TABLE_ENTRY_SIZE` (8), `GAM_PAGE_TABLE_ENTRY_VALID` (bit 0), and
+  `GAM_PAGE_TABLE_ENTRY_ADDRESS_MASK` (bits 63:12). The internal constants in
+  `src/gmmu/gam_page_table.h` are checked against these macros with
+  `static_assert`. Software builds page tables in device memory with
+  `gamGpuWritePhysicalMemory`; OpenGAM does not allocate table or data pages.
+
+- `gamMmuSetPageTableRoot(GAMgpu gpu, int asid, uint64_t rootPhysAddr)`
+  programs the root of one address-space slot.
+  - `rootPhysAddr` must be page aligned. The root is not checked against
+    device memory; a walk through a root outside device memory returns
+    `GAM_ERROR_NOT_MAPPED`.
+  - Success invalidates that ASID's TLB entries, even when the root is
+    unchanged. Failure changes neither the root nor the TLB.
+- `gamMmuTranslate(uint64_t* physAddr, GAMgpu gpu, int asid, uint64_t virtAddr)`
+  looks up the TLB and, on a miss, walks the page tables and fills the TLB.
+  - It returns `GAM_ERROR_NOT_MAPPED` when the ASID has no root, when the
+    valid bit of any PDE or PTE on the walk is clear, or when a table entry
+    lies outside device memory.
+  - The leaf physical address is not checked against device memory.
+  - On failure `*physAddr` is not written.
+- `gamMmuInvalidateAsid(GAMgpu gpu, int asid)` drops every TLB entry of that
+  ASID. `gamMmuInvalidatePage(GAMgpu gpu, int asid, uint64_t virtAddr)` drops
+  the entry of the 4 KiB page that contains `virtAddr`. Neither changes the
+  root or device memory.
+- The TLB is not coherent with device memory. After rewriting a PDE or PTE
+  that may be cached, software calls `gamMmuInvalidatePage` or
+  `gamMmuInvalidateAsid`; until then, translation and virtual access may use
+  the earlier result.
+- `gamGpuReadMemory(GAMgpu gpu, int asid, uint64_t virtAddr, void* dst, size_t size)`
+  and
+  `gamGpuWriteMemory(GAMgpu gpu, int asid, uint64_t virtAddr, const void* src, size_t size)`
+  access memory through one address space.
+  - Every page of the range is translated first, with TLB fills, under the
+    per-GPU mutex. Bytes are copied only when every page translates and every
+    translated byte lies in device memory. Otherwise the call returns
+    `GAM_ERROR_NOT_MAPPED` and does not modify `dst` or device memory.
+  - A translated page that lies outside device memory returns
+    `GAM_ERROR_NOT_MAPPED`.
+  - The copy uses the translations taken before it starts, so a write that
+    overwrites page-table entries does not redirect the rest of the same
+    access. Written bytes never invalidate the TLB.
+  - Accesses may be unaligned and may cross page boundaries.
+  - The range `[virtAddr, virtAddr + size)` must lie in `[0, 2^48)`. The check
+    does not compute `virtAddr + size`.
+  - A zero `size` succeeds without translating when the pointer is non-null
+    and `asid` and `virtAddr` are valid.
+  - Large accesses keep one translated address per page and return
+    `GAM_ERROR_OUT_OF_MEMORY` if that table cannot be allocated.
+- For the `gamMmu*` and virtual-memory entry points, a null pointer, an `asid`
+  outside 0 through 15, an unaligned root, or a virtual address or range
+  outside the 48-bit space returns `GAM_ERROR_INVALID_VALUE`. These arguments
+  are checked only at the public ABI.
+- TODO: Report translation failures through a fault model, and add
+  permission, aperture, and page-size fields in the reserved entry bits, when
+  those capabilities are modeled. There are no faults, no permission bits,
+  and no large pages.
+
 - `gamGpuCreate`, `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetAttribute`,
-  `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory` return `GAM_ERROR_NOT_INITIALIZED`
+  `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, `gamGpuReadMemory`,
+  `gamGpuWriteMemory`, and the `gamMmu*` entry points return `GAM_ERROR_NOT_INITIALIZED`
   or `GAM_ERROR_DEINITIALIZED` under the same conditions as `gamGpuGetCount`
   and `gamGpuGet`. An invalid handle, including handle value 0, a handle that
   was never issued, or a handle that was already destroyed, returns
@@ -411,9 +475,10 @@ The workflow:
     inclusive. Other values are invalid and are skipped at load.
   - The size is read from process settings when a GPU is created and is fixed
     for that GPU's device memory.
-- OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, ASID,
-  TLB, command-processor, context, channel, or device-memory handles, and it
-  does not provide a public map, unmap, or TLB invalidate ABI.
+- OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, TLB,
+  command-processor, context, channel, or device-memory handles. Address
+  spaces are named by integer `asid` slots. It does not provide a public map
+  or unmap ABI; software writes page tables itself.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
 - `gamGpuCreate` also creates one device-memory object, one GMMU under the
@@ -436,9 +501,9 @@ The workflow:
   invalidates that ASID and leaves the programmed root in place. Destroying
   a channel does not invalidate. `invalidateAllAsids` clears every TLB
   entry for every ASID and leaves programmed roots and device memory
-  unchanged. It is a full TLB shootdown, not a GPU reset. These invalidate
-  operations are internal. OpenGAM does not expose a public TLB handle or
-  public invalidate entry points.
+  unchanged. It is a full TLB shootdown, not a GPU reset. The per-ASID and
+  per-page invalidations are public as `gamMmuInvalidateAsid` and
+  `gamMmuInvalidatePage`; `invalidateAllAsids` is internal.
 - The command processor binds a context to one free ASID and that ASID's
   address space. A channel is created under a context and inherits that
   context's ASID. Multiple channels may share one context. Translation for a
@@ -446,16 +511,16 @@ The workflow:
   calls the GMMU walker. The internal caps, not declared in
   `include/opengam.h`, are 16 contexts per GPU and 32 channels per GPU.
 - Each address space holds a programmed page-table root. An unprogrammed root
-  is a translation failure. Physical address 0 is a valid root and a valid
-  device-memory address; it is not an identity-map sentinel and is not used
-  to mean "unset".
+  is a translation failure that returns `GAM_ERROR_NOT_MAPPED`. Physical
+  address 0 is a valid root and a valid device-memory address; it is not an
+  identity-map sentinel and is not used to mean "unset".
 - Device memory is a flat physical address space `[0, size)`. Any in-range
   physical address may be read or written. Out-of-range accesses fail. OpenGAM
   does not allocate or free device-memory pages; software chooses physical
   addresses and writes page tables through the read and write interfaces.
 - The walker reads 8-byte, 8-byte-aligned entries from the GPU's device
-  memory by physical address. It checks range, alignment, and the entry valid
-  bit.
+  memory by physical address. An entry outside device memory or with the
+  valid bit clear ends the walk with `GAM_ERROR_NOT_MAPPED`.
 - OpenGAM uses a 48-bit virtual address and a 4-level, 4 KiB page table:
   - Level 0 (root): VA bits 47:39
   - Level 1: bits 38:30
@@ -487,7 +552,8 @@ The workflow:
 - The `GlobalManager` mutex serializes `gamInit`, `gamDeinit`, `gamGpuCreate`,
   `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
   access to the GPU registry, including the handle lookup used by
-  `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, and `gamGpuWritePhysicalMemory`.
+  `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`,
+  `gamGpuReadMemory`, `gamGpuWriteMemory`, and the `gamMmu*` entry points.
 - The logger has its own mutex. Log callbacks must not log, because the logger
   holds its mutex around the callback.
 
@@ -502,8 +568,11 @@ The workflow:
 ### Locks
 
 - Each GPU has a non-recursive mutex, taken once at the GPU boundary on each
-  of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, and
-  `gamGpuReset`. Components take no locks of their own.
+  of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`,
+  `gamGpuWritePhysicalMemory`, `gamGpuReadMemory`, `gamGpuWriteMemory`,
+  `gamMmuSetPageTableRoot`, `gamMmuTranslate`, `gamMmuInvalidateAsid`,
+  `gamMmuInvalidatePage`, and `gamGpuReset`. Every TLB lookup, fill, and
+  invalidation runs under that mutex. Components take no locks of their own.
 - Internal paths that already hold the GPU mutex use the `Locked` suffix, never
   `Held`. `*Locked` paths must not take the same mutex again.
 - Lock order is the `GlobalManager` mutex, then the per-GPU mutex, then the

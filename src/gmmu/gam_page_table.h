@@ -8,7 +8,8 @@
  * @brief OpenGAM page-table format and related constants.
  *
  * OpenGAM uses a 48-bit virtual address and a four-level table of 4 KiB pages with 8-byte entries.
- * The GMMU walks this format. These constants are internal and are not part of the public C ABI.
+ * The GMMU walks this format. The public C ABI publishes the same format as the `GAM_PAGE_*` macros in `opengam.h`;
+ * the constants below are checked against those macros at compile time.
  *
  * Virtual-address fields:
  *
@@ -30,6 +31,8 @@
 
 #ifndef OPENGAM_GMMU_GAM_PAGE_TABLE_H
 #define OPENGAM_GMMU_GAM_PAGE_TABLE_H
+
+#include <opengam.h>
 
 #include <cstdint>
 
@@ -70,6 +73,20 @@ inline constexpr std::uint64_t kPageTableEntryValid = 1ULL << 0;
 
 // Mask for the page-aligned physical address in bits 63:12 of an OpenGAM PDE or PTE.
 inline constexpr std::uint64_t kPageTableEntryAddressMask = ~((1ULL << kPageShift) - 1U);
+
+static_assert(kPageSize == GAM_PAGE_SIZE, "kPageSize must match GAM_PAGE_SIZE");
+static_assert(kVirtualAddressBits == GAM_VIRTUAL_ADDRESS_BITS,
+              "kVirtualAddressBits must match GAM_VIRTUAL_ADDRESS_BITS");
+static_assert(kPageTableLevelCount == GAM_PAGE_TABLE_LEVEL_COUNT,
+              "kPageTableLevelCount must match GAM_PAGE_TABLE_LEVEL_COUNT");
+static_assert(kPageTableIndexBits == GAM_PAGE_TABLE_INDEX_BITS,
+              "kPageTableIndexBits must match GAM_PAGE_TABLE_INDEX_BITS");
+static_assert(kPageTableEntrySize == GAM_PAGE_TABLE_ENTRY_SIZE,
+              "kPageTableEntrySize must match GAM_PAGE_TABLE_ENTRY_SIZE");
+static_assert(kPageTableEntryValid == GAM_PAGE_TABLE_ENTRY_VALID,
+              "kPageTableEntryValid must match GAM_PAGE_TABLE_ENTRY_VALID");
+static_assert(kPageTableEntryAddressMask == GAM_PAGE_TABLE_ENTRY_ADDRESS_MASK,
+              "kPageTableEntryAddressMask must match GAM_PAGE_TABLE_ENTRY_ADDRESS_MASK");
 
 // Return true if value is aligned to kPageSize.
 inline bool isPageAligned(std::uint64_t value)

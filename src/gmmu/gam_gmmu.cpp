@@ -5,6 +5,7 @@
 
 #include "gam_gmmu.h"
 
+#include "gam_assert.h"
 #include "gam_log.h"
 
 #include <new>
@@ -147,10 +148,16 @@ GAMresult Gmmu::translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhys
     }
 
     const AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(virtAddr)) ||
-        (!pAddressSpace->hasPageTableRoot()))
+    if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(virtAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        return result;
+    }
+
+    if (!pAddressSpace->hasPageTableRoot())
+    {
+        result = GAM_ERROR_NOT_MAPPED;
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
         return result;
     }
@@ -182,23 +189,46 @@ GAMresult Gmmu::walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* 
     GAMresult result = GAM_SUCCESS;
 
     const AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if ((pPhysAddrPage == nullptr) || (pAddressSpace == nullptr) || (!pAddressSpace->hasPageTableRoot()))
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    if ((pPhysAddrPage == nullptr) || (pAddressSpace == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
         return result;
     }
 
-    std::uint64_t tablePhysAddr = pAddressSpace->pageTableRoot();
+    if (!pAddressSpace->hasPageTableRoot())
+    {
+        result = GAM_ERROR_NOT_MAPPED;
+        GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
+        return result;
+    }
+
+    // Table pages are page aligned, so an entry address does not overflow.
+    const std::uint64_t memSize       = m_pDeviceMemory->getSize();
+    std::uint64_t       tablePhysAddr = pAddressSpace->pageTableRoot();
     for (int level = 0; level < kPageTableLevelCount; ++level)
     {
         const std::uint64_t entryPhysAddr =
             tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(virtAddr, level)) * kPageTableEntrySize);
+        if ((memSize < kPageTableEntrySize) || (entryPhysAddr > (memSize - kPageTableEntrySize)))
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
+            return result;
+        }
+
         std::uint64_t entry = 0;
         result              = readTableEntry(entryPhysAddr, &entry);
-        if ((result != GAM_SUCCESS) || (!pageTableEntryIsValid(entry)))
+        if (result != GAM_SUCCESS)
         {
-            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
+            return result;
+        }
+
+        if (!pageTableEntryIsValid(entry))
+        {
+            result = GAM_ERROR_NOT_MAPPED;
             GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
             return result;
         }

@@ -5,7 +5,10 @@ licensed under the Apache License 2.0.
 
 The public C API is declared in [`include/opengam.h`](include/opengam.h). The exported entry
 points are `gamInit`, `gamDeinit`, `gamModelGetVersion`, `gamGpuGetCount`, `gamGpuGet`,
-`gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset`. `gamInit(int flags)` loads process
+`gamGpuCreate`, `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetAttribute`,
+`gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, `gamGpuReadMemory`,
+`gamGpuWriteMemory`, `gamMmuSetPageTableRoot`, `gamMmuTranslate`, `gamMmuInvalidateAsid`,
+and `gamMmuInvalidatePage`. `gamInit(int flags)` loads process
 settings and applies the log destination; it does not register a GPU. `flags` must be 0,
 and a second successful call does not reload settings or create a GPU. `gamDeinit` tears
 that state down and is idempotent. `gamGpuGetCount` and `gamGpuGet` enumerate physical
@@ -17,6 +20,12 @@ deinit. Function-pointer types for loading the library dynamically (for example 
 `dlopen`) are in [`include/opengam_typedefs.h`](include/opengam_typedefs.h). Building the
 tree produces the shared library `libopengam.so` on Linux, or `libopengam.dylib` on macOS.
 Linux and macOS are the supported platforms.
+
+Software builds page tables in device memory using the `GAM_PAGE_*` format macros and
+`gamGpuWritePhysicalMemory`, programs a root per address-space slot with
+`gamMmuSetPageTableRoot`, and then reads and writes through that address space with
+`gamGpuReadMemory` and `gamGpuWriteMemory`. The GMMU TLB is not coherent with page-table
+writes, so software invalidates with `gamMmuInvalidatePage` or `gamMmuInvalidateAsid`.
 
 Settings come from catalog defaults, then `gamModelSettings.cfg`, then `OPENGAM_*`
 environment variables. If `OPENGAM_SETTINGS_FILE` is set to a valid path, that file is used.
