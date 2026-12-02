@@ -67,7 +67,7 @@ This file is the working guide for changes in this repository:
     memory. The walker reads page-table entries from that memory by physical
     address. A walk that meets a clear valid bit or a table entry outside device
     memory returns `GAM_ERROR_NOT_MAPPED`.
-  - `walkFromPageDirBase` walks from a given page directory base without an
+  - `walkFromPageDirectoryBase` walks from a given page directory base without an
     ASID and without the TLB. The host window uses only this walk.
   - `gam_instance_block.h` defines the 4 KiB instance-block format and
     `gam_page_table.h` the page-table format. Both are internal and are not

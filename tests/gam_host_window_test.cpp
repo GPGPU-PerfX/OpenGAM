@@ -71,13 +71,13 @@ protected:
         m_pDeviceMemory = nullptr;
     }
 
-    void writeInstanceBlock(std::uint64_t instBlockPhysAddr, std::uint64_t pageDirBase)
+    void writeInstanceBlock(std::uint64_t instBlockPhysAddr, std::uint64_t pageDirectoryBase)
     {
         const std::uint32_t words[2] = {
-            GamTestInstanceBlock::makePageDirBaseLo(pageDirBase,
-                                                    GAM_INST_PAGE_DIR_BASE_LO_APERTURE_DEVICE_MEMORY,
-                                                    GAM_INST_PAGE_DIR_BASE_LO_PT_FORMAT_FOUR_LEVEL),
-            GamTestInstanceBlock::makePageDirBaseHi(pageDirBase)};
+            GamTestInstanceBlock::makePageDirectoryBaseLo(pageDirectoryBase,
+                                                          GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
+                                                          GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL),
+            GamTestInstanceBlock::makePageDirectoryBaseHi(pageDirectoryBase)};
         ASSERT_EQ(m_pDeviceMemory->write(instBlockPhysAddr, words, sizeof(words)), GAM_SUCCESS);
     }
 
@@ -106,13 +106,13 @@ TEST_F(GamBusBankHostWindowTest, HighWordCommitSnapshotsThePageDirectoryBase)
     writeInstanceBlock(0x10000U, 0x3456000U);
     ASSERT_EQ(bindVirtual(0x10000U), GAM_SUCCESS);
     EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowMode(), gam::mmio::HostWindowMode::Virtual);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirBase(), 0x3456000U);
+    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x3456000U);
 
     // Rewriting the instance block does not change the committed page directory base until the next commit.
     writeInstanceBlock(0x10000U, 0x20000U);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirBase(), 0x3456000U);
+    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x3456000U);
     ASSERT_EQ(m_pRegisterFile->write(GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0U), GAM_SUCCESS);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirBase(), 0x20000U);
+    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x20000U);
 
     m_pRegisterFile->reset();
     EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowMode(), gam::mmio::HostWindowMode::Physical);
@@ -123,17 +123,17 @@ TEST_F(GamBusBankHostWindowTest, PageDirectoryAtTheLastDevicePageIsAcceptedAndOn
     const std::uint64_t memSize = m_pDeviceMemory->getSize();
     writeInstanceBlock(0x10000U, memSize - kPageSize);
     ASSERT_EQ(bindVirtual(0x10000U), GAM_SUCCESS);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirBase(), memSize - kPageSize);
+    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), memSize - kPageSize);
 
     writeInstanceBlock(0x20000U, memSize);
     EXPECT_EQ(bindVirtual(0x20000U), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirBase(), memSize - kPageSize);
+    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), memSize - kPageSize);
 
     writeInstanceBlock(memSize - kPageSize, 0x30000U);
     ASSERT_EQ(bindVirtual(memSize - kPageSize), GAM_SUCCESS);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirBase(), 0x30000U);
+    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x30000U);
     EXPECT_EQ(bindVirtual(memSize), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirBase(), 0x30000U);
+    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x30000U);
 }
 
 // Public C ABI checks of the host window bind registers and of gamGpuReadMemory / gamGpuWriteMemory.
@@ -326,8 +326,8 @@ TEST_F(GamHostWindowTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommi
     // The instance block names a page-directory aperture other than device memory.
     ASSERT_EQ(GamTestInstanceBlock::writeWords(m_gpu,
                                                badInstBlock,
-                                               GamTestInstanceBlock::makePageDirBaseLo(root, 3U, 0U),
-                                               GamTestInstanceBlock::makePageDirBaseHi(root)),
+                                               GamTestInstanceBlock::makePageDirectoryBaseLo(root, 3U, 0U),
+                                               GamTestInstanceBlock::makePageDirectoryBaseHi(root)),
               GAM_SUCCESS);
     EXPECT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, badInstBlock), GAM_ERROR_INVALID_VALUE);
     expectCommittedBindingUnchanged("page directory aperture");
@@ -335,8 +335,8 @@ TEST_F(GamHostWindowTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommi
     // The instance block names a page-table format other than the four-level format.
     ASSERT_EQ(GamTestInstanceBlock::writeWords(m_gpu,
                                                badInstBlock,
-                                               GamTestInstanceBlock::makePageDirBaseLo(root, 0U, 1U),
-                                               GamTestInstanceBlock::makePageDirBaseHi(root)),
+                                               GamTestInstanceBlock::makePageDirectoryBaseLo(root, 0U, 1U),
+                                               GamTestInstanceBlock::makePageDirectoryBaseHi(root)),
               GAM_SUCCESS);
     EXPECT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, badInstBlock), GAM_ERROR_INVALID_VALUE);
     expectCommittedBindingUnchanged("page-table format");

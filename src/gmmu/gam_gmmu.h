@@ -15,8 +15,8 @@
  * public map or unmap interface, a public TLB handle, public invalidate entry points, page-fault interrupts, or MMIO.
  *
  * The host window walks from the page directory base committed by the host window bind registers through
- * `walkFromPageDirBase`, which does not use an ASID or the TLB. The per-ASID roots and the ASID-tagged TLB serve the
- * command processor.
+ * `walkFromPageDirectoryBase`, which does not use an ASID or the TLB. The per-ASID roots and the ASID-tagged TLB serve
+ * the command processor.
  *
  * @todo Tag the TLB by page directory base and add invalidate registers, then let the host window use the TLB.
  */
@@ -87,12 +87,12 @@ public:
     // Read the 8-byte page-table entry at the 8-byte-aligned physical address physAddr and write it to *pEntry.
     GAMresult readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const;
 
-    // Walk the page tables from the page-aligned page directory base pageDirBase without the TLB and without an ASID,
-    // and write the leaf page physical address of virtAddr to *pPhysAddrPage. Return GAM_ERROR_NOT_MAPPED when the
-    // valid bit of a PDE or PTE is clear or a table entry lies outside device memory. The leaf page is not checked.
-    GAMresult walkFromPageDirBase(std::uint64_t  pageDirBase,
-                                  std::uint64_t  virtAddr,
-                                  std::uint64_t* pPhysAddrPage) const;
+    // Walk the page tables from the page-aligned page directory base pageDirectoryBase without the TLB and without an
+    // ASID, and write the leaf page physical address of virtAddr to *pPhysAddrPage. Return GAM_ERROR_NOT_MAPPED when
+    // the valid bit of a PDE or PTE is clear or a table entry lies outside device memory. The leaf page is not checked.
+    GAMresult walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
+                                        std::uint64_t  virtAddr,
+                                        std::uint64_t* pPhysAddrPage) const;
 
     // Clear the TLB and programmed page-table roots. The GMMU, address-space objects, and device memory remain valid.
     void reset();

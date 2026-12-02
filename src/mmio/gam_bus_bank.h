@@ -69,7 +69,7 @@ public:
     HostWindowMode getHostWindowMode() const;
 
     // Return the committed page directory base of the host window. The window must be in virtual mode.
-    std::uint64_t getHostWindowPageDirBase() const;
+    std::uint64_t getHostWindowPageDirectoryBase() const;
 
 private:
     // Return the scratch index of a bank-relative offset that lies in the scratch array.
@@ -84,8 +84,9 @@ private:
     // Commit the binding made of the staged low word and bindHi. On failure no register or window state changes.
     GAMresult commitHostWindowBind(std::uint32_t bindHi);
 
-    // Read and check the instance block at instBlockPhysAddr and write its page directory base to *pPageDirBase.
-    GAMresult readInstanceBlockPageDirBase(std::uint64_t instBlockPhysAddr, std::uint64_t* pPageDirBase) const;
+    // Read and check the instance block at instBlockPhysAddr and write its page directory base to *pPageDirectoryBase.
+    GAMresult readInstanceBlockPageDirectoryBase(std::uint64_t  instBlockPhysAddr,
+                                                 std::uint64_t* pPageDirectoryBase) const;
 
     // Non-owning pointer to the device memory that holds instance blocks.
     const memory::DeviceMemory* m_pDeviceMemory;
@@ -100,7 +101,7 @@ private:
     HostWindowMode m_hostWindowMode;
 
     // Page directory base copied from the instance block at the last successful virtual-mode commit, or 0.
-    std::uint64_t m_hostWindowPageDirBase;
+    std::uint64_t m_hostWindowPageDirectoryBase;
 
     // Values of GAM_REG_BUS_SW_SCRATCH(0) .. GAM_REG_BUS_SW_SCRATCH(kBusSwScratchCount - 1).
     std::uint32_t m_swScratch[kBusSwScratchCount];

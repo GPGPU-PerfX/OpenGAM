@@ -606,16 +606,16 @@ GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
     const mmio::BusBank& busBank = m_pRegisterFile->getBusBank();
     GAM_ASSERT(busBank.getHostWindowMode() == mmio::HostWindowMode::Virtual);
 
-    const std::uint64_t pageDirBase  = busBank.getHostWindowPageDirBase();
-    const std::uint64_t memSize      = m_pDeviceMemory->getSize();
-    std::uint64_t       pageVirtAddr = virtAddr & ~(gmmu::kPageSize - 1U);
-    std::uint64_t       offset       = virtAddr & (gmmu::kPageSize - 1U);
-    std::uint64_t       remaining    = static_cast<std::uint64_t>(size);
+    const std::uint64_t pageDirectoryBase = busBank.getHostWindowPageDirectoryBase();
+    const std::uint64_t memSize           = m_pDeviceMemory->getSize();
+    std::uint64_t       pageVirtAddr      = virtAddr & ~(gmmu::kPageSize - 1U);
+    std::uint64_t       offset            = virtAddr & (gmmu::kPageSize - 1U);
+    std::uint64_t       remaining         = static_cast<std::uint64_t>(size);
     for (std::uint64_t page = 0; page < pageCount; ++page)
     {
         const std::uint64_t chunkSize    = std::min(gmmu::kPageSize - offset, remaining);
         std::uint64_t       pagePhysAddr = 0;
-        result                           = m_pGmmu->walkFromPageDirBase(pageDirBase, pageVirtAddr, &pagePhysAddr);
+        result = m_pGmmu->walkFromPageDirectoryBase(pageDirectoryBase, pageVirtAddr, &pagePhysAddr);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);

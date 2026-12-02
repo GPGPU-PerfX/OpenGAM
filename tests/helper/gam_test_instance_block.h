@@ -27,11 +27,14 @@ namespace helper
 class GamTestInstanceBlock
 {
 public:
-    // Return the GAM_INST_PAGE_DIR_BASE_LO word for pageDirBase with the given aperture and page-table format.
-    static std::uint32_t makePageDirBaseLo(std::uint64_t pageDirBase, std::uint32_t aperture, std::uint32_t ptFormat);
+    // Return the GAM_INST_PAGE_DIRECTORY_BASE_LO word for pageDirectoryBase with the given aperture and page-table
+    // format.
+    static std::uint32_t makePageDirectoryBaseLo(std::uint64_t pageDirectoryBase,
+                                                 std::uint32_t aperture,
+                                                 std::uint32_t ptFormat);
 
-    // Return the GAM_INST_PAGE_DIR_BASE_HI word for pageDirBase.
-    static std::uint32_t makePageDirBaseHi(std::uint64_t pageDirBase);
+    // Return the GAM_INST_PAGE_DIRECTORY_BASE_HI word for pageDirectoryBase.
+    static std::uint32_t makePageDirectoryBaseHi(std::uint64_t pageDirectoryBase);
 
     // Return the GAM_REG_BUS_HOST_WINDOW_BIND_LO value for mode, aperture, and the instance block at instBlockPhysAddr.
     static std::uint32_t makeBindLo(std::uint32_t mode, std::uint32_t aperture, std::uint64_t instBlockPhysAddr);
@@ -39,16 +42,16 @@ public:
     // Return the GAM_REG_BUS_HOST_WINDOW_BIND_HI value for the instance block at instBlockPhysAddr.
     static std::uint32_t makeBindHi(std::uint64_t instBlockPhysAddr);
 
-    // Write pageDirBaseLo and pageDirBaseHi to the page directory base words of the instance block at
+    // Write pageDirectoryBaseLo and pageDirectoryBaseHi to the page directory base words of the instance block at
     // instBlockPhysAddr on gpu.
     static GAMresult writeWords(GAMgpu        gpu,
                                 std::uint64_t instBlockPhysAddr,
-                                std::uint32_t pageDirBaseLo,
-                                std::uint32_t pageDirBaseHi);
+                                std::uint32_t pageDirectoryBaseLo,
+                                std::uint32_t pageDirectoryBaseHi);
 
-    // Write a valid device-memory, four-level page directory base pageDirBase to the instance block at
+    // Write a valid device-memory, four-level page directory base pageDirectoryBase to the instance block at
     // instBlockPhysAddr on gpu.
-    static GAMresult write(GAMgpu gpu, std::uint64_t instBlockPhysAddr, std::uint64_t pageDirBase);
+    static GAMresult write(GAMgpu gpu, std::uint64_t instBlockPhysAddr, std::uint64_t pageDirectoryBase);
 
     // Commit a virtual-mode host window binding of gpu to the device-memory instance block at instBlockPhysAddr.
     static GAMresult bindVirtual(GAMgpu gpu, std::uint64_t instBlockPhysAddr);

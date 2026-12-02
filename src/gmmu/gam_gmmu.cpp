@@ -190,7 +190,7 @@ GAMresult Gmmu::walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* 
         return result;
     }
 
-    result = walkFromPageDirBase(pAddressSpace->pageTableRoot(), virtAddr, pPhysAddrPage);
+    result = walkFromPageDirectoryBase(pAddressSpace->pageTableRoot(), virtAddr, pPhysAddrPage);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
@@ -201,20 +201,20 @@ GAMresult Gmmu::walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* 
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::walkFromPageDirBase(std::uint64_t  pageDirBase,
-                                    std::uint64_t  virtAddr,
-                                    std::uint64_t* pPhysAddrPage) const
+GAMresult Gmmu::walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
+                                          std::uint64_t  virtAddr,
+                                          std::uint64_t* pPhysAddrPage) const
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(m_pDeviceMemory != nullptr);
     GAM_ASSERT(pPhysAddrPage != nullptr);
-    GAM_ASSERT(isPageAligned(pageDirBase));
+    GAM_ASSERT(isPageAligned(pageDirectoryBase));
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));
 
     // Table pages are page aligned, so an entry address does not overflow.
     const std::uint64_t memSize       = m_pDeviceMemory->getSize();
-    std::uint64_t       tablePhysAddr = pageDirBase;
+    std::uint64_t       tablePhysAddr = pageDirectoryBase;
     for (int level = 0; level < kPageTableLevelCount; ++level)
     {
         const std::uint64_t entryPhysAddr =

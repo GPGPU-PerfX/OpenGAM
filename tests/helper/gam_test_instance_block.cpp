@@ -17,23 +17,23 @@ namespace helper
 {
 
 // =====================================================================================================================
-std::uint32_t GamTestInstanceBlock::makePageDirBaseLo(std::uint64_t pageDirBase,
-                                                      std::uint32_t aperture,
-                                                      std::uint32_t ptFormat)
+std::uint32_t GamTestInstanceBlock::makePageDirectoryBaseLo(std::uint64_t pageDirectoryBase,
+                                                            std::uint32_t aperture,
+                                                            std::uint32_t ptFormat)
 {
     std::uint32_t value = 0;
-    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIR_BASE_LO_APERTURE, value, aperture);
-    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIR_BASE_LO_PT_FORMAT, value, ptFormat);
-    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIR_BASE_LO_ADDR,
+    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, value, aperture);
+    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT, value, ptFormat);
+    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_ADDR,
                           value,
-                          static_cast<std::uint32_t>(pageDirBase >> gam::gmmu::kInstanceBlockShift));
+                          static_cast<std::uint32_t>(pageDirectoryBase >> gam::gmmu::kInstanceBlockShift));
     return value;
 }
 
 // =====================================================================================================================
-std::uint32_t GamTestInstanceBlock::makePageDirBaseHi(std::uint64_t pageDirBase)
+std::uint32_t GamTestInstanceBlock::makePageDirectoryBaseHi(std::uint64_t pageDirectoryBase)
 {
-    return static_cast<std::uint32_t>(pageDirBase >> 32);
+    return static_cast<std::uint32_t>(pageDirectoryBase >> 32);
 }
 
 // =====================================================================================================================
@@ -59,13 +59,13 @@ std::uint32_t GamTestInstanceBlock::makeBindHi(std::uint64_t instBlockPhysAddr)
 // =====================================================================================================================
 GAMresult GamTestInstanceBlock::writeWords(GAMgpu        gpu,
                                            std::uint64_t instBlockPhysAddr,
-                                           std::uint32_t pageDirBaseLo,
-                                           std::uint32_t pageDirBaseHi)
+                                           std::uint32_t pageDirectoryBaseLo,
+                                           std::uint32_t pageDirectoryBaseHi)
 {
     GAMresult result = GAM_SUCCESS;
 
     result = gamGpuWritePhysicalMemory(
-        gpu, instBlockPhysAddr + GAM_INST_PAGE_DIR_BASE_LO, &pageDirBaseLo, sizeof(pageDirBaseLo));
+        gpu, instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_LO, &pageDirectoryBaseLo, sizeof(pageDirectoryBaseLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write test instance block, result=%d", result);
@@ -73,7 +73,7 @@ GAMresult GamTestInstanceBlock::writeWords(GAMgpu        gpu,
     }
 
     result = gamGpuWritePhysicalMemory(
-        gpu, instBlockPhysAddr + GAM_INST_PAGE_DIR_BASE_HI, &pageDirBaseHi, sizeof(pageDirBaseHi));
+        gpu, instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_HI, &pageDirectoryBaseHi, sizeof(pageDirectoryBaseHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write test instance block, result=%d", result);
@@ -84,16 +84,16 @@ GAMresult GamTestInstanceBlock::writeWords(GAMgpu        gpu,
 }
 
 // =====================================================================================================================
-GAMresult GamTestInstanceBlock::write(GAMgpu gpu, std::uint64_t instBlockPhysAddr, std::uint64_t pageDirBase)
+GAMresult GamTestInstanceBlock::write(GAMgpu gpu, std::uint64_t instBlockPhysAddr, std::uint64_t pageDirectoryBase)
 {
     GAMresult result = GAM_SUCCESS;
 
     result = writeWords(gpu,
                         instBlockPhysAddr,
-                        makePageDirBaseLo(pageDirBase,
-                                          GAM_INST_PAGE_DIR_BASE_LO_APERTURE_DEVICE_MEMORY,
-                                          GAM_INST_PAGE_DIR_BASE_LO_PT_FORMAT_FOUR_LEVEL),
-                        makePageDirBaseHi(pageDirBase));
+                        makePageDirectoryBaseLo(pageDirectoryBase,
+                                                GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
+                                                GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL),
+                        makePageDirectoryBaseHi(pageDirectoryBase));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write test instance block, result=%d", result);
