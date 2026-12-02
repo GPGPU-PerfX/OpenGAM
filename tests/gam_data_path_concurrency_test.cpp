@@ -282,6 +282,7 @@ TEST_F(GamDataPathConcurrencyTest, HostWindowAccessesAndRebindsInterleaveOnOneGp
     {
         ASSERT_EQ(allocator.allocate(1, &dataPages[i]), GAM_SUCCESS);
     }
+
     for (int space = 0; space < 2; ++space)
     {
         ASSERT_EQ(builder.createRoot(&roots[space]), GAM_SUCCESS);
