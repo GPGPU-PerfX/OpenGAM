@@ -63,7 +63,7 @@ GAMresult BusBank::read(std::uint32_t offset, std::uint32_t* pValue) const
         return result;
     }
 
-    if (offset == kBusHostWindowBindHi)
+    else if (offset == kBusHostWindowBindHi)
     {
         *pValue = m_hostWindowBindHi;
         return result;
@@ -104,7 +104,7 @@ GAMresult BusBank::write(std::uint32_t offset, std::uint32_t value)
         return result;
     }
 
-    if (offset == kBusHostWindowBindHi)
+    else if (offset == kBusHostWindowBindHi)
     {
         result = commitHostWindowBind(GAM_FIELD_GET(GAM_REG_BUS_HOST_WINDOW_BIND_HI_PTR, value));
         if (result != GAM_SUCCESS)
