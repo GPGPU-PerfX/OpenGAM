@@ -30,6 +30,7 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_pDeviceMemory(nullptr)
     , m_pGmmu(nullptr)
     , m_pCmdProcessor(nullptr)
+    , m_pRegisterFile(nullptr)
 {
     pthread_mutex_init(&m_mutex, nullptr);
 }
@@ -37,6 +38,7 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
 // =====================================================================================================================
 Gpu::~Gpu()
 {
+    destroyRegisterFile();
     destroyCmdProcessor();
     destroyGmmu();
     destroyDeviceMemory();
@@ -185,6 +187,12 @@ void Gpu::reset()
 void Gpu::resetLocked()
 {
     // TODO: Drain and free per-GPU work when the GPU model owns outstanding work.
+    // Registers are reset first because register banks control the units reset after them.
+    if (m_pRegisterFile != nullptr)
+    {
+        m_pRegisterFile->reset();
+    }
+
     if (m_pCmdProcessor != nullptr)
     {
         m_pCmdProcessor->reset();
@@ -346,6 +354,54 @@ cp::CmdProcessor* Gpu::getCmdProcessor()
 }
 
 // =====================================================================================================================
+GAMresult Gpu::createRegisterFile()
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_pRegisterFile != nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
+        return result;
+    }
+
+    mmio::RegisterFile* pRegisterFile = nullptr;
+    result                            = mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
+        return result;
+    }
+
+    m_pRegisterFile = pRegisterFile;
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::destroyRegisterFile()
+{
+    if (m_pRegisterFile == nullptr)
+    {
+        return;
+    }
+
+    delete m_pRegisterFile;
+    m_pRegisterFile = nullptr;
+}
+
+// =====================================================================================================================
+const mmio::RegisterFile* Gpu::getRegisterFile() const
+{
+    return m_pRegisterFile;
+}
+
+// =====================================================================================================================
+mmio::RegisterFile* Gpu::getRegisterFile()
+{
+    return const_cast<mmio::RegisterFile*>(static_cast<const Gpu*>(this)->getRegisterFile());
+}
+
+// =====================================================================================================================
 const gmmu::Gmmu* Gpu::getGmmu() const
 {
     return m_pGmmu;
@@ -441,6 +497,60 @@ GAMresult Gpu::writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSr
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write device memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::readRegister(std::uint32_t offset, std::uint32_t* pValue) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = readRegisterLocked(offset, pValue);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::readRegisterLocked(std::uint32_t offset, std::uint32_t* pValue) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pRegisterFile != nullptr);
+    result = m_pRegisterFile->read(offset, pValue);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read register file, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::writeRegister(std::uint32_t offset, std::uint32_t value)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = writeRegisterLocked(offset, value);
+    pthread_mutex_unlock(&m_mutex);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::writeRegisterLocked(std::uint32_t offset, std::uint32_t value)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pRegisterFile != nullptr);
+    result = m_pRegisterFile->write(offset, value);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write register file, result=%d", result);
         return result;
     }
 

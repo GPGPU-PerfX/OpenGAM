@@ -252,3 +252,56 @@ extern "C" GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physA
 
     return result;
 }
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (value == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read gpu register, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read gpu register, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->readRegister(offset, value);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read gpu register, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write gpu register, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->writeRegister(offset, value);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write gpu register, result=%d", result);
+        return result;
+    }
+
+    return result;
+}

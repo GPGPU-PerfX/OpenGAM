@@ -29,6 +29,7 @@ add_subdirectory(src/gpc)
 add_subdirectory(src/memory)
 add_subdirectory(src/gmmu)
 add_subdirectory(src/cp)
+add_subdirectory(src/mmio)
 add_subdirectory(src/core)
 
 add_library(opengam SHARED src/opengam.cpp)
@@ -101,6 +102,8 @@ add_executable(gamUnittests
     tests/gam_gpu_attribute_test.cpp
     tests/gam_phys_mem_test.cpp
     tests/gam_data_path_concurrency_test.cpp
+    tests/gam_field_test.cpp
+    tests/gam_register_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE
@@ -114,4 +117,4 @@ install(TARGETS opengam
     ARCHIVE DESTINATION lib
     RUNTIME DESTINATION bin
 )
-install(FILES include/opengam.h include/opengam_typedefs.h DESTINATION include)
+install(FILES include/opengam.h include/opengam_typedefs.h include/opengam_registers.h DESTINATION include)

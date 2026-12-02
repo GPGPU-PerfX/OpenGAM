@@ -112,6 +112,14 @@ GAMresult GpuRegistry::create(Gpu**         ppGpu,
                 return result;
             }
 
+            result = pGpu->createRegisterFile();
+            if (result != GAM_SUCCESS)
+            {
+                delete pGpu;
+                GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+                return result;
+            }
+
             m_pGpus[i] = pGpu;
             ++m_count;
             if (m_gpuHandleCounter == INT_MAX)

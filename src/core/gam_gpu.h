@@ -9,11 +9,11 @@
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
  * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one device-memory
- * object, one GMMU with 16 address spaces, and one command processor. It does not model BAR MMIO or execute work.
+ * object, one GMMU with 16 address spaces, one command processor, and one register file. It does not execute work.
  * Boundary methods may be called concurrently from multiple threads. The caller must guarantee that no call is in
  * flight on this GPU during reset or destruction.
  *
- * @todo Model BAR MMIO and execute work when those capabilities are part of the GPU representation.
+ * @todo Execute work when that capability is part of the GPU representation.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H
@@ -23,6 +23,7 @@
 #include "gam_device_memory.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
+#include "gam_register_file.h"
 
 #include <opengam.h>
 
@@ -40,13 +41,18 @@ inline constexpr std::uint16_t kSoftwarePciVendorId  = 0x0824;
 inline constexpr std::uint16_t kSoftwarePciDeviceId  = 0x1978;
 inline constexpr std::uint32_t kSoftwarePciClassCode = 0x030200;
 
+// OpenGAM software/model chip identity reported in GAM_REG_MC_BOOT_0: architecture 0x01, implementation 0x00,
+// revision 1.0.
+inline constexpr mmio::ChipIdentity kSoftwareChipIdentity = {0x01, 0x00, 0x01, 0x00};
+
 class Gpu
 {
 public:
     // Construct a software GPU with a stable ordinal, an issued handle, and the given PCI identity fields.
     Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
 
-    // Destroy the command processor, the GMMU, the device memory, and the GPC, TPC, and SM tree owned by this GPU.
+    // Destroy the register file, the command processor, the GMMU, the device memory, and the GPC, TPC, and SM tree
+    // owned by this GPU.
     ~Gpu();
 
     // Not copyable.
@@ -113,6 +119,16 @@ public:
     // Return the mutable command processor owned by this GPU, or null if none has been created.
     cp::CmdProcessor* getCmdProcessor();
 
+    // Create the register file. It is created after the command processor because register banks control the other
+    // units. On failure, leave this GPU with no register file.
+    GAMresult createRegisterFile();
+
+    // Return the register file owned by this GPU, or null if none has been created.
+    const mmio::RegisterFile* getRegisterFile() const;
+
+    // Return the mutable register file owned by this GPU, or null if none has been created.
+    mmio::RegisterFile* getRegisterFile();
+
     // Write the value of attribute into *pValue. Takes m_mutex once.
     GAMresult getAttribute(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
 
@@ -122,8 +138,15 @@ public:
     // Copy size bytes from pSrc into physical address physAddr. Takes m_mutex once.
     GAMresult writePhysicalMemory(std::uint64_t physAddr, const void* pSrc, std::size_t size);
 
-    // Reset the command processor, GMMU translation state, and device memory, then walk owned GPCs. The object,
-    // handle, topology, device memory, command processor, and GMMU remain valid. Takes m_mutex once.
+    // Read the 32-bit register at the register-space offset into *pValue. Takes m_mutex once.
+    GAMresult readRegister(std::uint32_t offset, std::uint32_t* pValue) const;
+
+    // Write value to the 32-bit register at the register-space offset. Takes m_mutex once.
+    GAMresult writeRegister(std::uint32_t offset, std::uint32_t value);
+
+    // Reset the register file, the command processor, GMMU translation state, and device memory, then walk owned
+    // GPCs. The object, handle, topology, device memory, command processor, GMMU, and register file remain valid.
+    // Takes m_mutex once.
     void reset();
 
 private:
@@ -139,6 +162,9 @@ private:
     // Destroy the owned command processor.
     void destroyCmdProcessor();
 
+    // Destroy the owned register file.
+    void destroyRegisterFile();
+
     // Write the value of attribute into *pValue. Caller holds m_mutex.
     GAMresult getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
 
@@ -147,6 +173,12 @@ private:
 
     // Copy size bytes from pSrc into physical address physAddr. Caller holds m_mutex.
     GAMresult writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSrc, std::size_t size);
+
+    // Read the 32-bit register at the register-space offset into *pValue. Caller holds m_mutex.
+    GAMresult readRegisterLocked(std::uint32_t offset, std::uint32_t* pValue) const;
+
+    // Write value to the 32-bit register at the register-space offset. Caller holds m_mutex.
+    GAMresult writeRegisterLocked(std::uint32_t offset, std::uint32_t value);
 
     // Reset owned components. Caller holds m_mutex.
     void resetLocked();
@@ -189,6 +221,9 @@ private:
 
     // Owned command processor, or null when this GPU has no command processor.
     cp::CmdProcessor* m_pCmdProcessor;
+
+    // Owned register file, or null when this GPU has no register file.
+    mmio::RegisterFile* m_pRegisterFile;
 };
 
 } // namespace core
