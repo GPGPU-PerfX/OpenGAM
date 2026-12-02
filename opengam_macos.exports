@@ -19,3 +19,5 @@ _gamGpuReadPhysicalMemory
 _gamGpuWritePhysicalMemory
 _gamGpuReadRegister
 _gamGpuWriteRegister
+_gamGpuReadMemory
+_gamGpuWriteMemory

@@ -31,4 +31,4 @@ target_compile_options(mmio PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )
 
-target_link_libraries(mmio PUBLIC util)
+target_link_libraries(mmio PUBLIC util memory gmmu)

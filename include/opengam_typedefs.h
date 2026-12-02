@@ -218,6 +218,34 @@ typedef GAMresult GAMAPI (*PFN_gamGpuReadRegister_v20)(GAMgpu gpu, uint32_t offs
  */
 typedef GAMresult GAMAPI (*PFN_gamGpuWriteRegister_v20)(GAMgpu gpu, uint32_t offset, uint32_t value);
 
+/**
+ * @def PFN_gamGpuReadMemory
+ * @brief Latest function-pointer type for ::gamGpuReadMemory.
+ */
+#define PFN_gamGpuReadMemory PFN_gamGpuReadMemory_v20
+
+/**
+ * @brief Function pointer for ::gamGpuReadMemory, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
+ * virtual address \p virtAddr through the bound host window of \p gpu into \p dst after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuReadMemory_v20)(GAMgpu gpu, uint64_t virtAddr, void* dst, size_t size);
+
+/**
+ * @def PFN_gamGpuWriteMemory
+ * @brief Latest function-pointer type for ::gamGpuWriteMemory.
+ */
+#define PFN_gamGpuWriteMemory PFN_gamGpuWriteMemory_v20
+
+/**
+ * @brief Function pointer for ::gamGpuWriteMemory, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
+ * \p src into virtual address \p virtAddr through the bound host window of \p gpu after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuWriteMemory_v20)(GAMgpu gpu, uint64_t virtAddr, const void* src, size_t size);
+
 #ifdef __cplusplus
 }
 #endif

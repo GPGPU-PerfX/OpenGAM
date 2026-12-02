@@ -86,7 +86,9 @@ add_subdirectory(third_party/googletest "${CMAKE_BINARY_DIR}/googletest" EXCLUDE
 # with the shared library.
 add_executable(gamUnittests
     src/opengam.cpp
+    tests/helper/gam_test_instance_block.cpp
     tests/helper/gam_test_page_allocator.cpp
+    tests/helper/gam_test_page_table_builder.cpp
     tests/gam_model_get_version_test.cpp
     tests/gam_align_test.cpp
     tests/gam_log_test.cpp
@@ -104,6 +106,7 @@ add_executable(gamUnittests
     tests/gam_data_path_concurrency_test.cpp
     tests/gam_field_test.cpp
     tests/gam_register_test.cpp
+    tests/gam_host_window_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE

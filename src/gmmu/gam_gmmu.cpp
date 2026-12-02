@@ -5,6 +5,7 @@
 
 #include "gam_gmmu.h"
 
+#include "gam_assert.h"
 #include "gam_log.h"
 
 #include <new>
@@ -189,17 +190,54 @@ GAMresult Gmmu::walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* 
         return result;
     }
 
-    std::uint64_t tablePhysAddr = pAddressSpace->pageTableRoot();
+    result = walkFromPageDirectoryBase(pAddressSpace->pageTableRoot(), virtAddr, pPhysAddrPage);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gmmu::walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
+                                          std::uint64_t  virtAddr,
+                                          std::uint64_t* pPhysAddrPage) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(pPhysAddrPage != nullptr);
+    GAM_ASSERT(isPageAligned(pageDirectoryBase));
+    GAM_ASSERT(isVirtualAddressInRange(virtAddr));
+
+    // Table pages are page aligned, so an entry address does not overflow.
+    const std::uint64_t memSize       = m_pDeviceMemory->getSize();
+    std::uint64_t       tablePhysAddr = pageDirectoryBase;
     for (int level = 0; level < kPageTableLevelCount; ++level)
     {
         const std::uint64_t entryPhysAddr =
             tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(virtAddr, level)) * kPageTableEntrySize);
+        if ((memSize < kPageTableEntrySize) || (entryPhysAddr > (memSize - kPageTableEntrySize)))
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+            return result;
+        }
+
         std::uint64_t entry = 0;
         result              = readTableEntry(entryPhysAddr, &entry);
-        if ((result != GAM_SUCCESS) || (!pageTableEntryIsValid(entry)))
+        if (result != GAM_SUCCESS)
         {
-            result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+            return result;
+        }
+
+        if (!pageTableEntryIsValid(entry))
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
             return result;
         }
 
