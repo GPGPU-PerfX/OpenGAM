@@ -10,6 +10,8 @@
  * A `gam::mmio::RegisterFile` is the 32-bit register space of one GPU, `[0, kRegisterSpaceSize)`. It owns one object
  * per register bank and the fixed table `kBanks`, sorted by base offset. An access must be 4-byte aligned and lie in
  * the space. The register file finds the bank whose range holds the offset and passes the bank-relative offset to it.
+ * The register file holds a non-owning pointer to the GPU's device memory and passes it to the BUS bank, which reads
+ * instance blocks from it when a host window binding is committed.
  * Each bank dispatches on that offset to a named register and has no flat backing store. An offset outside every bank,
  * or an offset in a bank that does not name a register, is rejected with `GAM_ERROR_INVALID_VALUE`. A failed access
  * does not write the read value and does not change any register. The register file and its banks take no locks; the
@@ -71,7 +73,10 @@ class RegisterFile
 {
 public:
     // Create a register file with every register at its reset value and write the object to *ppRegisterFile.
-    static GAMresult create(RegisterFile** ppRegisterFile, const ChipIdentity& chipIdentity);
+    // pDeviceMemory holds instance blocks read by the BUS bank and must outlive the register file.
+    static GAMresult create(RegisterFile**              ppRegisterFile,
+                            const ChipIdentity&         chipIdentity,
+                            const memory::DeviceMemory* pDeviceMemory);
 
     // Not copyable.
     RegisterFile(const RegisterFile&) = delete;
@@ -88,9 +93,13 @@ public:
     // Restore every register to its reset value.
     void reset();
 
+    // Return the host bus interface bank, which holds the committed host window state.
+    const BusBank& getBusBank() const;
+
 private:
-    // Construct a register file whose chip identification bank reports chipIdentity.
-    explicit RegisterFile(const ChipIdentity& chipIdentity);
+    // Construct a register file whose chip identification bank reports chipIdentity and whose BUS bank reads instance
+    // blocks from pDeviceMemory.
+    RegisterFile(const ChipIdentity& chipIdentity, const memory::DeviceMemory* pDeviceMemory);
 
     // Return the bank entry whose range holds offset, or null when no bank holds it.
     static const BankEntry* findBank(std::uint32_t offset);

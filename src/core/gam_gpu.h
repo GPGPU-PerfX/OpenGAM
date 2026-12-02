@@ -9,7 +9,9 @@
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
  * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one device-memory
- * object, one GMMU with 16 address spaces, one command processor, and one register file. It does not execute work.
+ * object, one GMMU with 16 address spaces, one command processor, and one register file. Host virtual accesses go
+ * through the host window: they translate from the page directory base committed in the register file's BUS bank with
+ * the GMMU walk that takes no ASID and no TLB. It does not execute work.
  * Boundary methods may be called concurrently from multiple threads. The caller must guarantee that no call is in
  * flight on this GPU during reset or destruction.
  *
@@ -119,8 +121,8 @@ public:
     // Return the mutable command processor owned by this GPU, or null if none has been created.
     cp::CmdProcessor* getCmdProcessor();
 
-    // Create the register file. It is created after the command processor because register banks control the other
-    // units. On failure, leave this GPU with no register file.
+    // Create the register file bound to this GPU's device memory. It is created after the command processor because
+    // register banks control the other units. On failure, leave this GPU with no register file.
     GAMresult createRegisterFile();
 
     // Return the register file owned by this GPU, or null if none has been created.
@@ -143,6 +145,12 @@ public:
 
     // Write value to the 32-bit register at the register-space offset. Takes m_mutex once.
     GAMresult writeRegister(std::uint32_t offset, std::uint32_t value);
+
+    // Copy size bytes from virtual address virtAddr through the bound host window into pDst. Takes m_mutex once.
+    GAMresult readMemory(std::uint64_t virtAddr, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into virtual address virtAddr through the bound host window. Takes m_mutex once.
+    GAMresult writeMemory(std::uint64_t virtAddr, const void* pSrc, std::size_t size);
 
     // Reset the register file, the command processor, GMMU translation state, and device memory, then walk owned
     // GPCs. The object, handle, topology, device memory, command processor, GMMU, and register file remain valid.
@@ -179,6 +187,19 @@ private:
 
     // Write value to the 32-bit register at the register-space offset. Caller holds m_mutex.
     GAMresult writeRegisterLocked(std::uint32_t offset, std::uint32_t value);
+
+    // Translate every page of [virtAddr, virtAddr + size) from the committed host window page directory base and write
+    // the physical address of each page's part of the access to pPhysAddrs[0 .. pageCount - 1]. Caller holds m_mutex.
+    GAMresult translateRangeLocked(std::uint64_t  virtAddr,
+                                   std::size_t    size,
+                                   std::uint64_t* pPhysAddrs,
+                                   std::uint64_t  pageCount) const;
+
+    // Copy size bytes from virtual address virtAddr through the bound host window into pDst. Caller holds m_mutex.
+    GAMresult readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into virtual address virtAddr through the bound host window. Caller holds m_mutex.
+    GAMresult writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::size_t size);
 
     // Reset owned components. Caller holds m_mutex.
     void resetLocked();

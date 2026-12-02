@@ -37,13 +37,16 @@ constexpr bool isBankTableValid()
 static_assert(isBankTableValid(), "register banks must be sorted by base, not overlap, and lie in the register space");
 
 // =====================================================================================================================
-GAMresult RegisterFile::create(RegisterFile** ppRegisterFile, const ChipIdentity& chipIdentity)
+GAMresult RegisterFile::create(RegisterFile**              ppRegisterFile,
+                               const ChipIdentity&         chipIdentity,
+                               const memory::DeviceMemory* pDeviceMemory)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(ppRegisterFile != nullptr);
+    GAM_ASSERT(pDeviceMemory != nullptr);
 
-    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity);
+    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pDeviceMemory);
     if (pRegisterFile == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -56,9 +59,9 @@ GAMresult RegisterFile::create(RegisterFile** ppRegisterFile, const ChipIdentity
 }
 
 // =====================================================================================================================
-RegisterFile::RegisterFile(const ChipIdentity& chipIdentity)
+RegisterFile::RegisterFile(const ChipIdentity& chipIdentity, const memory::DeviceMemory* pDeviceMemory)
     : m_chipIdentificationBank(chipIdentity)
-    , m_busBank()
+    , m_busBank(pDeviceMemory)
 {
 }
 
@@ -183,6 +186,12 @@ void RegisterFile::reset()
 {
     m_chipIdentificationBank.reset();
     m_busBank.reset();
+}
+
+// =====================================================================================================================
+const BusBank& RegisterFile::getBusBank() const
+{
+    return m_busBank;
 }
 
 } // namespace mmio

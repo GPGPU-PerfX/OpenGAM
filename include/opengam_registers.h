@@ -26,6 +26,7 @@
  * - `GAM_REG_<UNIT>_<REGISTER>__COUNT` is the number of elements of a register array.
  * - `GAM_REG_<UNIT>_<REGISTER>_<FIELD>` is a field written as `high:low`, both bit positions inclusive. In C and C++,
  *   `(1 ? GAM_REG_..._<FIELD>)` evaluates to the high bit and `(0 ? GAM_REG_..._<FIELD>)` to the low bit.
+ * - `GAM_REG_<UNIT>_<REGISTER>_<FIELD>_<VALUE>` is a named value of a field, before it is shifted into the field.
  *
  * Bits of a register that are not covered by a field listed here are reserved. Writes ignore reserved bits, and reads
  * return 0 in them. Additional registers will be added to this header without changing the offset or the fields of an
@@ -66,6 +67,74 @@
  *
  * @{
  */
+
+/**
+ * Host window bind register, low word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset.
+ *
+ * The host window is the path that ::gamGpuReadMemory and ::gamGpuWriteMemory use. Its binding is set by writing this
+ * register and then ::GAM_REG_BUS_HOST_WINDOW_BIND_HI. A write to this register only stages its value; it does not
+ * change the committed binding. A write to ::GAM_REG_BUS_HOST_WINDOW_BIND_HI commits a binding made of the staged low
+ * word and the written high word. Every effect of the commit completes before ::gamGpuWriteRegister returns, so
+ * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_PENDING always reads 0 afterward.
+ *
+ * Committing ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_PHYSICAL always succeeds. The window leaves virtual mode, and
+ * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE and ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR are not checked. Physical mode
+ * is the reset state and means that the window is not bound to an instance block; it does not open a second physical
+ * access path, which stays with ::gamGpuReadPhysicalMemory and ::gamGpuWritePhysicalMemory.
+ *
+ * Committing ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL binds the window to the 4 KiB instance block at physical
+ * address `(BIND_HI.PTR << 32) | (BIND_LO.PTR << 12)` in device memory. The instance block is 4 KiB aligned, and
+ * software fills it with ::gamGpuWritePhysicalMemory. Its first two 32-bit words give the page directory base:
+ *
+ *     Byte 0x00, bits 1:0   : page directory aperture. 0 is device memory; other values are rejected.
+ *     Byte 0x00, bit  2     : page-table format. 0 is the OpenGAM four-level format of 4 KiB pages with 8-byte
+ *                             entries; 1 is rejected.
+ *     Byte 0x00, bits 31:12 : bits 31:12 of the page directory physical address.
+ *     Byte 0x04, bits 31:0  : bits 63:32 of the page directory physical address.
+ *
+ * Other bits and bytes of the instance block are reserved and ignored. The commit fails with
+ * ::GAM_ERROR_INVALID_VALUE when ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not
+ * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY, when the instance block or the 4 KiB page directory does
+ * not lie entirely in device memory, or when the instance block names an aperture or a format that is rejected. A
+ * failed commit changes neither ::GAM_REG_BUS_HOST_WINDOW_BIND_HI nor the committed binding; the staged low word keeps
+ * its value. A successful commit copies the page directory address, so a later change to the instance block takes
+ * effect only at the next successful commit. Page-table entries are read on every window access.
+ *
+ * @todo Publish the instance-block and page-table formats in an installed header, and accept system memory apertures,
+ * when those capabilities are modeled.
+ */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO 0x00001000U
+
+/** Read-only. 1 while a binding is being committed and 0 when idle. Writes ignore this bit. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_PENDING 0 : 0
+
+/** Window mode requested by the next commit. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE 1 : 1
+
+/** The window is not bound to an instance block. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_PHYSICAL 0U
+
+/** The window translates virtual addresses through the page directory of the bound instance block. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL 1U
+
+/** Aperture that holds the instance block. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE 3 : 2
+
+/** The instance block is in device memory. This is the only accepted aperture. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY 0U
+
+/** Bits 31:12 of the instance block physical address. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR 31 : 12
+
+/**
+ * Host window bind register, high word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. A write
+ * commits a binding as described for ::GAM_REG_BUS_HOST_WINDOW_BIND_LO. The register keeps the written value only when
+ * the commit succeeds.
+ */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_HI 0x00001004U
+
+/** Bits 63:32 of the instance block physical address. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_HI_PTR 31 : 0
 
 /**
  * Software scratch registers. Read-write and free for software use; the GPU does not interpret them. Each register

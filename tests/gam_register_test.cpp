@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "gam_device_memory.h"
 #include "gam_field.h"
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
@@ -31,7 +32,7 @@ constexpr gam::mmio::ChipIdentity kTestChipIdentity = {0x12, 0x34, 0x56, 0x78};
 constexpr std::uint32_t kUnimplementedOffsets[] = {
     GAM_REG_MC_BOOT_0 + 4U,
     gam::mmio::kChipIdentificationBankBase + gam::mmio::kChipIdentificationBankSize - 4U,
-    gam::mmio::kBusBankBase,
+    GAM_REG_BUS_HOST_WINDOW_BIND_HI + 4U,
     GAM_REG_BUS_SW_SCRATCH(0) - 4U,
     GAM_REG_BUS_SW_SCRATCH(GAM_REG_BUS_SW_SCRATCH__COUNT),
     gam::mmio::kBusBankBase + gam::mmio::kBusBankSize - 4U,
@@ -74,7 +75,9 @@ class GamRegisterFileTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::mmio::RegisterFile::create(&m_pRegisterFile, kTestChipIdentity), GAM_SUCCESS);
+        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+                  GAM_SUCCESS);
+        ASSERT_EQ(gam::mmio::RegisterFile::create(&m_pRegisterFile, kTestChipIdentity, m_pDeviceMemory), GAM_SUCCESS);
         ASSERT_NE(m_pRegisterFile, nullptr);
     }
 
@@ -82,9 +85,12 @@ protected:
     {
         delete m_pRegisterFile;
         m_pRegisterFile = nullptr;
+        delete m_pDeviceMemory;
+        m_pDeviceMemory = nullptr;
     }
 
-    gam::mmio::RegisterFile* m_pRegisterFile = nullptr;
+    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::mmio::RegisterFile*   m_pRegisterFile = nullptr;
 };
 
 TEST_F(GamRegisterFileTest, Boot0ReportsTheChipIdentityInEachField)
@@ -163,6 +169,8 @@ TEST_F(GamRegisterFileTest, LayoutPlacesBoot0AtZeroAndScratchInTheBusBank)
 {
     EXPECT_EQ(GAM_REG_MC_BOOT_0, 0U);
     EXPECT_EQ(gam::mmio::kBusBankBase, 0x1000U);
+    EXPECT_EQ(GAM_REG_BUS_HOST_WINDOW_BIND_LO, 0x1000U);
+    EXPECT_EQ(GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0x1004U);
     EXPECT_EQ(GAM_REG_BUS_SW_SCRATCH(0), 0x1100U);
     EXPECT_EQ(GAM_REG_BUS_SW_SCRATCH(GAM_REG_BUS_SW_SCRATCH__COUNT - 1U), 0x11FCU);
     EXPECT_EQ(gam::mmio::kRegisterSpaceSize, 16U * 1024U * 1024U);

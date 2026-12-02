@@ -3,6 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "gam_test_instance_block.h"
+#include "gam_test_page_allocator.h"
+#include "gam_test_page_table_builder.h"
+
 #include <opengam.h>
 #include <opengam_registers.h>
 
@@ -27,6 +31,10 @@ constexpr int           kParallelGpuCount          = 4;
 constexpr int           kParallelIterations        = 128;
 constexpr int           kRegisterThreadCount       = 4;
 constexpr int           kRegisterIterations        = 2048;
+constexpr int           kWindowThreadCount         = 4;
+constexpr int           kWindowIterations          = 1024;
+constexpr std::uint64_t kWindowPageSize            = 4096;
+constexpr std::uint64_t kWindowVirtAddr            = 0x0000004000000000ULL;
 
 bool isUniform(const std::uint8_t* pData, std::size_t size, std::uint8_t expected)
 {
@@ -247,6 +255,109 @@ TEST_F(GamDataPathConcurrencyTest, ScratchRegistersAndPhysicalMemoryInterleaveOn
         std::uint32_t read = 0;
         ASSERT_EQ(gamGpuReadRegister(gpu, GAM_REG_BUS_SW_SCRATCH(static_cast<std::uint32_t>(t)), &read), GAM_SUCCESS);
         EXPECT_EQ(read, (static_cast<std::uint32_t>(t) << 24) | static_cast<std::uint32_t>(kRegisterIterations - 1));
+    }
+
+    ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
+}
+
+TEST_F(GamDataPathConcurrencyTest, HostWindowAccessesAndRebindsInterleaveOnOneGpu)
+{
+    GAMgpu gpu = 0;
+    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
+
+    // Two instance blocks whose page tables map the same virtual pages to the same physical pages, so every access
+    // has one expected result whichever instance block is bound.
+    tests::helper::GamTestPageAllocator    allocator(kTestDeviceMemorySize);
+    tests::helper::GamTestPageTableBuilder builder(gpu, &allocator);
+    std::uint64_t                          roots[2]      = {};
+    std::uint64_t                          instBlocks[2] = {};
+    std::uint64_t                          dataPages[kWindowThreadCount];
+    for (int i = 0; i < kWindowThreadCount; ++i)
+    {
+        ASSERT_EQ(allocator.allocate(1, &dataPages[i]), GAM_SUCCESS);
+    }
+    for (int space = 0; space < 2; ++space)
+    {
+        ASSERT_EQ(builder.createRoot(&roots[space]), GAM_SUCCESS);
+        ASSERT_EQ(allocator.allocate(1, &instBlocks[space]), GAM_SUCCESS);
+        ASSERT_EQ(tests::helper::GamTestInstanceBlock::write(gpu, instBlocks[space], roots[space]), GAM_SUCCESS);
+        for (int i = 0; i < kWindowThreadCount; ++i)
+        {
+            const std::uint64_t virtAddr = kWindowVirtAddr + (static_cast<std::uint64_t>(i) * kWindowPageSize);
+            ASSERT_EQ(builder.mapPage(roots[space], virtAddr, dataPages[i]), GAM_SUCCESS);
+        }
+    }
+    ASSERT_EQ(tests::helper::GamTestInstanceBlock::bindVirtual(gpu, instBlocks[0]), GAM_SUCCESS);
+
+    std::atomic<int>         failures{0};
+    std::vector<std::thread> workers;
+    workers.reserve(static_cast<std::size_t>(kWindowThreadCount) + 2U);
+
+    // Each window thread owns one virtual page and checks that it always reads back its own last write.
+    for (int t = 0; t < kWindowThreadCount; ++t)
+    {
+        workers.emplace_back([&, t]() {
+            const std::uint64_t virtAddr = kWindowVirtAddr + (static_cast<std::uint64_t>(t) * kWindowPageSize);
+            for (int n = 0; n < kWindowIterations; ++n)
+            {
+                const std::uint8_t pattern = static_cast<std::uint8_t>((t * 64) + (n & 63));
+                std::uint8_t       written[512];
+                std::uint8_t       read[512] = {};
+                std::memset(written, pattern, sizeof(written));
+                if ((gamGpuWriteMemory(gpu, virtAddr + 100U, written, sizeof(written)) != GAM_SUCCESS) ||
+                    (gamGpuReadMemory(gpu, virtAddr + 100U, read, sizeof(read)) != GAM_SUCCESS) ||
+                    (!isUniform(read, sizeof(read), pattern)))
+                {
+                    failures.fetch_add(1);
+                    return;
+                }
+            }
+        });
+    }
+
+    // One thread commits bindings that alternate between the two instance blocks under the same GPU mutex.
+    workers.emplace_back([&]() {
+        for (int n = 0; n < kWindowIterations; ++n)
+        {
+            if (tests::helper::GamTestInstanceBlock::bindVirtual(gpu, instBlocks[n & 1]) != GAM_SUCCESS)
+            {
+                failures.fetch_add(1);
+                return;
+            }
+        }
+    });
+
+    // One thread accesses device physical memory outside the tables and data pages.
+    workers.emplace_back([&]() {
+        std::uint8_t written[256];
+        std::memset(written, 0x6BU, sizeof(written));
+        for (int n = 0; n < kWindowIterations; ++n)
+        {
+            std::uint8_t read[256] = {};
+            if ((gamGpuWritePhysicalMemory(gpu, kTestDeviceMemorySize - 0x1000U, written, sizeof(written)) !=
+                 GAM_SUCCESS) ||
+                (gamGpuReadPhysicalMemory(gpu, kTestDeviceMemorySize - 0x1000U, read, sizeof(read)) != GAM_SUCCESS) ||
+                (!isUniform(read, sizeof(read), 0x6BU)))
+            {
+                failures.fetch_add(1);
+                return;
+            }
+        }
+    });
+
+    for (std::thread& worker : workers)
+    {
+        worker.join();
+    }
+
+    EXPECT_EQ(failures.load(), 0);
+
+    for (int t = 0; t < kWindowThreadCount; ++t)
+    {
+        std::uint8_t read[512] = {};
+        ASSERT_EQ(gamGpuReadPhysicalMemory(gpu, dataPages[t] + 100U, read, sizeof(read)), GAM_SUCCESS);
+        EXPECT_TRUE(
+            isUniform(read, sizeof(read), static_cast<std::uint8_t>((t * 64) + ((kWindowIterations - 1) & 63))));
     }
 
     ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
