@@ -180,7 +180,12 @@ void CmdProcessor::destroyAllContexts()
             const int asid = m_pContexts[i]->getAsid();
             if ((m_pGmmu != nullptr) && (asid >= 0) && (asid < gmmu::kAsidCount))
             {
-                m_pGmmu->invalidateAsid(asid);
+                const gmmu::AddressSpace* pAddressSpace = m_pGmmu->getAddressSpace(asid);
+                if ((pAddressSpace != nullptr) && pAddressSpace->hasPageTableRoot())
+                {
+                    m_pGmmu->invalidatePageDirectory(gmmu::kPageDirectoryApertureDeviceMemory,
+                                                     pAddressSpace->pageTableRoot());
+                }
             }
 
             delete m_pContexts[i];
@@ -254,11 +259,11 @@ GAMresult CmdProcessor::destroyContext(Context* pContext)
     const int asid = pContext->getAsid();
     if ((m_pGmmu != nullptr) && (asid >= 0) && (asid < gmmu::kAsidCount))
     {
-        result = m_pGmmu->invalidateAsid(asid);
-        if (result != GAM_SUCCESS)
+        const gmmu::AddressSpace* pAddressSpace = m_pGmmu->getAddressSpace(asid);
+        if ((pAddressSpace != nullptr) && pAddressSpace->hasPageTableRoot())
         {
-            GAM_LOG_ERROR("failed to destroy context, result=%d", result);
-            return result;
+            m_pGmmu->invalidatePageDirectory(gmmu::kPageDirectoryApertureDeviceMemory,
+                                             pAddressSpace->pageTableRoot());
         }
     }
 

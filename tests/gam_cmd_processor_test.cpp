@@ -609,7 +609,8 @@ TEST_F(GamChannelTest, TwoContextsIsolateCachedTranslations)
     ASSERT_EQ(m_pCmdProcessor->translate(pSecondChannel, page, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, 7 * page);
 
-    ASSERT_EQ(m_pGmmu->invalidateAsid(firstAsid), GAM_SUCCESS);
+    m_pGmmu->invalidatePageDirectory(gam::gmmu::kPageDirectoryApertureDeviceMemory,
+                                     m_pGmmu->getAddressSpace(firstAsid)->pageTableRoot());
     ASSERT_EQ(writeLeaf(m_pGmmu, firstAsid, page, 3 * page), GAM_SUCCESS);
     ASSERT_EQ(writeLeaf(m_pGmmu, secondAsid, page, 9 * page), GAM_SUCCESS);
 

@@ -369,7 +369,7 @@ GAMresult Gpu::createRegisterFile()
         return result;
     }
 
-    if (m_pDeviceMemory == nullptr)
+    if ((m_pDeviceMemory == nullptr) || (m_pGmmu == nullptr))
     {
         result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -377,7 +377,7 @@ GAMresult Gpu::createRegisterFile()
     }
 
     mmio::RegisterFile* pRegisterFile = nullptr;
-    result = mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pDeviceMemory);
+    result = mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pDeviceMemory, m_pGmmu);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -613,9 +613,12 @@ GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
     std::uint64_t       remaining         = static_cast<std::uint64_t>(size);
     for (std::uint64_t page = 0; page < pageCount; ++page)
     {
-        const std::uint64_t chunkSize    = std::min(gmmu::kPageSize - offset, remaining);
-        std::uint64_t       pagePhysAddr = 0;
-        result = m_pGmmu->walkFromPageDirectoryBase(pageDirectoryBase, pageVirtAddr, &pagePhysAddr);
+        const std::uint64_t chunkSize = std::min(gmmu::kPageSize - offset, remaining);
+        std::uint64_t       physAddr  = 0;
+        result                        = m_pGmmu->translateFromPageDirectoryBase(gmmu::kPageDirectoryApertureDeviceMemory,
+                                                        pageDirectoryBase,
+                                                        pageVirtAddr + offset,
+                                                        &physAddr);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
@@ -624,7 +627,6 @@ GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
 
         // The walk does not range check the leaf page, so check this page's part of the access. The leaf page is page
         // aligned and offset is below kPageSize, so physAddr does not overflow.
-        const std::uint64_t physAddr = pagePhysAddr + offset;
         if ((physAddr > memSize) || (chunkSize > (memSize - physAddr)))
         {
             result = GAM_ERROR_NOT_MAPPED;

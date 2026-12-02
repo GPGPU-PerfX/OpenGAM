@@ -68,15 +68,19 @@ This file is the working guide for changes in this repository:
     address. A walk that meets a clear valid bit or a table entry outside device
     memory returns `GAM_ERROR_NOT_MAPPED`.
   - `walkFromPageDirectoryBase` walks from a given page directory base without an
-    ASID and without the TLB. The host window uses only this walk.
+    ASID and without the TLB. `translateFromPageDirectoryBase` looks up the TLB
+    first and walks on a miss. The host window uses that translate path.
   - `gam_instance_block.h` defines the 4 KiB instance-block format and
     `gam_page_table.h` the page-table format. Both are internal and are not
     installed.
-  - Each GMMU owns one shared ASID-tagged TLB. A TLB hit returns the cached
-    leaf page plus the page offset. A miss walks the page tables and fills
-    the TLB on success. The TLB is not coherent with device-memory
-    page-table writes. After a page-table change, software must invalidate,
-    or a later translate may return a stale translation.
+  - Each GMMU owns one shared TLB tagged by page-directory identity (aperture
+    and page-directory physical address) plus virtual page. A TLB hit returns
+    the cached leaf page plus the page offset. A miss walks the page tables and
+    fills the TLB on success. The TLB is not coherent with device-memory
+    page-table writes. After a page-table change, software must invalidate
+    through the MMU registers, or a later translate may return a stale
+    translation. `translate` for an ASID uses that ASID's current page-table
+    root as the page-directory tag and shares the same TLB.
   - Built as the static library `libgmmu.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -92,16 +96,19 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/mmio/` — internal register-space types, including `gam::mmio::RegisterFile`,
-  `gam::mmio::ChipIdentificationBank`, and `gam::mmio::BusBank`.
+  `gam::mmio::ChipIdentificationBank`, `gam::mmio::BusBank`, and `gam::mmio::MmuBank`.
   - Each GPU owns one register file, a 16 MiB space of 32-bit registers. It holds a fixed
     bank table sorted by base offset. A bank handles one hardware unit, receives
     bank-relative offsets, and dispatches to named registers; there is no flat backing
     store.
-  - Each bank has a handwritten layout header (`gam_reg_mc.h`, `gam_reg_bus.h`) that
-    derives its bank-relative offsets from `include/opengam_registers.h`.
-  - The register file holds a non-owning pointer to the GPU's device memory. The BUS bank
-    reads instance blocks from it when a host window binding is committed, and holds the
-    committed window mode and page directory base.
+  - Each bank has a handwritten layout header (`gam_reg_mc.h`, `gam_reg_bus.h`,
+    `gam_reg_mmu.h`) that derives its bank-relative offsets from
+    `include/opengam_registers.h`.
+  - The register file holds a non-owning pointer to the GPU's device memory and a
+    non-owning pointer to the GPU's GMMU. The GMMU must outlive the register file.
+    The BUS bank reads instance blocks from device memory when a host window binding
+    is committed, and holds the committed window mode and page directory base. The
+    MMU bank programs TLB invalidates on the GMMU.
   - Built as the static library `libmmio.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -261,6 +268,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
   `GamRegisterInitTest`, and `GamGpuRegistryRegisterFileTest`.
 - Host window coverage lives in `GamBusBankHostWindowTest`, `GamHostWindowTest`,
   `GamHostWindowInitTest`, and `GamDataPathConcurrencyTest`.
+- MMU invalidate coverage lives in `GamMmuInvalidateTest` and
+  `GamMmuInvalidateInitTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.
@@ -424,13 +433,25 @@ The workflow:
     these cases.
   - Reserved bits are ignored on write and read as 0.
   - Every effect of a write completes inside the call, under the GPU mutex.
-  - The register space has two banks: the chip identification bank at `0x0000`, with the
-    read-only chip identification register `GAM_REG_MC_BOOT_0` at offset 0,
-    and the BUS bank at `0x1000`, with the host window bind registers
+  - The register space has three banks: the chip identification bank at `0x0000`, with
+    the read-only chip identification register `GAM_REG_MC_BOOT_0` at offset 0; the
+    BUS bank at `0x1000`, with the host window bind registers
     `GAM_REG_BUS_HOST_WINDOW_BIND_LO` (`0x1000`) and `GAM_REG_BUS_HOST_WINDOW_BIND_HI`
     (`0x1004`), and 64 read-write software scratch registers
-    `GAM_REG_BUS_SW_SCRATCH(i)` at `0x1100 + 4 * i` that reset to 0. `0x1008` through
-    `0x10FC` do not name registers.
+    `GAM_REG_BUS_SW_SCRATCH(i)` at `0x1100 + 4 * i` that reset to 0 (`0x1008` through
+    `0x10FC` do not name registers); and the MMU bank at `0x2000`, with
+    `GAM_REG_MMU_INVALIDATE_PDB_LO` (`0x2000`), `GAM_REG_MMU_INVALIDATE_PDB_HI`
+    (`0x2004`), `GAM_REG_MMU_INVALIDATE_VA_LO` (`0x2008`),
+    `GAM_REG_MMU_INVALIDATE_VA_HI` (`0x200C`), and `GAM_REG_MMU_INVALIDATE` (`0x2010`).
+    Writes to the page-directory and virtual-address registers only stage values. A
+    write that sets `GAM_REG_MMU_INVALIDATE_TRIGGER` (bit 0) completes the invalidate
+    in the same call, then the trigger bit reads 0. `ALL_VA` (bit 1) skips the staged
+    virtual address; `ALL_PDB` (bit 2) skips the staged page directory; both bits
+    together flush the entire TLB. When `ALL_VA` is 0, exactly one 4 KiB page is
+    invalidated. `ACK` (bits 4:3) accepts only
+    `GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER` (0). Only a device-memory aperture is
+    accepted. A failed trigger returns `GAM_ERROR_INVALID_VALUE`, leaves the TLB
+    unchanged, and leaves the last committed control word unchanged.
   - `GAM_REG_MC_BOOT_0` fields are architecture (31:24), implementation
     (23:16), major revision (15:8), and minor revision (7:0). The value is
     fixed when the GPU is created and is not changed by reset.
@@ -476,12 +497,11 @@ The workflow:
   - Every page is translated from the committed page directory base before any byte is
     copied. A page that does not translate, or a translated byte outside device memory,
     returns `GAM_ERROR_NOT_MAPPED` and changes neither the destination nor device memory.
-  - The window path does not use the TLB, so a page-table change is seen by the next
-    access.
+  - The window path uses the PDB-tagged TLB. After a page-table change, software must
+    invalidate through the MMU registers, or a later access may return a stale
+    translation.
   - A zero `size` succeeds without translating when the pointer is non-null, `virtAddr` is
     below `2^48`, and the window is in virtual mode.
-  - TODO: Tag the TLB by page directory base and add invalidate registers, then let the
-    host window use the TLB.
 
 - `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
@@ -523,26 +543,30 @@ The workflow:
 - `gamGpuCreate` also creates one device-memory object, one GMMU under the
   GPU, one command processor, and one register file. The GMMU is a page-table walker and owns 16
   internal address spaces, ASIDs 0 through 15. All 16 are equivalent walked
-  spaces. Each GMMU also owns one shared ASID-tagged TLB. The TLB is tagged
-  by `(ASID, virtual page)`. It has 8 sets and 4 ways. The set index is
-  virtual address bits 14:12. These capacities are internal constants, not
-  process settings, and are not declared in `include/opengam.h`. A hit
-  returns the cached leaf physical page plus the page offset. A miss walks
-  the page tables and, on success, fills the TLB. Replacement in a full set
-  is deterministic FIFO per set. A hit does not update replacement state. A
-  fill of an existing `(ASID, virtual page)` updates the leaf physical page
-  in place and does not update replacement state.
+  spaces. Each GMMU also owns one shared TLB tagged by page-directory identity
+  (aperture and page-directory physical address) plus virtual page. It has 8
+  sets and 4 ways. The set index is virtual address bits 14:12. These capacities
+  are internal constants, not process settings, and are not declared in
+  `include/opengam.h`. A hit returns the cached leaf physical page plus the page
+  offset. A miss walks the page tables and, on success, fills the TLB.
+  Replacement in a full set is deterministic FIFO per set. A hit does not update
+  replacement state. A fill of an existing `(page-directory identity, virtual
+  page)` updates the leaf physical page in place and does not update replacement
+  state.
 - The TLB is not coherent with device-memory page-table writes. After a
   page-table change made through `writeTableEntry` or a direct device-memory
-  write, software must invalidate, or a later translate may return a stale
-  translation. A successful `setPageTableRoot` invalidates that ASID in the
-  TLB, even when the new root equals the old root. Destroying a context
-  invalidates that ASID and leaves the programmed root in place. Destroying
-  a channel does not invalidate. `invalidateAllAsids` clears every TLB
-  entry for every ASID and leaves programmed roots and device memory
-  unchanged. It is a full TLB shootdown, not a GPU reset. These invalidate
-  operations are internal. OpenGAM does not expose a public TLB handle or
-  public invalidate entry points.
+  write, software must invalidate through the MMU registers, or a later
+  translate may return a stale translation. `setPageTableRoot` only programs
+  the root and does not invalidate the TLB; a later lookup under a reused
+  page-directory identity may stay stale until software issues an explicit
+  invalidate through the same internal page-directory or full-TLB path that
+  the MMU invalidate registers use. Destroying a context invalidates that
+  page-directory identity, if a root is programmed, and leaves the programmed
+  root in place. Destroying a channel does not invalidate. A full TLB
+  shootdown clears every entry and leaves programmed roots and device memory
+  unchanged. It is not a GPU reset. OpenGAM does not expose a public TLB handle
+  or a `gamMmu*` invalidate ABI; callers program invalidates with
+  `gamGpuWriteRegister`.
 - The command processor binds a context to one free ASID and that ASID's
   address space. A channel is created under a context and inherits that
   context's ASID. Multiple channels may share one context. Translation for a

@@ -39,14 +39,16 @@ static_assert(isBankTableValid(), "register banks must be sorted by base, not ov
 // =====================================================================================================================
 GAMresult RegisterFile::create(RegisterFile**              ppRegisterFile,
                                const ChipIdentity&         chipIdentity,
-                               const memory::DeviceMemory* pDeviceMemory)
+                               const memory::DeviceMemory* pDeviceMemory,
+                               gmmu::Gmmu*                 pGmmu)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(ppRegisterFile != nullptr);
     GAM_ASSERT(pDeviceMemory != nullptr);
+    GAM_ASSERT(pGmmu != nullptr);
 
-    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pDeviceMemory);
+    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pDeviceMemory, pGmmu);
     if (pRegisterFile == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -59,9 +61,12 @@ GAMresult RegisterFile::create(RegisterFile**              ppRegisterFile,
 }
 
 // =====================================================================================================================
-RegisterFile::RegisterFile(const ChipIdentity& chipIdentity, const memory::DeviceMemory* pDeviceMemory)
+RegisterFile::RegisterFile(const ChipIdentity&         chipIdentity,
+                           const memory::DeviceMemory* pDeviceMemory,
+                           gmmu::Gmmu*                 pGmmu)
     : m_chipIdentificationBank(chipIdentity)
     , m_busBank(pDeviceMemory)
+    , m_mmuBank(pGmmu)
 {
 }
 
@@ -130,6 +135,9 @@ GAMresult RegisterFile::read(std::uint32_t offset, std::uint32_t* pValue) const
     case BankId::Bus:
         result = m_busBank.read(bankOffset, pValue);
         break;
+    case BankId::Mmu:
+        result = m_mmuBank.read(bankOffset, pValue);
+        break;
     }
 
     if (result != GAM_SUCCESS)
@@ -170,6 +178,9 @@ GAMresult RegisterFile::write(std::uint32_t offset, std::uint32_t value)
     case BankId::Bus:
         result = m_busBank.write(bankOffset, value);
         break;
+    case BankId::Mmu:
+        result = m_mmuBank.write(bankOffset, value);
+        break;
     }
 
     if (result != GAM_SUCCESS)
@@ -186,6 +197,7 @@ void RegisterFile::reset()
 {
     m_chipIdentificationBank.reset();
     m_busBank.reset();
+    m_mmuBank.reset();
 }
 
 // =====================================================================================================================

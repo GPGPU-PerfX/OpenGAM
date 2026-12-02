@@ -9,16 +9,16 @@
  *
  * A `gam::gmmu::Gmmu` is owned by a `gam::core::Gpu`. It is a page-table walker: it programs a page-table root for
  * each ASID and translates a virtual address by walking OpenGAM page tables in the GPU's device memory. It holds a
- * non-owning pointer to that device memory. It owns one internal shared ASID-tagged TLB. The TLB is not coherent with
- * device-memory page-table writes; after a page-table change, software must invalidate, or a later translate may
- * return a stale translation. It does not allocate general-purpose memory and does not expose a public handle, a
- * public map or unmap interface, a public TLB handle, public invalidate entry points, page-fault interrupts, or MMIO.
+ * non-owning pointer to that device memory. It owns one internal shared TLB tagged by page-directory identity
+ * (aperture and page-directory physical address) plus virtual page. The TLB is not coherent with device-memory
+ * page-table writes; after a page-table change, software must invalidate, or a later translate may return a stale
+ * translation. It does not allocate general-purpose memory and does not expose a public handle, a public map or unmap
+ * interface, a public TLB handle, public invalidate entry points, page-fault interrupts, or a `gamMmu*` C ABI.
  *
- * The host window walks from the page directory base committed by the host window bind registers through
- * `walkFromPageDirectoryBase`, which does not use an ASID or the TLB. The per-ASID roots and the ASID-tagged TLB serve
- * the command processor.
- *
- * @todo Tag the TLB by page directory base and add invalidate registers, then let the host window use the TLB.
+ * The host window translates from the page directory base committed by the host window bind registers through
+ * `translateFromPageDirectoryBase`, which looks up the TLB and walks on a miss. `translate` for an ASID uses that
+ * ASID's current page-table root as the page-directory tag and shares the same TLB. Invalidate programming is through
+ * the MMU register bank.
  */
 
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
@@ -41,6 +41,9 @@ namespace gmmu
 // Internal number of address spaces owned by one GMMU, ASIDs 0 through 15. Not a public ABI constant.
 inline constexpr int kAsidCount = 16;
 
+// Aperture value for a page directory in device memory. This matches the instance-block and MMU register encoding.
+inline constexpr std::uint32_t kPageDirectoryApertureDeviceMemory = 0U;
+
 class Gmmu
 {
 public:
@@ -56,29 +59,44 @@ public:
     // Not assignable.
     Gmmu& operator=(const Gmmu&) = delete;
 
+    // Return the non-owning device memory this GMMU walks, or null when this GMMU has none.
+    const memory::DeviceMemory* getDeviceMemory() const;
+
     // Return the address space for asid in the range 0 .. kAsidCount-1, or null.
     const AddressSpace* getAddressSpace(int asid) const;
 
     // Return the mutable address space for asid in the range 0 .. kAsidCount-1, or null.
     AddressSpace* getAddressSpace(int asid);
 
-    // Program the page-table root for asid to the given page-aligned physical address.
+    // Program the page-table root for asid to the given page-aligned physical address. This does not invalidate the
+    // TLB; a later translate may return a stale translation until software invalidates.
     GAMresult setPageTableRoot(int asid, std::uint64_t rootPhysAddr);
 
     // Translate virtAddr for asid, using the TLB on a hit and walking page tables on a miss, and write the physical
-    // address to *pPhysAddr. A walk that meets a clear valid bit or a table entry outside device memory returns
-    // GAM_ERROR_NOT_MAPPED.
+    // address to *pPhysAddr. The lookup is tagged by this ASID's current page-table root. A walk that meets a clear
+    // valid bit or a table entry outside device memory returns GAM_ERROR_NOT_MAPPED.
     GAMresult translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
 
-    // Invalidate every TLB entry for asid.
-    GAMresult invalidateAsid(int asid);
+    // Translate virtAddr from the given page directory, using the TLB on a hit and walking on a miss, and write the
+    // physical address to *pPhysAddr. A walk that meets a clear valid bit or a table entry outside device memory
+    // returns GAM_ERROR_NOT_MAPPED.
+    GAMresult translateFromPageDirectoryBase(std::uint32_t  pdbAperture,
+                                             std::uint64_t  pageDirectoryBase,
+                                             std::uint64_t  virtAddr,
+                                             std::uint64_t* pPhysAddr) const;
 
-    // Invalidate the TLB entry for the 4 KiB page that contains virtAddr in asid.
-    GAMresult invalidatePage(int asid, std::uint64_t virtAddr);
+    // Invalidate every TLB entry for the given page-directory identity.
+    void invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase);
 
-    // Invalidate every TLB entry for every ASID. This is a full TLB shootdown, not a GPU reset.
+    // Invalidate the TLB entry for the 4 KiB page that contains virtAddr in the given page directory.
+    void invalidatePage(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase, std::uint64_t virtAddr);
+
+    // Invalidate the TLB entries for the 4 KiB page that contains virtAddr in every page directory.
+    void invalidatePageAllPageDirectories(std::uint64_t virtAddr);
+
+    // Invalidate every TLB entry. This is a full TLB shootdown, not a GPU reset.
     // Programmed page-table roots and device memory are not changed.
-    void invalidateAllAsids();
+    void invalidateAll();
 
     // Write an 8-byte page-table entry at the 8-byte-aligned physical address physAddr in device memory. This does
     // not invalidate the TLB; a later translate may return a stale translation until software invalidates.
@@ -117,7 +135,7 @@ private:
     // Owned address spaces, one per ASID, or null entries when this GMMU has no address spaces.
     AddressSpace* m_pAddressSpaces[kAsidCount];
 
-    // Shared ASID-tagged TLB. Mutable so translate() can fill it while remaining const.
+    // Shared PDB-tagged TLB. Mutable so translate() can fill it while remaining const.
     mutable Tlb m_tlb;
 };
 

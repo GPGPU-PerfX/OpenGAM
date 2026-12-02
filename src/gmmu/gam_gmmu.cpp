@@ -95,6 +95,12 @@ void Gmmu::destroyAddressSpaces()
 }
 
 // =====================================================================================================================
+const memory::DeviceMemory* Gmmu::getDeviceMemory() const
+{
+    return m_pDeviceMemory;
+}
+
+// =====================================================================================================================
 const AddressSpace* Gmmu::getAddressSpace(int asid) const
 {
     if ((asid < 0) || (asid >= kAsidCount))
@@ -131,7 +137,6 @@ GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPhysAddr)
         return result;
     }
 
-    m_tlb.invalidateAsid(asid);
     return result;
 }
 
@@ -156,23 +161,49 @@ GAMresult Gmmu::translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhys
         return result;
     }
 
-    const std::uint64_t virtAddrPage = virtAddr & ~(kPageSize - 1U);
-    const std::uint64_t offset       = virtAddr & (kPageSize - 1U);
-    std::uint64_t       physAddrPage = 0;
-    if (m_tlb.lookup(asid, virtAddrPage, &physAddrPage))
-    {
-        *pPhysAddr = physAddrPage + offset;
-        return result;
-    }
-
-    result = walkPageTables(asid, virtAddr, &physAddrPage);
+    result = translateFromPageDirectoryBase(kPageDirectoryApertureDeviceMemory,
+                                            pAddressSpace->pageTableRoot(),
+                                            virtAddr,
+                                            pPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
         return result;
     }
 
-    m_tlb.fill(asid, virtAddrPage, physAddrPage);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gmmu::translateFromPageDirectoryBase(std::uint32_t  pdbAperture,
+                                               std::uint64_t  pageDirectoryBase,
+                                               std::uint64_t  virtAddr,
+                                               std::uint64_t* pPhysAddr) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(pPhysAddr != nullptr);
+    GAM_ASSERT(isPageAligned(pageDirectoryBase));
+    GAM_ASSERT(isVirtualAddressInRange(virtAddr));
+
+    const std::uint64_t virtAddrPage = virtAddr & ~(kPageSize - 1U);
+    const std::uint64_t offset       = virtAddr & (kPageSize - 1U);
+    std::uint64_t       physAddrPage = 0;
+    if (m_tlb.lookup(pdbAperture, pageDirectoryBase, virtAddrPage, &physAddrPage))
+    {
+        *pPhysAddr = physAddrPage + offset;
+        return result;
+    }
+
+    result = walkFromPageDirectoryBase(pageDirectoryBase, virtAddr, &physAddrPage);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate from page directory base, result=%d", result);
+        return result;
+    }
+
+    m_tlb.fill(pdbAperture, pageDirectoryBase, virtAddrPage, physAddrPage);
     *pPhysAddr = physAddrPage + offset;
     return result;
 }
@@ -249,41 +280,34 @@ GAMresult Gmmu::walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::invalidateAsid(int asid)
+void Gmmu::invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase)
 {
-    GAMresult result = GAM_SUCCESS;
+    GAM_ASSERT(isPageAligned(pageDirectoryBase));
 
-    if ((asid < 0) || (asid >= kAsidCount))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to invalidate address space, result=%d", result);
-        return result;
-    }
-
-    m_tlb.invalidateAsid(asid);
-    return result;
+    m_tlb.invalidatePageDirectory(pdbAperture, pageDirectoryBase);
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::invalidatePage(int asid, std::uint64_t virtAddr)
+void Gmmu::invalidatePage(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase, std::uint64_t virtAddr)
 {
-    GAMresult result = GAM_SUCCESS;
+    GAM_ASSERT(isPageAligned(pageDirectoryBase));
+    GAM_ASSERT(isVirtualAddressInRange(virtAddr));
 
-    if ((asid < 0) || (asid >= kAsidCount) || (!isVirtualAddressInRange(virtAddr)))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to invalidate page, result=%d", result);
-        return result;
-    }
-
-    m_tlb.invalidatePage(asid, virtAddr & ~(kPageSize - 1U));
-    return result;
+    m_tlb.invalidatePage(pdbAperture, pageDirectoryBase, virtAddr & ~(kPageSize - 1U));
 }
 
 // =====================================================================================================================
-void Gmmu::invalidateAllAsids()
+void Gmmu::invalidatePageAllPageDirectories(std::uint64_t virtAddr)
 {
-    m_tlb.invalidateAllAsids();
+    GAM_ASSERT(isVirtualAddressInRange(virtAddr));
+
+    m_tlb.invalidatePageAllPageDirectories(virtAddr & ~(kPageSize - 1U));
+}
+
+// =====================================================================================================================
+void Gmmu::invalidateAll()
+{
+    m_tlb.invalidateAll();
 }
 
 // =====================================================================================================================
@@ -333,7 +357,7 @@ GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) co
 // =====================================================================================================================
 void Gmmu::reset()
 {
-    invalidateAllAsids();
+    invalidateAll();
     for (int asid = 0; asid < kAsidCount; ++asid)
     {
         if (m_pAddressSpaces[asid] != nullptr)
