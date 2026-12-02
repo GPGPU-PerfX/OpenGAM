@@ -74,7 +74,12 @@ TEST_F(GamDataPathConcurrencyTest, OverlappingWritesAreSerializedOnOneGpu)
 
     const std::vector<std::uint8_t> patternA(kOverlapSize, 0xAAU);
     const std::vector<std::uint8_t> patternB(kOverlapSize, 0xBBU);
+    const std::vector<std::uint8_t> patternInitial(kOverlapSize, 0x55U);
     std::atomic<int>                mismatches{0};
+
+    // Seed a uniform initial pattern so a reader that observes the region before the first writer
+    // commits still sees a legal, unmixed value rather than zero-filled fresh device memory.
+    ASSERT_EQ(gamGpuWritePhysicalMemory(gpu, 0, patternInitial.data(), patternInitial.size()), GAM_SUCCESS);
 
     auto writeLoop = [gpu, &mismatches](const std::vector<std::uint8_t>& pattern) {
         for (int i = 0; i < kOverlapIterations; ++i)
@@ -98,7 +103,8 @@ TEST_F(GamDataPathConcurrencyTest, OverlappingWritesAreSerializedOnOneGpu)
                 mismatches.fetch_add(1);
                 return;
             }
-            if ((!isUniform(read.data(), read.size(), 0xAAU)) && (!isUniform(read.data(), read.size(), 0xBBU)))
+            if ((!isUniform(read.data(), read.size(), 0xAAU)) && (!isUniform(read.data(), read.size(), 0xBBU)) &&
+                (!isUniform(read.data(), read.size(), 0x55U)))
             {
                 mismatches.fetch_add(1);
             }
