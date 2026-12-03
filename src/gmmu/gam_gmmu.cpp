@@ -162,7 +162,7 @@ GAMresult Gmmu::translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhys
     }
 
     result = translateFromPageDirectoryBase(
-        kPageDirectoryApertureDeviceMemory, pAddressSpace->pageTableRoot(), virtAddr, pPhysAddr);
+        kPageDirectoryApertureDeviceMemory, pAddressSpace->getPageTableRoot(), virtAddr, pPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
@@ -219,7 +219,7 @@ GAMresult Gmmu::walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* 
         return result;
     }
 
-    result = walkFromPageDirectoryBase(pAddressSpace->pageTableRoot(), virtAddr, pPhysAddrPage);
+    result = walkFromPageDirectoryBase(pAddressSpace->getPageTableRoot(), virtAddr, pPhysAddrPage);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to walk page tables, result=%d", result);

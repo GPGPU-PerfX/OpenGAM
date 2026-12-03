@@ -72,7 +72,7 @@ bool AddressSpace::hasPageTableRoot() const
 }
 
 // =====================================================================================================================
-std::uint64_t AddressSpace::pageTableRoot() const
+std::uint64_t AddressSpace::getPageTableRoot() const
 {
     return m_pageTableRoot;
 }
