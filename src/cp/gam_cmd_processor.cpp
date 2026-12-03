@@ -262,8 +262,7 @@ GAMresult CmdProcessor::destroyContext(Context* pContext)
         const gmmu::AddressSpace* pAddressSpace = m_pGmmu->getAddressSpace(asid);
         if ((pAddressSpace != nullptr) && pAddressSpace->hasPageTableRoot())
         {
-            m_pGmmu->invalidatePageDirectory(gmmu::kPageDirectoryApertureDeviceMemory,
-                                             pAddressSpace->pageTableRoot());
+            m_pGmmu->invalidatePageDirectory(gmmu::kPageDirectoryApertureDeviceMemory, pAddressSpace->pageTableRoot());
         }
     }
 

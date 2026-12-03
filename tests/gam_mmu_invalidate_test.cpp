@@ -39,7 +39,8 @@ std::uint32_t makePdbLo(std::uint32_t aperture, std::uint64_t pageDirectoryBase)
 {
     std::uint32_t pdbLo = 0;
     pdbLo               = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE, pdbLo, aperture);
-    pdbLo = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, pdbLo, static_cast<std::uint32_t>(pageDirectoryBase >> 12));
+    pdbLo =
+        GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, pdbLo, static_cast<std::uint32_t>(pageDirectoryBase >> 12));
     return pdbLo;
 }
 
@@ -117,9 +118,8 @@ protected:
     {
         ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_LO, makePdbLo(aperture, pageDirectoryBase)),
                   GAM_SUCCESS);
-        ASSERT_EQ(gamGpuWriteRegister(m_gpu,
-                                      GAM_REG_MMU_INVALIDATE_PDB_HI,
-                                      static_cast<std::uint32_t>(pageDirectoryBase >> 32)),
+        ASSERT_EQ(gamGpuWriteRegister(
+                      m_gpu, GAM_REG_MMU_INVALIDATE_PDB_HI, static_cast<std::uint32_t>(pageDirectoryBase >> 32)),
                   GAM_SUCCESS);
     }
 
@@ -131,12 +131,18 @@ protected:
                   GAM_SUCCESS);
     }
 
-    GAMresult triggerInvalidate(std::uint32_t allVa, std::uint32_t allPdb, std::uint32_t ack = GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)
+    GAMresult triggerInvalidate(std::uint32_t allVa,
+                                std::uint32_t allPdb,
+                                std::uint32_t ack = GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)
     {
         return gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, makeControl(1U, allVa, allPdb, ack));
     }
 
-    void mapAndBind(std::uint64_t root, std::uint64_t instBlock, std::uint64_t virtAddr, std::uint64_t dataPage, std::uint64_t salt)
+    void mapAndBind(std::uint64_t root,
+                    std::uint64_t instBlock,
+                    std::uint64_t virtAddr,
+                    std::uint64_t dataPage,
+                    std::uint64_t salt)
     {
         ASSERT_EQ(m_builder.mapPage(root, virtAddr, dataPage), GAM_SUCCESS);
         fillPhysicalPage(dataPage, salt);
@@ -169,8 +175,9 @@ TEST_F(GamMmuInvalidateTest, ReservedBitsAreIgnoredAndReadBackAsZero)
 {
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_LO, 0xFFFFFFFFU), GAM_SUCCESS);
     const std::uint32_t pdbLo = readRegister(GAM_REG_MMU_INVALIDATE_PDB_LO);
-    EXPECT_EQ(pdbLo,
-              GAM_FIELD_MASK(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE) | GAM_FIELD_MASK(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR));
+    EXPECT_EQ(
+        pdbLo,
+        GAM_FIELD_MASK(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE) | GAM_FIELD_MASK(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR));
 
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_VA_LO, 0xFFFFFFFFU), GAM_SUCCESS);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE_VA_LO), 0xFFFFFFFFU);
@@ -209,7 +216,8 @@ TEST_F(GamMmuInvalidateTest, StagingWritesDoNotInvalidateAndTriggerZeroCommitsCo
     ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, makeControl(0U, 1U, 0U, GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)),
+    ASSERT_EQ(gamGpuWriteRegister(
+                  m_gpu, GAM_REG_MMU_INVALIDATE, makeControl(0U, 1U, 0U, GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)),
               GAM_SUCCESS);
     const std::uint32_t control = readRegister(GAM_REG_MMU_INVALIDATE);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_TRIGGER, control), 0U);
@@ -321,10 +329,10 @@ TEST_F(GamMmuInvalidateTest, TwoPageDirectoriesAreIsolatedAndAllPdbFlushesBoth)
     std::uint64_t secondInstBlock = 0;
     createAddressSpace(&firstRoot, &firstInstBlock);
     createAddressSpace(&secondRoot, &secondInstBlock);
-    const std::uint64_t firstOld   = allocatePage();
-    const std::uint64_t firstNew   = allocatePage();
-    const std::uint64_t secondOld  = allocatePage();
-    const std::uint64_t secondNew  = allocatePage();
+    const std::uint64_t firstOld  = allocatePage();
+    const std::uint64_t firstNew  = allocatePage();
+    const std::uint64_t secondOld = allocatePage();
+    const std::uint64_t secondNew = allocatePage();
     ASSERT_EQ(m_builder.mapPage(firstRoot, kTestVirtAddr, firstOld), GAM_SUCCESS);
     ASSERT_EQ(m_builder.mapPage(secondRoot, kTestVirtAddr, secondOld), GAM_SUCCESS);
     fillPhysicalPage(firstOld, 1);
@@ -382,7 +390,8 @@ TEST_F(GamMmuInvalidateTest, FailedTriggerDoesNotChangeTheTlbOrTheCommittedContr
     ASSERT_EQ(m_builder.getEntryPhysAddr(root, kTestVirtAddr, 3, &pteAddr), GAM_SUCCESS);
     ASSERT_EQ(m_builder.writeEntry(pteAddr, GamTestPageTableBuilder::makeEntry(secondPage)), GAM_SUCCESS);
 
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, makeControl(0U, 1U, 0U, GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)),
+    ASSERT_EQ(gamGpuWriteRegister(
+                  m_gpu, GAM_REG_MMU_INVALIDATE, makeControl(0U, 1U, 0U, GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)),
               GAM_SUCCESS);
     const std::uint32_t committed = readRegister(GAM_REG_MMU_INVALIDATE);
 
@@ -420,7 +429,8 @@ TEST_F(GamMmuInvalidateTest, ResetClearsInvalidateRegistersAndReturnsTheWindowTo
 
     stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, root);
     stageVirtAddr(kTestVirtAddr);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, makeControl(0U, 1U, 1U, GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)),
+    ASSERT_EQ(gamGpuWriteRegister(
+                  m_gpu, GAM_REG_MMU_INVALIDATE, makeControl(0U, 1U, 1U, GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)),
               GAM_SUCCESS);
 
     ASSERT_EQ(gamGpuReset(m_gpu), GAM_SUCCESS);

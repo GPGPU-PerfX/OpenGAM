@@ -615,10 +615,8 @@ GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
     {
         const std::uint64_t chunkSize = std::min(gmmu::kPageSize - offset, remaining);
         std::uint64_t       physAddr  = 0;
-        result                        = m_pGmmu->translateFromPageDirectoryBase(gmmu::kPageDirectoryApertureDeviceMemory,
-                                                        pageDirectoryBase,
-                                                        pageVirtAddr + offset,
-                                                        &physAddr);
+        result                        = m_pGmmu->translateFromPageDirectoryBase(
+            gmmu::kPageDirectoryApertureDeviceMemory, pageDirectoryBase, pageVirtAddr + offset, &physAddr);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);

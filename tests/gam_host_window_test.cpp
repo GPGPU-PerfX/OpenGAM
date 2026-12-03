@@ -4,8 +4,8 @@
  */
 
 #include "gam_device_memory.h"
-#include "gam_gmmu.h"
 #include "gam_field.h"
+#include "gam_gmmu.h"
 #include "gam_instance_block.h"
 #include "gam_register_file.h"
 #include "gam_settings.h"
@@ -426,18 +426,16 @@ TEST_F(GamHostWindowTest, PageTableChangesAreNotSeenUntilInvalidate)
     ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(3, 0));
 
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_LO,
-                                  GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, 0U,
-                                                static_cast<std::uint32_t>(root >> 12))),
+    ASSERT_EQ(gamGpuWriteRegister(
+                  m_gpu,
+                  GAM_REG_MMU_INVALIDATE_PDB_LO,
+                  GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, 0U, static_cast<std::uint32_t>(root >> 12))),
               GAM_SUCCESS);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_HI,
-                                  static_cast<std::uint32_t>(root >> 32)),
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_HI, static_cast<std::uint32_t>(root >> 32)),
               GAM_SUCCESS);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_VA_LO,
-                                  static_cast<std::uint32_t>(kTestVirtAddr)),
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_VA_LO, static_cast<std::uint32_t>(kTestVirtAddr)),
               GAM_SUCCESS);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_VA_HI,
-                                  static_cast<std::uint32_t>(kTestVirtAddr >> 32)),
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_VA_HI, static_cast<std::uint32_t>(kTestVirtAddr >> 32)),
               GAM_SUCCESS);
     const std::uint32_t trigger = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_TRIGGER, 0U, 1U);
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, trigger), GAM_SUCCESS);
@@ -473,14 +471,15 @@ TEST_F(GamHostWindowTest, ClearValidBitAtAnyLevelReturnsNotMapped)
         ASSERT_EQ(m_builder.writeEntry(entryAddr, entry & ~1ULL), GAM_SUCCESS);
 
         // A prior successful access may have filled the TLB, so invalidate before expecting a walk.
-        ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_LO,
-                                      GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, 0U,
-                                                    static_cast<std::uint32_t>(root >> 12))),
+        ASSERT_EQ(gamGpuWriteRegister(
+                      m_gpu,
+                      GAM_REG_MMU_INVALIDATE_PDB_LO,
+                      GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, 0U, static_cast<std::uint32_t>(root >> 12))),
                   GAM_SUCCESS);
         ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_HI, static_cast<std::uint32_t>(root >> 32)),
                   GAM_SUCCESS);
-        const std::uint32_t invalidateAllVa =
-            GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_ALL_VA, 0U, 1U) | GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_TRIGGER, 0U, 1U);
+        const std::uint32_t invalidateAllVa = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_ALL_VA, 0U, 1U) |
+                                              GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_TRIGGER, 0U, 1U);
         ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, invalidateAllVa), GAM_SUCCESS);
 
         std::uint8_t value = kSentinelByte;

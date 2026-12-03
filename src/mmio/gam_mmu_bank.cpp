@@ -32,12 +32,11 @@ MmuBank::MmuBank(gmmu::Gmmu* pGmmu)
 // =====================================================================================================================
 std::uint64_t MmuBank::getStagedPageDirectoryPhys() const
 {
-    const std::uint64_t lo = static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR,
-                                                                      m_invalidatePdbLo))
-                             << gmmu::kPageShift;
-    const std::uint64_t hi = static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_HI_PTR,
-                                                                      m_invalidatePdbHi))
-                             << 32U;
+    const std::uint64_t lo =
+        static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, m_invalidatePdbLo))
+        << gmmu::kPageShift;
+    const std::uint64_t hi =
+        static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_HI_PTR, m_invalidatePdbHi)) << 32U;
     return hi | lo;
 }
 
@@ -45,9 +44,8 @@ std::uint64_t MmuBank::getStagedPageDirectoryPhys() const
 std::uint64_t MmuBank::getStagedVirtAddr() const
 {
     const std::uint64_t lo = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_LO_PTR, m_invalidateVaLo);
-    const std::uint64_t hi = static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR,
-                                                                      m_invalidateVaHi))
-                             << 32U;
+    const std::uint64_t hi =
+        static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR, m_invalidateVaHi)) << 32U;
     return hi | lo;
 }
 
@@ -110,38 +108,34 @@ GAMresult MmuBank::write(std::uint32_t offset, std::uint32_t value)
         pdbLo               = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE,
                               pdbLo,
                               GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE, value));
-        pdbLo               = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR,
-                              pdbLo,
-                              GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, value));
-        m_invalidatePdbLo   = pdbLo;
+        pdbLo               = GAM_FIELD_SET(
+            GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, pdbLo, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, value));
+        m_invalidatePdbLo = pdbLo;
         return result;
     }
     else if (offset == kMmuInvalidatePdbHi)
     {
-        m_invalidatePdbHi = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_HI_PTR,
-                                          0,
-                                          GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_HI_PTR, value));
+        m_invalidatePdbHi = GAM_FIELD_SET(
+            GAM_REG_MMU_INVALIDATE_PDB_HI_PTR, 0, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_HI_PTR, value));
         return result;
     }
     else if (offset == kMmuInvalidateVaLo)
     {
-        m_invalidateVaLo = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_VA_LO_PTR,
-                                         0,
-                                         GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_LO_PTR, value));
+        m_invalidateVaLo =
+            GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_VA_LO_PTR, 0, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_LO_PTR, value));
         return result;
     }
     else if (offset == kMmuInvalidateVaHi)
     {
-        m_invalidateVaHi = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR,
-                                         0,
-                                         GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR, value));
+        m_invalidateVaHi =
+            GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR, 0, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR, value));
         return result;
     }
     else if (offset == kMmuInvalidate)
     {
-        const std::uint32_t ack    = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ACK, value);
-        const std::uint32_t allVa  = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_VA, value);
-        const std::uint32_t allPdb = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_PDB, value);
+        const std::uint32_t ack     = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ACK, value);
+        const std::uint32_t allVa   = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_VA, value);
+        const std::uint32_t allPdb  = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_PDB, value);
         const std::uint32_t trigger = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_TRIGGER, value);
         if (trigger == 0U)
         {

@@ -161,10 +161,8 @@ GAMresult Gmmu::translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhys
         return result;
     }
 
-    result = translateFromPageDirectoryBase(kPageDirectoryApertureDeviceMemory,
-                                            pAddressSpace->pageTableRoot(),
-                                            virtAddr,
-                                            pPhysAddr);
+    result = translateFromPageDirectoryBase(
+        kPageDirectoryApertureDeviceMemory, pAddressSpace->pageTableRoot(), virtAddr, pPhysAddr);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);

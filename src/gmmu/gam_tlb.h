@@ -61,7 +61,10 @@ public:
                 std::uint64_t* pPhysAddrPage) const;
 
     // Insert or update the translation of virtAddrPage for the given page directory to physAddrPage.
-    void fill(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage, std::uint64_t physAddrPage);
+    void fill(std::uint32_t pdbAperture,
+              std::uint64_t pdbPhysAddr,
+              std::uint64_t virtAddrPage,
+              std::uint64_t physAddrPage);
 
     // Invalidate every entry whose page-directory identity equals (pdbAperture, pdbPhysAddr).
     void invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr);

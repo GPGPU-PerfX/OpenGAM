@@ -34,7 +34,10 @@ int Tlb::setIndex(std::uint64_t virtAddrPage)
 }
 
 // =====================================================================================================================
-bool Tlb::matches(const TlbEntry& entry, std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage)
+bool Tlb::matches(const TlbEntry& entry,
+                  std::uint32_t   pdbAperture,
+                  std::uint64_t   pdbPhysAddr,
+                  std::uint64_t   virtAddrPage)
 {
     return entry.valid && (entry.pdbAperture == pdbAperture) && (entry.pdbPhysAddr == pdbPhysAddr) &&
            (entry.virtAddrPage == virtAddrPage);
@@ -61,7 +64,10 @@ bool Tlb::lookup(std::uint32_t  pdbAperture,
 }
 
 // =====================================================================================================================
-void Tlb::fill(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage, std::uint64_t physAddrPage)
+void Tlb::fill(std::uint32_t pdbAperture,
+               std::uint64_t pdbPhysAddr,
+               std::uint64_t virtAddrPage,
+               std::uint64_t physAddrPage)
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
@@ -92,7 +98,7 @@ void Tlb::fill(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64
     TlbEntry& entry    = m_entries[set][fillWay];
     entry.valid        = true;
     entry.pdbAperture  = pdbAperture;
-    entry.pdbPhysAddr      = pdbPhysAddr;
+    entry.pdbPhysAddr  = pdbPhysAddr;
     entry.virtAddrPage = virtAddrPage;
     entry.physAddrPage = physAddrPage;
     m_nextWay[set]     = (m_nextWay[set] + 1) % kTlbWayCount;

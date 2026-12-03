@@ -63,7 +63,6 @@ void expectGpuGmmu(const gam::core::Gpu* pGpu)
     expectSixteenAddressSpaces(pGpu->getGmmu());
 }
 
-
 void invalidatePageDirectoryOf(gam::gmmu::Gmmu* pGmmu, int asid)
 {
     const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->getAddressSpace(asid);
@@ -448,7 +447,8 @@ TEST_F(GamGmmuWalkTest, InvalidOrMissingPteFailsTranslate)
     }
 
     ASSERT_EQ(m_pGmmu->writeTableEntry(entryPhysAddr, 0), GAM_SUCCESS);
-    m_pGmmu->invalidatePage(gam::gmmu::kPageDirectoryApertureDeviceMemory, m_pGmmu->getAddressSpace(4)->pageTableRoot(), virtAddr);
+    m_pGmmu->invalidatePage(
+        gam::gmmu::kPageDirectoryApertureDeviceMemory, m_pGmmu->getAddressSpace(4)->pageTableRoot(), virtAddr);
     EXPECT_EQ(m_pGmmu->translate(4, virtAddr, &physAddr), GAM_ERROR_NOT_MAPPED);
 
     const std::uint64_t missingVirtAddr = virtAddr + gam::gmmu::kPageSize;
@@ -542,7 +542,8 @@ TEST_F(GamGmmuTlbTest, InvalidatePageThenTranslateSeesUpdatedLeaf)
     ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, (2 * page) + 16);
 
-    m_pGmmu->invalidatePage(gam::gmmu::kPageDirectoryApertureDeviceMemory, m_pGmmu->getAddressSpace(0)->pageTableRoot(), page + 16);
+    m_pGmmu->invalidatePage(
+        gam::gmmu::kPageDirectoryApertureDeviceMemory, m_pGmmu->getAddressSpace(0)->pageTableRoot(), page + 16);
     ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 5 * page), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->translate(0, page + 16, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, (5 * page) + 16);
@@ -586,7 +587,8 @@ TEST_F(GamGmmuTlbTest, InvalidatePageAffectsOnlyThatPage)
     ASSERT_EQ(m_pGmmu->translate(0, 2 * page, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, 3 * page);
 
-    m_pGmmu->invalidatePage(gam::gmmu::kPageDirectoryApertureDeviceMemory, m_pGmmu->getAddressSpace(0)->pageTableRoot(), page);
+    m_pGmmu->invalidatePage(
+        gam::gmmu::kPageDirectoryApertureDeviceMemory, m_pGmmu->getAddressSpace(0)->pageTableRoot(), page);
     ASSERT_EQ(writeLeaf(m_pGmmu, 0, page, 8 * page), GAM_SUCCESS);
     ASSERT_EQ(writeLeaf(m_pGmmu, 0, 2 * page, 9 * page), GAM_SUCCESS);
 
@@ -724,7 +726,7 @@ TEST_F(GamGmmuTlbTest, SetPageTableRootToANewRootDoesNotDropTheOldPageDirectory)
     EXPECT_EQ(physAddr, 2 * page);
 
     const std::uint64_t oldRoot = m_pGmmu->getAddressSpace(0)->pageTableRoot();
-    std::uint64_t newRoot = 0;
+    std::uint64_t       newRoot = 0;
     ASSERT_EQ(m_pageAllocator.allocate(1, &newRoot), GAM_SUCCESS);
     ASSERT_EQ(m_pGmmu->setPageTableRoot(0, newRoot), GAM_SUCCESS);
     EXPECT_EQ(m_pGmmu->translate(0, page, &physAddr), GAM_ERROR_NOT_MAPPED);

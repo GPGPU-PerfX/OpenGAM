@@ -4,8 +4,8 @@
  */
 
 #include "gam_device_memory.h"
-#include "gam_gmmu.h"
 #include "gam_field.h"
+#include "gam_gmmu.h"
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
 #include "gam_reg_bus.h"
