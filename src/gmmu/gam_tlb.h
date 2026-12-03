@@ -39,7 +39,7 @@ struct TlbEntry
     std::uint32_t pdbAperture;
 
     // Page-aligned physical address of the page directory that produced this translation.
-    std::uint64_t pdbPhys;
+    std::uint64_t pdbPhysAddr;
 
     // Page-aligned virtual address of the cached translation.
     std::uint64_t virtAddrPage;
@@ -54,20 +54,20 @@ public:
     // Construct a TLB with every entry invalid and every FIFO pointer at way 0.
     Tlb();
 
-    // Look up (pdbAperture, pdbPhys, virtAddrPage) and write the cached leaf page to *pPhysAddrPage on a hit.
+    // Look up (pdbAperture, pdbPhysAddr, virtAddrPage) and write the cached leaf page to *pPhysAddrPage on a hit.
     bool lookup(std::uint32_t  pdbAperture,
-                std::uint64_t  pdbPhys,
+                std::uint64_t  pdbPhysAddr,
                 std::uint64_t  virtAddrPage,
                 std::uint64_t* pPhysAddrPage) const;
 
     // Insert or update the translation of virtAddrPage for the given page directory to physAddrPage.
-    void fill(std::uint32_t pdbAperture, std::uint64_t pdbPhys, std::uint64_t virtAddrPage, std::uint64_t physAddrPage);
+    void fill(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage, std::uint64_t physAddrPage);
 
-    // Invalidate every entry whose page-directory identity equals (pdbAperture, pdbPhys).
-    void invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPhys);
+    // Invalidate every entry whose page-directory identity equals (pdbAperture, pdbPhysAddr).
+    void invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr);
 
-    // Invalidate the entry for (pdbAperture, pdbPhys, virtAddrPage), if present.
-    void invalidatePage(std::uint32_t pdbAperture, std::uint64_t pdbPhys, std::uint64_t virtAddrPage);
+    // Invalidate the entry for (pdbAperture, pdbPhysAddr, virtAddrPage), if present.
+    void invalidatePage(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage);
 
     // Invalidate every entry for virtAddrPage, regardless of page-directory identity.
     void invalidatePageAllPageDirectories(std::uint64_t virtAddrPage);
@@ -83,7 +83,7 @@ private:
     // Return true when the valid entry matches the given page-directory identity and virtual page.
     static bool matches(const TlbEntry& entry,
                         std::uint32_t   pdbAperture,
-                        std::uint64_t   pdbPhys,
+                        std::uint64_t   pdbPhysAddr,
                         std::uint64_t   virtAddrPage);
 
     // TLB entries, indexed as [set][way].

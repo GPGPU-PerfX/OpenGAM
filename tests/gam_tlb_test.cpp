@@ -20,29 +20,29 @@ std::uint64_t pageVirtAddr(std::uint64_t pageNumber)
 
 constexpr std::uint32_t kDeviceAperture = 0;
 
-std::uint64_t pageDirectoryPhys(int pdb)
+std::uint64_t pageDirectoryPhysAddr(int pdb)
 {
     return static_cast<std::uint64_t>(pdb) * gam::gmmu::kPageSize;
 }
 
 bool lookup(const gam::gmmu::Tlb& tlb, int pdb, std::uint64_t virtAddrPage, std::uint64_t* pPhysAddrPage)
 {
-    return tlb.lookup(kDeviceAperture, pageDirectoryPhys(pdb), virtAddrPage, pPhysAddrPage);
+    return tlb.lookup(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, pPhysAddrPage);
 }
 
 void fill(gam::gmmu::Tlb& tlb, int pdb, std::uint64_t virtAddrPage, std::uint64_t physAddrPage)
 {
-    tlb.fill(kDeviceAperture, pageDirectoryPhys(pdb), virtAddrPage, physAddrPage);
+    tlb.fill(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, physAddrPage);
 }
 
 void invalidatePageDirectory(gam::gmmu::Tlb& tlb, int pdb)
 {
-    tlb.invalidatePageDirectory(kDeviceAperture, pageDirectoryPhys(pdb));
+    tlb.invalidatePageDirectory(kDeviceAperture, pageDirectoryPhysAddr(pdb));
 }
 
 void invalidatePage(gam::gmmu::Tlb& tlb, int pdb, std::uint64_t virtAddrPage)
 {
-    tlb.invalidatePage(kDeviceAperture, pageDirectoryPhys(pdb), virtAddrPage);
+    tlb.invalidatePage(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage);
 }
 
 } // namespace

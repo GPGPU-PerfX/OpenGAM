@@ -34,15 +34,15 @@ int Tlb::setIndex(std::uint64_t virtAddrPage)
 }
 
 // =====================================================================================================================
-bool Tlb::matches(const TlbEntry& entry, std::uint32_t pdbAperture, std::uint64_t pdbPhys, std::uint64_t virtAddrPage)
+bool Tlb::matches(const TlbEntry& entry, std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage)
 {
-    return entry.valid && (entry.pdbAperture == pdbAperture) && (entry.pdbPhys == pdbPhys) &&
+    return entry.valid && (entry.pdbAperture == pdbAperture) && (entry.pdbPhysAddr == pdbPhysAddr) &&
            (entry.virtAddrPage == virtAddrPage);
 }
 
 // =====================================================================================================================
 bool Tlb::lookup(std::uint32_t  pdbAperture,
-                 std::uint64_t  pdbPhys,
+                 std::uint64_t  pdbPhysAddr,
                  std::uint64_t  virtAddrPage,
                  std::uint64_t* pPhysAddrPage) const
 {
@@ -50,7 +50,7 @@ bool Tlb::lookup(std::uint32_t  pdbAperture,
     for (int way = 0; way < kTlbWayCount; ++way)
     {
         const TlbEntry& entry = m_entries[set][way];
-        if (matches(entry, pdbAperture, pdbPhys, virtAddrPage))
+        if (matches(entry, pdbAperture, pdbPhysAddr, virtAddrPage))
         {
             *pPhysAddrPage = entry.physAddrPage;
             return true;
@@ -61,13 +61,13 @@ bool Tlb::lookup(std::uint32_t  pdbAperture,
 }
 
 // =====================================================================================================================
-void Tlb::fill(std::uint32_t pdbAperture, std::uint64_t pdbPhys, std::uint64_t virtAddrPage, std::uint64_t physAddrPage)
+void Tlb::fill(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage, std::uint64_t physAddrPage)
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
     {
         TlbEntry& entry = m_entries[set][way];
-        if (matches(entry, pdbAperture, pdbPhys, virtAddrPage))
+        if (matches(entry, pdbAperture, pdbPhysAddr, virtAddrPage))
         {
             entry.physAddrPage = physAddrPage;
             return;
@@ -92,21 +92,21 @@ void Tlb::fill(std::uint32_t pdbAperture, std::uint64_t pdbPhys, std::uint64_t v
     TlbEntry& entry    = m_entries[set][fillWay];
     entry.valid        = true;
     entry.pdbAperture  = pdbAperture;
-    entry.pdbPhys      = pdbPhys;
+    entry.pdbPhysAddr      = pdbPhysAddr;
     entry.virtAddrPage = virtAddrPage;
     entry.physAddrPage = physAddrPage;
     m_nextWay[set]     = (m_nextWay[set] + 1) % kTlbWayCount;
 }
 
 // =====================================================================================================================
-void Tlb::invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPhys)
+void Tlb::invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr)
 {
     for (int set = 0; set < kTlbSetCount; ++set)
     {
         for (int way = 0; way < kTlbWayCount; ++way)
         {
             TlbEntry& entry = m_entries[set][way];
-            if (entry.valid && (entry.pdbAperture == pdbAperture) && (entry.pdbPhys == pdbPhys))
+            if (entry.valid && (entry.pdbAperture == pdbAperture) && (entry.pdbPhysAddr == pdbPhysAddr))
             {
                 entry.valid = false;
             }
@@ -115,13 +115,13 @@ void Tlb::invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPh
 }
 
 // =====================================================================================================================
-void Tlb::invalidatePage(std::uint32_t pdbAperture, std::uint64_t pdbPhys, std::uint64_t virtAddrPage)
+void Tlb::invalidatePage(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage)
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
     {
         TlbEntry& entry = m_entries[set][way];
-        if (matches(entry, pdbAperture, pdbPhys, virtAddrPage))
+        if (matches(entry, pdbAperture, pdbPhysAddr, virtAddrPage))
         {
             entry.valid = false;
             return;
