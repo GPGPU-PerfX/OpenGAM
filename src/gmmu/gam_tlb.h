@@ -5,13 +5,13 @@
 
 /**
  * @file gam_tlb.h
- * @brief Internal shared ASID-tagged translation lookaside buffer.
+ * @brief Internal shared PDB-tagged translation lookaside buffer.
  *
  * A `gam::gmmu::Tlb` is a value object owned by one `gam::gmmu::Gmmu`. It caches leaf-page translations tagged by
- * `(ASID, virtual page)`. It is not coherent with device-memory page-table writes. After a page-table change, the
- * caller must invalidate, or a later lookup may return a stale translation. The TLB does not validate ASID or
- * virtual-address range; the GMMU checks those before calling. These types are internal and are not part of the
- * public C ABI.
+ * page-directory identity (aperture and page-directory physical address) and virtual page. It is not coherent with
+ * device-memory page-table writes. After a page-table change, the caller must invalidate, or a later lookup may return
+ * a stale translation. The TLB does not validate aperture, page-directory range, or virtual-address range; the GMMU
+ * checks those before calling. These types are internal and are not part of the public C ABI.
  */
 
 #ifndef OPENGAM_GMMU_GAM_TLB_H
@@ -35,8 +35,11 @@ struct TlbEntry
     // True when this entry holds a cached translation.
     bool valid;
 
-    // Address-space identifier in the range 0 .. kAsidCount-1.
-    int asid;
+    // Aperture of the page directory that produced this translation.
+    std::uint32_t pdbAperture;
+
+    // Page-aligned physical address of the page directory that produced this translation.
+    std::uint64_t pdbPhysAddr;
 
     // Page-aligned virtual address of the cached translation.
     std::uint64_t virtAddrPage;
@@ -51,25 +54,40 @@ public:
     // Construct a TLB with every entry invalid and every FIFO pointer at way 0.
     Tlb();
 
-    // Look up (asid, virtAddrPage) and write the cached leaf page to *pPhysAddrPage on a hit.
-    bool lookup(int asid, std::uint64_t virtAddrPage, std::uint64_t* pPhysAddrPage) const;
+    // Look up (pdbAperture, pdbPhysAddr, virtAddrPage) and write the cached leaf page to *pPhysAddrPage on a hit.
+    bool lookup(std::uint32_t  pdbAperture,
+                std::uint64_t  pdbPhysAddr,
+                std::uint64_t  virtAddrPage,
+                std::uint64_t* pPhysAddrPage) const;
 
-    // Insert or update the translation of virtAddrPage for asid to physAddrPage.
-    void fill(int asid, std::uint64_t virtAddrPage, std::uint64_t physAddrPage);
+    // Insert or update the translation of virtAddrPage for the given page directory to physAddrPage.
+    void fill(std::uint32_t pdbAperture,
+              std::uint64_t pdbPhysAddr,
+              std::uint64_t virtAddrPage,
+              std::uint64_t physAddrPage);
 
-    // Invalidate every entry whose ASID equals asid.
-    void invalidateAsid(int asid);
+    // Invalidate every entry whose page-directory identity equals (pdbAperture, pdbPhysAddr).
+    void invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr);
 
-    // Invalidate the entry for (asid, virtAddrPage), if present.
-    void invalidatePage(int asid, std::uint64_t virtAddrPage);
+    // Invalidate the entry for (pdbAperture, pdbPhysAddr, virtAddrPage), if present.
+    void invalidatePage(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage);
 
-    // Invalidate every entry for every ASID. This is a full TLB shootdown, not a GMMU or GPU reset.
+    // Invalidate every entry for virtAddrPage, regardless of page-directory identity.
+    void invalidatePageAllPageDirectories(std::uint64_t virtAddrPage);
+
+    // Invalidate every entry. This is a full TLB shootdown, not a GMMU or GPU reset.
     // Replacement pointers are left unchanged.
-    void invalidateAllAsids();
+    void invalidateAll();
 
 private:
     // Return the set index for virtAddrPage, from virtual-address bits 14:12.
     static int setIndex(std::uint64_t virtAddrPage);
+
+    // Return true when the valid entry matches the given page-directory identity and virtual page.
+    static bool matches(const TlbEntry& entry,
+                        std::uint32_t   pdbAperture,
+                        std::uint64_t   pdbPhysAddr,
+                        std::uint64_t   virtAddrPage);
 
     // TLB entries, indexed as [set][way].
     TlbEntry m_entries[kTlbSetCount][kTlbWayCount];

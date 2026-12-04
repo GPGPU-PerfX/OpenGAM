@@ -83,7 +83,7 @@ GAMresult installTranslation(gam::gmmu::Gmmu*                     pGmmu,
     }
     else
     {
-        tablePhysAddr = pAddressSpace->pageTableRoot();
+        tablePhysAddr = pAddressSpace->getPageTableRoot();
     }
 
     for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
@@ -137,7 +137,7 @@ GAMresult leafEntryPhysAddr(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t virt
         return GAM_ERROR_INVALID_VALUE;
     }
 
-    std::uint64_t tablePhysAddr = pAddressSpace->pageTableRoot();
+    std::uint64_t tablePhysAddr = pAddressSpace->getPageTableRoot();
     std::uint64_t entryPhysAddr = 0;
     for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
     {
@@ -609,7 +609,8 @@ TEST_F(GamChannelTest, TwoContextsIsolateCachedTranslations)
     ASSERT_EQ(m_pCmdProcessor->translate(pSecondChannel, page, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, 7 * page);
 
-    ASSERT_EQ(m_pGmmu->invalidateAsid(firstAsid), GAM_SUCCESS);
+    m_pGmmu->invalidatePageDirectory(gam::gmmu::kPageDirectoryApertureDeviceMemory,
+                                     m_pGmmu->getAddressSpace(firstAsid)->getPageTableRoot());
     ASSERT_EQ(writeLeaf(m_pGmmu, firstAsid, page, 3 * page), GAM_SUCCESS);
     ASSERT_EQ(writeLeaf(m_pGmmu, secondAsid, page, 9 * page), GAM_SUCCESS);
 
@@ -635,12 +636,12 @@ TEST_F(GamChannelTest, DestroyContextInvalidatesAsidBeforeReuse)
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, 2 * page);
     EXPECT_TRUE(m_pGmmu->getAddressSpace(asid)->hasPageTableRoot());
-    const std::uint64_t root = m_pGmmu->getAddressSpace(asid)->pageTableRoot();
+    const std::uint64_t root = m_pGmmu->getAddressSpace(asid)->getPageTableRoot();
 
     ASSERT_EQ(m_pCmdProcessor->destroyChannel(pChannel), GAM_SUCCESS);
     ASSERT_EQ(m_pCmdProcessor->destroyContext(pContext), GAM_SUCCESS);
     EXPECT_TRUE(m_pGmmu->getAddressSpace(asid)->hasPageTableRoot());
-    EXPECT_EQ(m_pGmmu->getAddressSpace(asid)->pageTableRoot(), root);
+    EXPECT_EQ(m_pGmmu->getAddressSpace(asid)->getPageTableRoot(), root);
 
     ASSERT_EQ(writeLeaf(m_pGmmu, asid, page, 5 * page), GAM_SUCCESS);
 
@@ -723,11 +724,11 @@ TEST_F(GamChannelTest, CmdProcessorResetInvalidatesTlbAndKeepsRoots)
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, 2 * page);
-    const std::uint64_t root = m_pGmmu->getAddressSpace(asid)->pageTableRoot();
+    const std::uint64_t root = m_pGmmu->getAddressSpace(asid)->getPageTableRoot();
 
     m_pCmdProcessor->reset();
     EXPECT_TRUE(m_pGmmu->getAddressSpace(asid)->hasPageTableRoot());
-    EXPECT_EQ(m_pGmmu->getAddressSpace(asid)->pageTableRoot(), root);
+    EXPECT_EQ(m_pGmmu->getAddressSpace(asid)->getPageTableRoot(), root);
 
     ASSERT_EQ(writeLeaf(m_pGmmu, asid, page, 5 * page), GAM_SUCCESS);
 

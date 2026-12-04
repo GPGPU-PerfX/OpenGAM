@@ -47,7 +47,7 @@ public:
     bool hasPageTableRoot() const;
 
     // Return the programmed page-table root. Valid only when hasPageTableRoot() is true.
-    std::uint64_t pageTableRoot() const;
+    std::uint64_t getPageTableRoot() const;
 
     // Clear the programmed page-table root. The address-space object remains valid.
     void reset();

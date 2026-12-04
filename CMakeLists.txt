@@ -107,6 +107,7 @@ add_executable(gamUnittests
     tests/gam_field_test.cpp
     tests/gam_register_test.cpp
     tests/gam_host_window_test.cpp
+    tests/gam_mmu_invalidate_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE

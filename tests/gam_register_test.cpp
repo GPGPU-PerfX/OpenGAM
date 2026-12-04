@@ -5,10 +5,12 @@
 
 #include "gam_device_memory.h"
 #include "gam_field.h"
+#include "gam_gmmu.h"
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
 #include "gam_reg_bus.h"
 #include "gam_reg_mc.h"
+#include "gam_reg_mmu.h"
 #include "gam_register_file.h"
 #include "gam_settings.h"
 
@@ -36,7 +38,9 @@ constexpr std::uint32_t kUnimplementedOffsets[] = {
     GAM_REG_BUS_SW_SCRATCH(0) - 4U,
     GAM_REG_BUS_SW_SCRATCH(GAM_REG_BUS_SW_SCRATCH__COUNT),
     gam::mmio::kBusBankBase + gam::mmio::kBusBankSize - 4U,
-    gam::mmio::kBusBankBase + gam::mmio::kBusBankSize,
+    GAM_REG_MMU_INVALIDATE + 4U,
+    gam::mmio::kMmuBankBase + gam::mmio::kMmuBankSize - 4U,
+    gam::mmio::kMmuBankBase + gam::mmio::kMmuBankSize,
     gam::mmio::kRegisterSpaceSize - 4U,
 };
 
@@ -77,7 +81,9 @@ protected:
     {
         ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
-        ASSERT_EQ(gam::mmio::RegisterFile::create(&m_pRegisterFile, kTestChipIdentity, m_pDeviceMemory), GAM_SUCCESS);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
+        ASSERT_EQ(gam::mmio::RegisterFile::create(&m_pRegisterFile, kTestChipIdentity, m_pDeviceMemory, m_pGmmu),
+                  GAM_SUCCESS);
         ASSERT_NE(m_pRegisterFile, nullptr);
     }
 
@@ -85,11 +91,14 @@ protected:
     {
         delete m_pRegisterFile;
         m_pRegisterFile = nullptr;
+        delete m_pGmmu;
+        m_pGmmu = nullptr;
         delete m_pDeviceMemory;
         m_pDeviceMemory = nullptr;
     }
 
     gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
     gam::mmio::RegisterFile*   m_pRegisterFile = nullptr;
 };
 

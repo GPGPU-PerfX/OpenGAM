@@ -151,4 +151,93 @@
 
 /** @} */
 
+/**
+ * @defgroup GAM_REG_MMU Memory management unit (MMU)
+ *
+ * @{
+ */
+
+/**
+ * TLB invalidate page-directory register, low word. Read-write; resets to 0 when the GPU is created and on
+ * ::gamGpuReset. A write only stages its value; it does not invalidate the TLB.
+ *
+ * The page directory to invalidate is `(INVALIDATE_PDB_HI.PTR << 32) | (INVALIDATE_PDB_LO.PTR << 12)`. The aperture
+ * and address are checked only when a later write to ::GAM_REG_MMU_INVALIDATE sets
+ * ::GAM_REG_MMU_INVALIDATE_TRIGGER and leaves ::GAM_REG_MMU_INVALIDATE_ALL_PDB clear.
+ */
+#define GAM_REG_MMU_INVALIDATE_PDB_LO 0x00002000U
+
+/** Aperture that holds the page directory. */
+#define GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE 1 : 0
+
+/** The page directory is in device memory. This is the only accepted aperture. */
+#define GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY 0U
+
+/** Bits 31:12 of the 4 KiB-aligned page directory physical address. */
+#define GAM_REG_MMU_INVALIDATE_PDB_LO_PTR 31 : 12
+
+/**
+ * TLB invalidate page-directory register, high word. Read-write; resets to 0 when the GPU is created and on
+ * ::gamGpuReset. A write only stages its value; it does not invalidate the TLB.
+ */
+#define GAM_REG_MMU_INVALIDATE_PDB_HI 0x00002004U
+
+/** Bits 63:32 of the page directory physical address. */
+#define GAM_REG_MMU_INVALIDATE_PDB_HI_PTR 31 : 0
+
+/**
+ * TLB invalidate virtual-address register, low word. Read-write; resets to 0 when the GPU is created and on
+ * ::gamGpuReset. A write only stages its value; it does not invalidate the TLB. The page offset in bits 11:0 is
+ * ignored when the invalidate is triggered.
+ */
+#define GAM_REG_MMU_INVALIDATE_VA_LO 0x00002008U
+
+/** Bits 31:0 of the target virtual address. */
+#define GAM_REG_MMU_INVALIDATE_VA_LO_PTR 31 : 0
+
+/**
+ * TLB invalidate virtual-address register, high word. Read-write; resets to 0 when the GPU is created and on
+ * ::gamGpuReset. A write only stages its value; it does not invalidate the TLB. When a later write to
+ * ::GAM_REG_MMU_INVALIDATE sets ::GAM_REG_MMU_INVALIDATE_TRIGGER and leaves ::GAM_REG_MMU_INVALIDATE_ALL_VA clear,
+ * bits 63:48 of the assembled virtual address must be 0.
+ */
+#define GAM_REG_MMU_INVALIDATE_VA_HI 0x0000200CU
+
+/** Bits 63:32 of the target virtual address. */
+#define GAM_REG_MMU_INVALIDATE_VA_HI_PTR 31 : 0
+
+/**
+ * TLB invalidate control register. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset.
+ *
+ * Writing ::GAM_REG_MMU_INVALIDATE_TRIGGER completes the invalidate in the same call, then the trigger bit reads 0.
+ * Software writes the trigger and may poll until it reads 0; the first poll observes 0 because the invalidate has
+ * already finished. ::GAM_REG_MMU_INVALIDATE_ALL_PDB skips the staged page directory.
+ * ::GAM_REG_MMU_INVALIDATE_ALL_VA skips the staged virtual address. Both bits together flush the entire TLB. When
+ * ::GAM_REG_MMU_INVALIDATE_ALL_VA is 0, exactly one 4 KiB page is invalidated.
+ *
+ * The first version accepts only ::GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER. Any other acknowledgement value, an
+ * aperture other than device memory, a page directory that does not lie entirely in device memory, or a virtual
+ * address above bit 47 (when those checks apply) returns ::GAM_ERROR_INVALID_VALUE, leaves the TLB unchanged, and
+ * leaves the last committed control word unchanged. Staged page-directory and virtual-address registers keep their
+ * values.
+ */
+#define GAM_REG_MMU_INVALIDATE 0x00002010U
+
+/** Write 1 to trigger the invalidate. This bit always reads 0. */
+#define GAM_REG_MMU_INVALIDATE_TRIGGER 0 : 0
+
+/** When 1, invalidate every virtual page of the selected page directories. */
+#define GAM_REG_MMU_INVALIDATE_ALL_VA 1 : 1
+
+/** When 1, invalidate the selected virtual pages of every page directory. */
+#define GAM_REG_MMU_INVALIDATE_ALL_PDB 2 : 2
+
+/** Acknowledgement method used when the trigger is written. */
+#define GAM_REG_MMU_INVALIDATE_ACK 4 : 3
+
+/** Write the trigger, then poll until ::GAM_REG_MMU_INVALIDATE_TRIGGER reads 0. This is the only accepted value. */
+#define GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER 0U
+
+/** @} */
+
 #endif /* __opengam_registers_h__ */
