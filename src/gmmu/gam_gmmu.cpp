@@ -18,16 +18,12 @@ namespace gmmu
 // =====================================================================================================================
 Gmmu::Gmmu()
     : m_pDeviceMemory(nullptr)
-    , m_pAddressSpaces{}
     , m_tlb()
 {
 }
 
 // =====================================================================================================================
-Gmmu::~Gmmu()
-{
-    destroyAddressSpaces();
-}
+Gmmu::~Gmmu() {}
 
 // =====================================================================================================================
 GAMresult Gmmu::create(Gmmu** ppGmmu, memory::DeviceMemory* pDeviceMemory)
@@ -50,126 +46,14 @@ GAMresult Gmmu::create(Gmmu** ppGmmu, memory::DeviceMemory* pDeviceMemory)
     }
 
     pGmmu->m_pDeviceMemory = pDeviceMemory;
-    result                 = pGmmu->createAddressSpaces();
-    if (result != GAM_SUCCESS)
-    {
-        delete pGmmu;
-        GAM_LOG_ERROR("failed to create gmmu, result=%d", result);
-        return result;
-    }
-
-    *ppGmmu = pGmmu;
+    *ppGmmu                = pGmmu;
     return result;
-}
-
-// =====================================================================================================================
-GAMresult Gmmu::createAddressSpaces()
-{
-    GAMresult result = GAM_SUCCESS;
-
-    for (int asid = 0; asid < kAsidCount; ++asid)
-    {
-        AddressSpace* pAddressSpace = nullptr;
-        result                      = AddressSpace::create(&pAddressSpace);
-        if (result != GAM_SUCCESS)
-        {
-            destroyAddressSpaces();
-            GAM_LOG_ERROR("failed to create address spaces, result=%d", result);
-            return result;
-        }
-
-        m_pAddressSpaces[asid] = pAddressSpace;
-    }
-
-    return result;
-}
-
-// =====================================================================================================================
-void Gmmu::destroyAddressSpaces()
-{
-    for (int asid = 0; asid < kAsidCount; ++asid)
-    {
-        delete m_pAddressSpaces[asid];
-        m_pAddressSpaces[asid] = nullptr;
-    }
 }
 
 // =====================================================================================================================
 const memory::DeviceMemory* Gmmu::getDeviceMemory() const
 {
     return m_pDeviceMemory;
-}
-
-// =====================================================================================================================
-const AddressSpace* Gmmu::getAddressSpace(int asid) const
-{
-    if ((asid < 0) || (asid >= kAsidCount))
-    {
-        return nullptr;
-    }
-
-    return m_pAddressSpaces[asid];
-}
-
-// =====================================================================================================================
-AddressSpace* Gmmu::getAddressSpace(int asid)
-{
-    return const_cast<AddressSpace*>(static_cast<const Gmmu*>(this)->getAddressSpace(asid));
-}
-
-// =====================================================================================================================
-GAMresult Gmmu::setPageTableRoot(int asid, std::uint64_t rootPhysAddr)
-{
-    GAMresult result = GAM_SUCCESS;
-
-    AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if (pAddressSpace == nullptr)
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
-        return result;
-    }
-
-    result = pAddressSpace->setPageTableRoot(rootPhysAddr);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to set page table root, result=%d", result);
-        return result;
-    }
-
-    return result;
-}
-
-// =====================================================================================================================
-GAMresult Gmmu::translate(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
-{
-    GAMresult result = GAM_SUCCESS;
-
-    if (m_pDeviceMemory == nullptr)
-    {
-        result = GAM_ERROR_ILLEGAL_STATE;
-        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
-        return result;
-    }
-
-    const AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if ((pPhysAddr == nullptr) || (pAddressSpace == nullptr) || (!isVirtualAddressInRange(virtAddr)) ||
-        (!pAddressSpace->hasPageTableRoot()))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
-        return result;
-    }
-
-    result = translateFromPageDirectoryBase(
-        kPageDirectoryApertureDeviceMemory, pAddressSpace->getPageTableRoot(), virtAddr, pPhysAddr);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
-        return result;
-    }
-
-    return result;
 }
 
 // =====================================================================================================================
@@ -203,29 +87,6 @@ GAMresult Gmmu::translateFromPageDirectoryBase(std::uint32_t  pdbAperture,
 
     m_tlb.fill(pdbAperture, pageDirectoryBase, virtAddrPage, physAddrPage);
     *pPhysAddr = physAddrPage + offset;
-    return result;
-}
-
-// =====================================================================================================================
-GAMresult Gmmu::walkPageTables(int asid, std::uint64_t virtAddr, std::uint64_t* pPhysAddrPage) const
-{
-    GAMresult result = GAM_SUCCESS;
-
-    const AddressSpace* pAddressSpace = getAddressSpace(asid);
-    if ((pPhysAddrPage == nullptr) || (pAddressSpace == nullptr) || (!pAddressSpace->hasPageTableRoot()))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
-        return result;
-    }
-
-    result = walkFromPageDirectoryBase(pAddressSpace->getPageTableRoot(), virtAddr, pPhysAddrPage);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to walk page tables, result=%d", result);
-        return result;
-    }
-
     return result;
 }
 
@@ -356,13 +217,6 @@ GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) co
 void Gmmu::reset()
 {
     invalidateAll();
-    for (int asid = 0; asid < kAsidCount; ++asid)
-    {
-        if (m_pAddressSpaces[asid] != nullptr)
-        {
-            m_pAddressSpaces[asid]->reset();
-        }
-    }
 }
 
 } // namespace gmmu

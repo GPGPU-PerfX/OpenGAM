@@ -78,15 +78,8 @@ private:
     // Return true when the bank-relative offset names a software scratch register.
     static bool isSwScratch(std::uint32_t offset);
 
-    // Return true when the 4 KiB range at physAddr lies entirely in device memory.
-    bool isPageInDeviceMemory(std::uint64_t physAddr) const;
-
     // Commit the binding made of the staged low word and bindHi. On failure no register or window state changes.
     GAMresult commitHostWindowBind(std::uint32_t bindHi);
-
-    // Read and check the instance block at instBlockPhysAddr and write its page directory base to *pPageDirectoryBase.
-    GAMresult readInstanceBlockPageDirectoryBase(std::uint64_t  instBlockPhysAddr,
-                                                 std::uint64_t* pPageDirectoryBase) const;
 
     // Non-owning pointer to the device memory that holds instance blocks.
     const memory::DeviceMemory* m_pDeviceMemory;

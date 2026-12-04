@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "gam_cmd_processor.h"
 #include "gam_device_memory.h"
 #include "gam_field.h"
 #include "gam_gmmu.h"
@@ -61,7 +62,9 @@ protected:
         ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::mmio::RegisterFile::create(&m_pRegisterFile, {0x01, 0x00, 0x01, 0x00}, m_pDeviceMemory, m_pGmmu),
+        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu), GAM_SUCCESS);
+        ASSERT_EQ(gam::mmio::RegisterFile::create(
+                      &m_pRegisterFile, {0x01, 0x00, 0x01, 0x00}, m_pDeviceMemory, m_pGmmu, m_pCmdProcessor),
                   GAM_SUCCESS);
     }
 
@@ -69,6 +72,8 @@ protected:
     {
         delete m_pRegisterFile;
         m_pRegisterFile = nullptr;
+        delete m_pCmdProcessor;
+        m_pCmdProcessor = nullptr;
         delete m_pGmmu;
         m_pGmmu = nullptr;
         delete m_pDeviceMemory;
@@ -98,6 +103,7 @@ protected:
 
     gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
     gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
+    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
     gam::mmio::RegisterFile*   m_pRegisterFile = nullptr;
 };
 

@@ -40,15 +40,17 @@ static_assert(isBankTableValid(), "register banks must be sorted by base, not ov
 GAMresult RegisterFile::create(RegisterFile**              ppRegisterFile,
                                const ChipIdentity&         chipIdentity,
                                const memory::DeviceMemory* pDeviceMemory,
-                               gmmu::Gmmu*                 pGmmu)
+                               gmmu::Gmmu*                 pGmmu,
+                               cp::CmdProcessor*           pCmdProcessor)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(ppRegisterFile != nullptr);
     GAM_ASSERT(pDeviceMemory != nullptr);
     GAM_ASSERT(pGmmu != nullptr);
+    GAM_ASSERT(pCmdProcessor != nullptr);
 
-    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pDeviceMemory, pGmmu);
+    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pDeviceMemory, pGmmu, pCmdProcessor);
     if (pRegisterFile == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -63,10 +65,12 @@ GAMresult RegisterFile::create(RegisterFile**              ppRegisterFile,
 // =====================================================================================================================
 RegisterFile::RegisterFile(const ChipIdentity&         chipIdentity,
                            const memory::DeviceMemory* pDeviceMemory,
-                           gmmu::Gmmu*                 pGmmu)
+                           gmmu::Gmmu*                 pGmmu,
+                           cp::CmdProcessor*           pCmdProcessor)
     : m_chipIdentificationBank(chipIdentity)
     , m_busBank(pDeviceMemory)
     , m_mmuBank(pGmmu)
+    , m_runlistBank(pCmdProcessor)
 {
 }
 
@@ -138,6 +142,9 @@ GAMresult RegisterFile::read(std::uint32_t offset, std::uint32_t* pValue) const
     case BankId::Mmu:
         result = m_mmuBank.read(bankOffset, pValue);
         break;
+    case BankId::Runlist:
+        result = m_runlistBank.read(bankOffset, pValue);
+        break;
     }
 
     if (result != GAM_SUCCESS)
@@ -181,6 +188,9 @@ GAMresult RegisterFile::write(std::uint32_t offset, std::uint32_t value)
     case BankId::Mmu:
         result = m_mmuBank.write(bankOffset, value);
         break;
+    case BankId::Runlist:
+        result = m_runlistBank.write(bankOffset, value);
+        break;
     }
 
     if (result != GAM_SUCCESS)
@@ -198,6 +208,7 @@ void RegisterFile::reset()
     m_chipIdentificationBank.reset();
     m_busBank.reset();
     m_mmuBank.reset();
+    m_runlistBank.reset();
 }
 
 // =====================================================================================================================

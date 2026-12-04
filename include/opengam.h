@@ -204,7 +204,10 @@ enum GAMgpuAttribute_enum
     /** Size in bytes of the device physical address space. The space starts at physical address 0. */
     GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE = 1,
 
-    /** Number of GMMU address-space slots. Valid ASIDs are 0 through this value minus 1. */
+    /**
+     * OpenGAM-defined count of GMMU address spaces, reported as 16. Hardware has no such fixed count: each channel's
+     * instance block names its own page directory. No public call takes an address-space index.
+     */
     GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT = 2,
 
     /**

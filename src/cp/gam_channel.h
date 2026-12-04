@@ -5,18 +5,19 @@
 
 /**
  * @file gam_channel.h
- * @brief Internal command-processor channel that inherits a context's ASID.
+ * @brief Internal command-processor channel state.
  *
- * A `gam::cp::Channel` is created under a `gam::cp::Context` and inherits that context's ASID.
- * Multiple channels may share one context. The channel does not expose a public handle.
+ * A `gam::cp::Channel` is one fixed channel slot of a `gam::cp::CmdProcessor`, selected by its channel ID. A channel is
+ * bound while the last successful runlist submit lists it; the binding is the physical address of the instance block
+ * named by its runlist entry. The pending state records that a doorbell write announced new work for the channel. The
+ * pending state is held per channel, not per runlist, so a runlist submit does not change it. The channel does not
+ * expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CHANNEL_H
 #define OPENGAM_CP_GAM_CHANNEL_H
 
-#include "gam_context.h"
-
-#include <opengam.h>
+#include <cstdint>
 
 namespace gam
 {
@@ -26,11 +27,8 @@ namespace cp
 class Channel
 {
 public:
-    // Create a channel under pContext and write the object to *ppChannel.
-    static GAMresult create(Channel** ppChannel, Context* pContext);
-
-    // Destroy this channel.
-    ~Channel();
+    // Construct a channel that is not bound and not pending.
+    Channel();
 
     // Not copyable.
     Channel(const Channel&) = delete;
@@ -38,21 +36,36 @@ public:
     // Not assignable.
     Channel& operator=(const Channel&) = delete;
 
-    // Return the ASID inherited from the context that owns this channel.
-    int getAsid() const;
+    // Return true when the last successful runlist submit listed this channel.
+    bool isBound() const;
 
-    // Return the context that owns this channel.
-    const Context* getContext() const;
+    // Return the physical address of the bound instance block. Valid only when isBound() is true.
+    std::uint64_t getInstanceBlockPhysAddr() const;
 
-    // Return the mutable context that owns this channel.
-    Context* getContext();
+    // Return true when a doorbell write has announced new work for this channel.
+    bool isPending() const;
+
+    // Bind this channel to the 4 KiB aligned device-memory instance block at instBlockPhysAddr.
+    void bind(std::uint64_t instBlockPhysAddr);
+
+    // Unbind this channel. The pending state is kept.
+    void unbind();
+
+    // Record that a doorbell write announced new work for this channel.
+    void setPending();
+
+    // Unbind this channel and clear its pending state.
+    void reset();
 
 private:
-    // Construct a channel owned by pContext.
-    explicit Channel(Context* pContext);
+    // True while the last successful runlist submit lists this channel.
+    bool m_bound;
 
-    // Context that owns this channel.
-    Context* m_pContext;
+    // Physical address of the bound instance block, valid when m_bound is true.
+    std::uint64_t m_instBlockPhysAddr;
+
+    // True when a doorbell write has announced new work for this channel.
+    bool m_pending;
 };
 
 } // namespace cp

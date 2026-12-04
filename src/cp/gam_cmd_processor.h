@@ -7,17 +7,20 @@
  * @file gam_cmd_processor.h
  * @brief Internal representation of one GPU command processor.
  *
- * A `gam::cp::CmdProcessor` is owned by a `gam::core::Gpu`. It creates contexts bound to GMMU
- * address spaces and channels that inherit a context's ASID. It translates a channel virtual
- * address by asking the GMMU walker. It does not decode a command stream, launch work, or expose a
- * public handle.
+ * A `gam::cp::CmdProcessor` is owned by a `gam::core::Gpu`. It owns `kMaxChannelCount` fixed channel slots, selected by
+ * channel ID. A runlist submit reads the runlist from device memory and replaces the set of bound channels with the
+ * channels it lists; each listed channel is bound to the instance block named by its runlist entry. A doorbell write
+ * marks one channel as pending. A channel translates a virtual address through the page directory held by its instance
+ * block and the GMMU's PDB-tagged TLB. The command processor does not fetch GPFIFO entries, decode a command stream,
+ * schedule channels, launch work, or expose a public handle.
+ *
+ * @todo Fetch GPFIFO entries and decode push-buffer methods for pending channels when channel execution is modeled.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
 #define OPENGAM_CP_GAM_CMD_PROCESSOR_H
 
 #include "gam_channel.h"
-#include "gam_context.h"
 #include "gam_gmmu.h"
 
 #include <opengam.h>
@@ -29,23 +32,24 @@ namespace gam
 namespace cp
 {
 
-// Internal maximum number of contexts owned by one command processor, aligned with kAsidCount.
-// Not a public ABI constant.
-inline constexpr int kMaxContextCount = 16;
+// Number of channel slots owned by one command processor. Valid channel IDs are 0 through this value minus 1. Not a
+// public ABI constant.
+inline constexpr std::uint32_t kMaxChannelCount = 32;
 
-// Internal maximum number of channels owned by one command processor. Not a public ABI constant.
-inline constexpr int kMaxChannelCount = 32;
+// Number of TSG IDs accepted in a runlist. Valid TSG IDs are 0 through this value minus 1. Not a public ABI constant.
+inline constexpr std::uint32_t kMaxTsgCount = kMaxChannelCount;
 
-static_assert(kMaxContextCount == gmmu::kAsidCount, "context cap must match the GMMU ASID count");
+// Largest number of entries in a valid runlist: every channel listed once, each in its own TSG.
+inline constexpr std::uint32_t kMaxRunlistEntryCount = kMaxChannelCount + kMaxTsgCount;
 
 class CmdProcessor
 {
 public:
-    // Create a command processor bound to pGmmu, with no contexts or channels, and write the object to
+    // Create a command processor bound to pGmmu, with every channel unbound and not pending, and write the object to
     // *ppCmdProcessor.
     static GAMresult create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu);
 
-    // Destroy the channels and contexts owned by this command processor.
+    // Destroy this command processor. The GMMU is not owned and is not destroyed.
     ~CmdProcessor();
 
     // Not copyable.
@@ -54,69 +58,35 @@ public:
     // Not assignable.
     CmdProcessor& operator=(const CmdProcessor&) = delete;
 
-    // Create a context bound to a free ASID and write the object to *ppContext.
-    GAMresult createContext(Context** ppContext);
+    // Read entryCount runlist entries from the 4 KiB aligned device-memory address runlistPhysAddr, check them, and
+    // replace the set of bound channels with the channels they list. On failure no channel changes.
+    GAMresult submitRunlist(std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
 
-    // Destroy pContext after all of its channels have been destroyed, and release its ASID.
-    GAMresult destroyContext(Context* pContext);
+    // Mark the channel channelId, in the range 0 .. kMaxChannelCount-1, as pending.
+    void notifyChannelPending(std::uint32_t channelId);
 
-    // Create a channel under pContext and write the object to *ppChannel.
-    GAMresult createChannel(Context* pContext, Channel** ppChannel);
+    // Return the channel channelId in the range 0 .. kMaxChannelCount-1.
+    const Channel* getChannel(std::uint32_t channelId) const;
 
-    // Destroy pChannel and detach it from its context.
-    GAMresult destroyChannel(Channel* pChannel);
+    // Translate virtAddr for the channel channelId through the page directory held by its bound instance block, and
+    // write the physical address to *pPhysAddr. The instance block is read on every call.
+    GAMresult translate(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
 
-    // Return the number of channels currently owned under pContext.
-    int getChannelCount(const Context* pContext) const;
-
-    // Look up the ASID for pChannel and write the GMMU translation of virtAddr to *pPhysAddr.
-    GAMresult translate(const Channel* pChannel, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
-
-    // Destroy all channels and then all contexts, and release ASID assignments. The command processor remains valid.
+    // Unbind every channel and clear every pending state. The command processor remains valid.
     void reset();
 
 private:
-    // Construct a command processor bound to pGmmu, with no contexts or channels.
+    // Construct a command processor bound to pGmmu, with every channel unbound and not pending.
     explicit CmdProcessor(gmmu::Gmmu* pGmmu);
 
-    // Return a free ASID in the range 0 .. kAsidCount-1, or -1 if none is free.
-    int findFreeAsid() const;
+    // Read the runlist entry at entryPhysAddr into pWords[0 .. kRunlistEntryWordCount-1].
+    GAMresult readRunlistEntry(std::uint64_t entryPhysAddr, std::uint32_t* pWords) const;
 
-    // Return the index of pContext in the owned context array, or -1 if it is not owned.
-    int findContextIndex(const Context* pContext) const;
-
-    // Return the index of pChannel in the owned channel array, or -1 if it is not owned.
-    int findChannelIndex(const Channel* pChannel) const;
-
-    // Return the index of a free context slot, or -1 if none is free.
-    int findFreeContextSlot() const;
-
-    // Return the index of a free channel slot, or -1 if none is free.
-    int findFreeChannelSlot() const;
-
-    // Destroy every owned channel and detach each one from its context.
-    void destroyAllChannels();
-
-    // Destroy every owned context and release its ASID.
-    void destroyAllContexts();
-
-    // GMMU used to bind address spaces and translate virtual addresses.
+    // GMMU used to read instance blocks and runlists and to translate virtual addresses.
     gmmu::Gmmu* m_pGmmu;
 
-    // Owned contexts, or null entries when a slot is unused.
-    Context* m_pContexts[kMaxContextCount];
-
-    // Owned channels, or null entries when a slot is unused.
-    Channel* m_pChannels[kMaxChannelCount];
-
-    // True when the corresponding ASID is bound to an owned context.
-    bool m_asidInUse[gmmu::kAsidCount];
-
-    // Number of contexts currently owned by this command processor.
-    int m_contextCount;
-
-    // Number of channels currently owned by this command processor.
-    int m_channelCount;
+    // Channel slots, indexed by channel ID.
+    Channel m_channels[kMaxChannelCount];
 };
 
 } // namespace cp

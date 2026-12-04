@@ -369,7 +369,7 @@ GAMresult Gpu::createRegisterFile()
         return result;
     }
 
-    if ((m_pDeviceMemory == nullptr) || (m_pGmmu == nullptr))
+    if ((m_pDeviceMemory == nullptr) || (m_pGmmu == nullptr) || (m_pCmdProcessor == nullptr))
     {
         result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -377,7 +377,8 @@ GAMresult Gpu::createRegisterFile()
     }
 
     mmio::RegisterFile* pRegisterFile = nullptr;
-    result = mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pDeviceMemory, m_pGmmu);
+    result =
+        mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pDeviceMemory, m_pGmmu, m_pCmdProcessor);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -450,7 +451,7 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
         return result;
     }
     case GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT: {
-        *pValue = static_cast<std::uint64_t>(gmmu::kAsidCount);
+        *pValue = static_cast<std::uint64_t>(kAddressSpaceCount);
         return result;
     }
     default:
