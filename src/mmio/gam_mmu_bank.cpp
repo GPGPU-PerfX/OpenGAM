@@ -69,31 +69,29 @@ GAMresult MmuBank::read(std::uint32_t offset, std::uint32_t* pValue) const
     if (offset == kMmuInvalidatePdbLo)
     {
         *pValue = m_invalidatePdbLo;
-        return result;
     }
     else if (offset == kMmuInvalidatePdbHi)
     {
         *pValue = m_invalidatePdbHi;
-        return result;
     }
     else if (offset == kMmuInvalidateVaLo)
     {
         *pValue = m_invalidateVaLo;
-        return result;
     }
     else if (offset == kMmuInvalidateVaHi)
     {
         *pValue = m_invalidateVaHi;
-        return result;
     }
     else if (offset == kMmuInvalidate)
     {
         *pValue = m_invalidate;
-        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read mmu register, result=%d", result);
     }
 
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to read mmu register, result=%d", result);
     return result;
 }
 
@@ -111,25 +109,21 @@ GAMresult MmuBank::write(std::uint32_t offset, std::uint32_t value)
         pdbLo               = GAM_FIELD_SET(
             GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, pdbLo, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, value));
         m_invalidatePdbLo = pdbLo;
-        return result;
     }
     else if (offset == kMmuInvalidatePdbHi)
     {
         m_invalidatePdbHi = GAM_FIELD_SET(
             GAM_REG_MMU_INVALIDATE_PDB_HI_PTR, 0, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_HI_PTR, value));
-        return result;
     }
     else if (offset == kMmuInvalidateVaLo)
     {
         m_invalidateVaLo =
             GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_VA_LO_PTR, 0, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_LO_PTR, value));
-        return result;
     }
     else if (offset == kMmuInvalidateVaHi)
     {
         m_invalidateVaHi =
             GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR, 0, GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_VA_HI_PTR, value));
-        return result;
     }
     else if (offset == kMmuInvalidate)
     {
@@ -137,35 +131,34 @@ GAMresult MmuBank::write(std::uint32_t offset, std::uint32_t value)
         const std::uint32_t allVa   = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_VA, value);
         const std::uint32_t allPdb  = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_PDB, value);
         const std::uint32_t trigger = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_TRIGGER, value);
-        if (trigger == 0U)
+        if (trigger != 0U)
         {
-            if (ack != GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)
+            result = triggerInvalidate(allVa, allPdb, ack);
+            if (result != GAM_SUCCESS)
             {
-                result = GAM_ERROR_INVALID_VALUE;
                 GAM_LOG_ERROR("failed to write mmu invalidate control register, result=%d", result);
-                return result;
             }
-
+        }
+        else if (ack != GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to write mmu invalidate control register, result=%d", result);
+        }
+        else
+        {
             std::uint32_t control = 0;
             control               = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_ALL_VA, control, allVa);
             control               = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_ALL_PDB, control, allPdb);
             control               = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_ACK, control, ack);
             m_invalidate          = control;
-            return result;
         }
-
-        result = triggerInvalidate(allVa, allPdb, ack);
-        if (result != GAM_SUCCESS)
-        {
-            GAM_LOG_ERROR("failed to write mmu invalidate control register, result=%d", result);
-            return result;
-        }
-
-        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write mmu register, result=%d", result);
     }
 
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to write mmu register, result=%d", result);
     return result;
 }
 
