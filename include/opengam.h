@@ -204,16 +204,12 @@ enum GAMgpuAttribute_enum
     /** Size in bytes of the device physical address space. The space starts at physical address 0. */
     GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE = 1,
 
-    /**
-     * OpenGAM-defined count of GMMU address spaces, reported as 16. Hardware has no such fixed count: each channel's
-     * instance block names its own page directory. No public call takes an address-space index.
-     */
-    GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT = 2,
+    /* Identifier 2 is reserved. It is not a queryable attribute. */
 
     /**
      * Exclusive upper bound of published attribute identifiers. This value is not itself a queryable attribute.
      */
-    GAM_GPU_ATTRIBUTE_MAX
+    GAM_GPU_ATTRIBUTE_MAX = 3
 };
 typedef enum GAMgpuAttribute_enum GAMgpuAttribute;
 

@@ -450,10 +450,6 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
         *pValue = m_pDeviceMemory->getSize();
         return result;
     }
-    case GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT: {
-        *pValue = static_cast<std::uint64_t>(kAddressSpaceCount);
-        return result;
-    }
     default:
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to get gpu attribute, result=%d", result);

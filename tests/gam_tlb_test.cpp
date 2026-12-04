@@ -200,18 +200,18 @@ TEST(GamTlbTest, PageDirectoryIdentityDoesNotEnterTheSetIndex)
 {
     gam::gmmu::Tlb tlb;
 
-    // The same virtual page in five ASIDs shares one set, so the fifth fill evicts ASID 0.
-    for (int asid = 0; asid < 5; ++asid)
+    // The same virtual page in five page directories shares one set, so the fifth fill evicts page directory 0.
+    for (int pdb = 0; pdb < 5; ++pdb)
     {
-        fill(tlb, asid, pageVirtAddr(0), pageVirtAddr(64 + static_cast<std::uint64_t>(asid)));
+        fill(tlb, pdb, pageVirtAddr(0), pageVirtAddr(64 + static_cast<std::uint64_t>(pdb)));
     }
 
     std::uint64_t physAddrPage = 0;
     EXPECT_FALSE(lookup(tlb, 0, pageVirtAddr(0), &physAddrPage));
-    for (int asid = 1; asid < 5; ++asid)
+    for (int pdb = 1; pdb < 5; ++pdb)
     {
-        ASSERT_TRUE(lookup(tlb, asid, pageVirtAddr(0), &physAddrPage)) << "asid=" << asid;
-        EXPECT_EQ(physAddrPage, pageVirtAddr(64 + static_cast<std::uint64_t>(asid))) << "asid=" << asid;
+        ASSERT_TRUE(lookup(tlb, pdb, pageVirtAddr(0), &physAddrPage)) << "pdb=" << pdb;
+        EXPECT_EQ(physAddrPage, pageVirtAddr(64 + static_cast<std::uint64_t>(pdb))) << "pdb=" << pdb;
     }
 }
 

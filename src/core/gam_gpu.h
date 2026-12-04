@@ -48,10 +48,6 @@ inline constexpr std::uint32_t kSoftwarePciClassCode = 0x030200;
 // revision 1.0.
 inline constexpr mmio::ChipIdentity kSoftwareChipIdentity = {0x01, 0x00, 0x01, 0x00};
 
-// Value reported for GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT. OpenGAM-defined: hardware has no fixed count of address
-// spaces, because every channel's instance block names its own page directory. Kept at 16 for ABI compatibility.
-inline constexpr std::uint32_t kAddressSpaceCount = 16U;
-
 class Gpu
 {
 public:

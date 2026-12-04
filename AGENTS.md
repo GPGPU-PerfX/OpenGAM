@@ -392,15 +392,13 @@ The workflow:
   not a wrapper around registers.
   - `GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE` (1) is the size in bytes of the
     device physical address space, which starts at physical address 0.
-  - `GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT` (2) reports 16, an OpenGAM-defined
-    count kept for ABI compatibility (`gam::core::kAddressSpaceCount`). Hardware
-    has no fixed address-space count: each channel's instance block names its own
-    page directory, and no public call takes an address-space index.
-  - `GAM_GPU_ATTRIBUTE_MAX` is the exclusive upper bound of published
+  - Identifier 2 is reserved and is not a queryable attribute. Querying it
+    returns `GAM_ERROR_INVALID_VALUE`.
+  - `GAM_GPU_ATTRIBUTE_MAX` is 3, the exclusive upper bound of published
     attribute identifiers. It is not itself a queryable attribute.
-  - Only `DEVICE_MEMORY_SIZE` and `ADDRESS_SPACE_COUNT` are queryable.
-    Control, status, and doorbell state is in the register space, not in attributes.
-  - A null `value`, or an unknown `attribute` (including
+  - Only `DEVICE_MEMORY_SIZE` is queryable. Control, status, and doorbell
+    state is in the register space, not in attributes.
+  - A null `value`, or an unknown `attribute` (including identifier 2 and
     `GAM_GPU_ATTRIBUTE_MAX`), returns `GAM_ERROR_INVALID_VALUE`. On
     failure `*value` is not written.
 
