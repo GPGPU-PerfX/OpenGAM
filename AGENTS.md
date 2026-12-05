@@ -70,7 +70,7 @@ This file is the working guide for changes in this repository:
     TLB. `translateFromPageDirectoryBase` looks up the TLB first and walks on a miss.
     The host window and channels use that translate path.
   - `gam_instance_block.h` defines the 4 KiB instance-block format (the hardware
-    layout, with the page directory base at byte 0x200) and
+    layout, with the channel host state in bytes 0x000 to 0x1FF and the page directory base at byte 0x200) and
     `gam_page_table.h` the page-table format. Both are internal and are not
     installed. `readInstanceBlockPageDirectoryBase` reads and checks the page
     directory base of an instance block; the BUS bank and the command processor
@@ -90,11 +90,16 @@ This file is the working guide for changes in this repository:
   `gam::cp::CmdProcessor` and `gam::cp::Channel`.
   - The command processor is owned by a GPU and owns 32 channel slots, channel IDs
     0 through 31. It binds channels by decoding a runlist from device memory
-    (`submitRunlist`), marks channels pending on doorbells, and translates a
-    channel's virtual address through the page directory named by its bound
-    instance block.
+    (`submitRunlist`), stores each channel's USERD address from the runlist entry,
+    marks channels pending on doorbells, and on a doorbell (or after a successful
+    submit for already-pending channels) fetches GPFIFO entries and decodes
+    push-buffer methods. Host methods implemented today are NOP, WFI, semaphore
+    address and payload, and semaphore release. It translates a channel's virtual
+    address through the page directory named by its bound instance block.
   - `gam_runlist.h` defines the internal 16-byte runlist entry format (TSG headers
-    and channel entries). A runlist holds at most 64 entries and at most 32 TSGs.
+    and channel entries). `gam_gpfifo.h`, `gam_pushbuffer.h`, and `gam_userd.h`
+    define the GPFIFO entry, push-buffer header, and USERD layouts. A runlist holds
+    at most 64 entries and at most 32 TSGs.
   - Built as the static library `libcp.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.

@@ -9,12 +9,11 @@
  *
  * A `gam::cp::CmdProcessor` is owned by a `gam::core::Gpu`. It owns `kMaxChannelCount` fixed channel slots, selected by
  * channel ID. A runlist submit reads the runlist from device memory and replaces the set of bound channels with the
- * channels it lists; each listed channel is bound to the instance block named by its runlist entry. A doorbell write
- * marks one channel as pending. A channel translates a virtual address through the page directory held by its instance
- * block and the GMMU's PDB-tagged TLB. The command processor does not fetch GPFIFO entries, decode a command stream,
- * schedule channels, launch work, or expose a public handle.
- *
- * @todo Fetch GPFIFO entries and decode push-buffer methods for pending channels when channel execution is modeled.
+ * channels it lists; each listed channel is bound to the instance block and USERD named by its runlist entry. After a
+ * successful bind, already-pending channels are serviced in runlist order. A doorbell write marks one channel as
+ * pending and, when the channel is bound, fetches GPFIFO entries and decodes push-buffer methods in the same call. Host
+ * methods implemented here are NOP, WFI, semaphore address and payload, and semaphore release. The command processor
+ * does not schedule timeslices, run a copy engine, or expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -25,6 +24,7 @@
 
 #include <opengam.h>
 
+#include <cstddef>
 #include <cstdint>
 
 namespace gam
@@ -59,11 +59,20 @@ public:
     CmdProcessor& operator=(const CmdProcessor&) = delete;
 
     // Read entryCount runlist entries from the 4 KiB aligned device-memory address runlistPhysAddr, check them, and
-    // replace the set of bound channels with the channels they list. On failure no channel changes.
+    // replace the set of bound channels with the channels they list. On failure no channel changes. Records the listed
+    // channel order for a later servicePendingInSubmitOrder call.
     GAMresult submitRunlist(std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
+
+    // Service every pending channel listed by the last successful submitRunlist, in that runlist order.
+    GAMresult servicePendingInSubmitOrder();
 
     // Mark the channel channelId, in the range 0 .. kMaxChannelCount-1, as pending.
     void notifyChannelPending(std::uint32_t channelId);
+
+    // Fetch and execute GPFIFO work for channelId. An unbound channel stays pending and returns success. A faulted
+    // channel returns GAM_ERROR_ILLEGAL_STATE. On a GPFIFO or push-buffer error the channel is faulted and the error is
+    // returned.
+    GAMresult serviceChannel(std::uint32_t channelId);
 
     // Return the channel channelId in the range 0 .. kMaxChannelCount-1.
     const Channel* getChannel(std::uint32_t channelId) const;
@@ -72,21 +81,69 @@ public:
     // write the physical address to *pPhysAddr. The instance block is read on every call.
     GAMresult translate(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
 
-    // Unbind every channel and clear every pending state. The command processor remains valid.
+    // Unbind every channel and clear every pending, faulted, and push-buffer state. The command processor remains
+    // valid.
     void reset();
 
 private:
+    // Loaded channel host state used while servicing one channel.
+    struct ChannelHostState
+    {
+        std::uint64_t gpfifoBase;
+        std::uint32_t log2EntryCount;
+        std::uint32_t gpfifoGet;
+        std::uint32_t gpfifoPut;
+        std::uint64_t semaphoreVirtAddr;
+        std::uint64_t semaphorePayload;
+    };
+
     // Construct a command processor bound to pGmmu, with every channel unbound and not pending.
     explicit CmdProcessor(gmmu::Gmmu* pGmmu);
 
     // Read the runlist entry at entryPhysAddr into pWords[0 .. kRunlistEntryWordCount-1].
     GAMresult readRunlistEntry(std::uint64_t entryPhysAddr, std::uint32_t* pWords) const;
 
+    // Read four bytes at the channel virtual address virtAddr into *pValue.
+    GAMresult readChannelWord(std::uint32_t channelId, std::uint64_t virtAddr, std::uint32_t* pValue) const;
+
+    // Write size bytes from pSrc to the channel virtual address virtAddr.
+    GAMresult writeChannelBytes(std::uint32_t channelId, std::uint64_t virtAddr, const void* pSrc, std::size_t size);
+
+    // Load GPFIFO and semaphore state from the instance block and USERD of channel.
+    GAMresult loadChannelHostState(const Channel& channel, ChannelHostState* pState) const;
+
+    // Save GPFIFO and semaphore state of channel back to the instance block and USERD.
+    GAMresult saveChannelHostState(const Channel& channel, const ChannelHostState& state);
+
+    // Process one GPFIFO entry at gpfifoGet for channelId, updating *pState and the channel's push-buffer decode state.
+    GAMresult processGpfifoEntry(std::uint32_t channelId, ChannelHostState* pState);
+
+    // Decode and execute the push-buffer segment at pbVirtAddr with lengthDwords words for channelId, updating *pState.
+    GAMresult processPushbufferSegment(std::uint32_t     channelId,
+                                       ChannelHostState* pState,
+                                       std::uint64_t     pbVirtAddr,
+                                       std::uint32_t     lengthDwords);
+
+    // Execute one host or engine method at byte address methodByteAddr with data for channelId and *pState.
+    GAMresult executeMethod(std::uint32_t     channelId,
+                            ChannelHostState* pState,
+                            std::uint32_t     methodByteAddr,
+                            std::uint32_t     data);
+
+    // Execute a semaphore release for channelId using *pState and the SEM_EXECUTE data word.
+    GAMresult executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data);
+
     // GMMU used to read instance blocks and runlists and to translate virtual addresses.
     gmmu::Gmmu* m_pGmmu;
 
     // Channel slots, indexed by channel ID.
     Channel m_channels[kMaxChannelCount];
+
+    // Channel IDs from the last successful runlist bind, in runlist order.
+    std::uint32_t m_submitOrder[kMaxChannelCount];
+
+    // Number of valid entries in m_submitOrder.
+    std::uint32_t m_submitOrderCount;
 };
 
 } // namespace cp

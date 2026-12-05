@@ -138,6 +138,14 @@ GAMresult RunlistBank::submitRunlist(std::uint32_t value)
     submit               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_LENGTH, submit, length);
     submit               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_OFFSET, submit, offset);
     m_submit             = submit;
+
+    result = m_pCmdProcessor->servicePendingInSubmitOrder();
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+        return result;
+    }
+
     return result;
 }
 
@@ -158,6 +166,13 @@ GAMresult RunlistBank::ringDoorbell(std::uint32_t value)
     }
 
     m_pCmdProcessor->notifyChannelPending(channelId);
+    result = m_pCmdProcessor->serviceChannel(channelId);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to ring runlist doorbell, result=%d", result);
+        return result;
+    }
+
     return result;
 }
 

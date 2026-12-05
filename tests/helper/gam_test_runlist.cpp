@@ -34,7 +34,10 @@ void GamTestRunlist::makeTsgEntry(std::uint32_t tsgId, std::uint32_t tsgLength, 
 }
 
 // =====================================================================================================================
-void GamTestRunlist::makeChannelEntry(std::uint32_t channelId, std::uint64_t instBlockPhysAddr, std::uint32_t* pWords)
+void GamTestRunlist::makeChannelEntry(std::uint32_t  channelId,
+                                      std::uint64_t  instBlockPhysAddr,
+                                      std::uint64_t  userdPhysAddr,
+                                      std::uint32_t* pWords)
 {
     for (std::uint32_t i = 0; i < kTestRunlistEntryWordCount; ++i)
     {
@@ -45,6 +48,10 @@ void GamTestRunlist::makeChannelEntry(std::uint32_t channelId, std::uint64_t ins
     word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, word0, GAM_RUNLIST_ENTRY_WORD_0_TYPE_CHANNEL);
     word0               = GAM_FIELD_SET(
         GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, word0, GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY);
+    word0 = GAM_FIELD_SET(
+        GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE, word0, GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY);
+    word0 = GAM_FIELD_SET(
+        GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR, word0, static_cast<std::uint32_t>((userdPhysAddr >> 8) & 0xFFFFFFU));
 
     std::uint32_t word2 = 0;
     word2               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_2_ID, word2, channelId);
@@ -52,6 +59,7 @@ void GamTestRunlist::makeChannelEntry(std::uint32_t channelId, std::uint64_t ins
         GAM_RUNLIST_ENTRY_WORD_2_INST_PTR, word2, static_cast<std::uint32_t>((instBlockPhysAddr >> 12) & 0xFFFFFU));
 
     pWords[GAM_RUNLIST_ENTRY_WORD_0 / sizeof(std::uint32_t)] = word0;
+    pWords[GAM_RUNLIST_ENTRY_WORD_1 / sizeof(std::uint32_t)] = static_cast<std::uint32_t>(userdPhysAddr >> 32);
     pWords[GAM_RUNLIST_ENTRY_WORD_2 / sizeof(std::uint32_t)] = word2;
     pWords[GAM_RUNLIST_ENTRY_WORD_3 / sizeof(std::uint32_t)] = static_cast<std::uint32_t>(instBlockPhysAddr >> 32);
 }
@@ -144,7 +152,8 @@ GAMresult GamTestRunlist::submitChannels(GAMgpu               gpu,
                                          std::uint64_t        runlistPhysAddr,
                                          const std::uint32_t* pChannelIds,
                                          const std::uint64_t* pInstBlockPhysAddrs,
-                                         std::uint32_t        channelCount)
+                                         std::uint32_t        channelCount,
+                                         const std::uint64_t* pUserdPhysAddrs)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -159,7 +168,8 @@ GAMresult GamTestRunlist::submitChannels(GAMgpu               gpu,
             return result;
         }
 
-        makeChannelEntry(pChannelIds[i], pInstBlockPhysAddrs[i], words);
+        const std::uint64_t userd = (pUserdPhysAddrs != nullptr) ? pUserdPhysAddrs[i] : 0U;
+        makeChannelEntry(pChannelIds[i], pInstBlockPhysAddrs[i], userd, words);
         result = writeEntry(gpu, runlistPhysAddr, (2 * i) + 1, words);
         if (result != GAM_SUCCESS)
         {

@@ -111,6 +111,7 @@ add_executable(gamUnittests
     tests/gam_mmu_invalidate_test.cpp
     tests/gam_runlist_test.cpp
     tests/gam_instance_block_test.cpp
+    tests/gam_gpfifo_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE

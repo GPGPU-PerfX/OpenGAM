@@ -9,9 +9,11 @@
  *
  * A `gam::cp::Channel` is one fixed channel slot of a `gam::cp::CmdProcessor`, selected by its channel ID. A channel is
  * bound while the last successful runlist submit lists it; the binding is the physical address of the instance block
- * named by its runlist entry. The pending state records that a doorbell write announced new work for the channel. The
- * pending state is held per channel, not per runlist, so a runlist submit does not change it. The channel does not
- * expose a public handle.
+ * and of the USERD block named by its runlist entry. The pending state records that a doorbell write announced new work
+ * for the channel. The pending state is held per channel, not per runlist, so a runlist submit does not clear it. An
+ * error state freezes the channel after a GPFIFO or push-buffer fault until the channel is unbound or the GPU is reset.
+ * The channel also holds any open push-buffer method sequence that spans GPFIFO entries. The channel does not expose a
+ * public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CHANNEL_H
@@ -24,10 +26,26 @@ namespace gam
 namespace cp
 {
 
+/** In-flight push-buffer method sequence that may span GPFIFO entries. */
+struct PushbufferDecodeState
+{
+    // True while a counted method header still expects method data words.
+    bool active;
+
+    // Secondary opcode of the open method header.
+    std::uint32_t secOp;
+
+    // Current method dword address.
+    std::uint32_t methodDwordAddr;
+
+    // Number of method data words still expected.
+    std::uint32_t remainingCount;
+};
+
 class Channel
 {
 public:
-    // Construct a channel that is not bound and not pending.
+    // Construct a channel that is not bound, not pending, and not in error.
     Channel();
 
     // Not copyable.
@@ -42,19 +60,44 @@ public:
     // Return the physical address of the bound instance block. Valid only when isBound() is true.
     std::uint64_t getInstanceBlockPhysAddr() const;
 
+    // Return the physical address of the bound USERD block. Valid only when isBound() is true.
+    std::uint64_t getUserdPhysAddr() const;
+
+    // Return the USERD aperture from the runlist entry. Valid only when isBound() is true.
+    std::uint32_t getUserdAperture() const;
+
     // Return true when a doorbell write has announced new work for this channel.
     bool isPending() const;
 
-    // Bind this channel to the 4 KiB aligned device-memory instance block at instBlockPhysAddr.
-    void bind(std::uint64_t instBlockPhysAddr);
+    // Return true when a GPFIFO or push-buffer fault has frozen this channel.
+    bool isFaulted() const;
 
-    // Unbind this channel. The pending state is kept.
+    // Return the open push-buffer decode state.
+    const PushbufferDecodeState& getPushbufferDecodeState() const;
+
+    // Bind this channel to the 4 KiB aligned device-memory instance block at instBlockPhysAddr and the USERD block at
+    // userdPhysAddr with userdAperture. The pending and faulted states are kept.
+    void bind(std::uint64_t instBlockPhysAddr, std::uint64_t userdPhysAddr, std::uint32_t userdAperture);
+
+    // Unbind this channel. The pending state is kept. The faulted state and open push-buffer sequence are cleared.
     void unbind();
 
     // Record that a doorbell write announced new work for this channel.
     void setPending();
 
-    // Unbind this channel and clear its pending state.
+    // Clear the pending state after the channel has no more GPFIFO work.
+    void clearPending();
+
+    // Mark the channel as faulted after a GPFIFO or push-buffer error.
+    void setFaulted();
+
+    // Replace the open push-buffer decode state.
+    void setPushbufferDecodeState(const PushbufferDecodeState& state);
+
+    // Clear the open push-buffer decode state.
+    void clearPushbufferDecodeState();
+
+    // Unbind this channel and clear its pending, faulted, and push-buffer state.
     void reset();
 
 private:
@@ -64,8 +107,20 @@ private:
     // Physical address of the bound instance block, valid when m_bound is true.
     std::uint64_t m_instBlockPhysAddr;
 
+    // Physical address of the bound USERD block, valid when m_bound is true.
+    std::uint64_t m_userdPhysAddr;
+
+    // USERD aperture from the runlist entry, valid when m_bound is true.
+    std::uint32_t m_userdAperture;
+
     // True when a doorbell write has announced new work for this channel.
     bool m_pending;
+
+    // True when a GPFIFO or push-buffer fault has frozen this channel.
+    bool m_faulted;
+
+    // Open push-buffer method sequence, if any.
+    PushbufferDecodeState m_pbState;
 };
 
 } // namespace cp

@@ -57,6 +57,12 @@ const memory::DeviceMemory* Gmmu::getDeviceMemory() const
 }
 
 // =====================================================================================================================
+memory::DeviceMemory* Gmmu::getDeviceMemory()
+{
+    return m_pDeviceMemory;
+}
+
+// =====================================================================================================================
 GAMresult Gmmu::translateFromPageDirectoryBase(std::uint32_t  pdbAperture,
                                                std::uint64_t  pageDirectoryBase,
                                                std::uint64_t  virtAddr,
