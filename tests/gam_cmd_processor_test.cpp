@@ -6,337 +6,38 @@
 #include <opengam.h>
 
 #include "gam_test_page_allocator.h"
+#include "gam_test_runlist.h"
 
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
-#include "gam_context.h"
 #include "gam_device_memory.h"
-#include "gam_global_manager.h"
+#include "gam_field.h"
 #include "gam_gmmu.h"
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
+#include "gam_instance_block.h"
 #include "gam_page_table.h"
+#include "gam_runlist.h"
 #include "gam_settings.h"
 
 #include <cstdint>
-#include <cstdlib>
-#include <string>
 
 #include <gtest/gtest.h>
 
-namespace
-{
-
-const char* kEnvNames[] = {
-    "OPENGAM_CONFIG_DIR",
-    "OPENGAM_SETTINGS_FILE",
-    "OPENGAM_DUMP_SETTINGS",
-    "OPENGAM_LOG_FILE",
-    "OPENGAM_GPC_COUNT",
-    "OPENGAM_TPC_COUNT_PER_GPC",
-    "OPENGAM_SM_COUNT_PER_TPC",
-    "OPENGAM_DEVICE_MEMORY_SIZE",
-};
-
-void unsetOpenGamEnv()
-{
-    for (const char* pName : kEnvNames)
-    {
-        ::unsetenv(pName);
-    }
-}
-
-// Write directory pages and a leaf PTE for one 4 KiB translation. This is a test helper, not a GMMU
-// hardware interface.
-GAMresult installTranslation(gam::gmmu::Gmmu*                     pGmmu,
-                             tests::helper::GamTestPageAllocator* pPageAllocator,
-                             int                                  asid,
-                             std::uint64_t                        virtAddr,
-                             std::uint64_t                        physAddr)
-{
-    if ((pGmmu == nullptr) || (pPageAllocator == nullptr) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)) ||
-        (!gam::gmmu::isPageAligned(physAddr)))
-    {
-        return GAM_ERROR_INVALID_VALUE;
-    }
-
-    const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->getAddressSpace(asid);
-    if (pAddressSpace == nullptr)
-    {
-        return GAM_ERROR_INVALID_VALUE;
-    }
-
-    std::uint64_t tablePhysAddr = 0;
-    if (!pAddressSpace->hasPageTableRoot())
-    {
-        const GAMresult result = pPageAllocator->allocate(1, &tablePhysAddr);
-        if (result != GAM_SUCCESS)
-        {
-            return result;
-        }
-
-        const GAMresult rootResult = pGmmu->setPageTableRoot(asid, tablePhysAddr);
-        if (rootResult != GAM_SUCCESS)
-        {
-            return rootResult;
-        }
-    }
-    else
-    {
-        tablePhysAddr = pAddressSpace->getPageTableRoot();
-    }
-
-    for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
-    {
-        const std::uint64_t index         = static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level));
-        const std::uint64_t entryPhysAddr = tablePhysAddr + (index * gam::gmmu::kPageTableEntrySize);
-        if (level == (gam::gmmu::kPageTableLevelCount - 1))
-        {
-            return pGmmu->writeTableEntry(entryPhysAddr, gam::gmmu::makePageTableEntry(physAddr));
-        }
-
-        std::uint64_t   entry = 0;
-        const GAMresult read  = pGmmu->readTableEntry(entryPhysAddr, &entry);
-        if ((read == GAM_SUCCESS) && gam::gmmu::pageTableEntryIsValid(entry))
-        {
-            tablePhysAddr = gam::gmmu::pageTableEntryAddress(entry);
-            continue;
-        }
-
-        std::uint64_t   nextPhysAddr = 0;
-        const GAMresult allocate     = pPageAllocator->allocate(1, &nextPhysAddr);
-        if (allocate != GAM_SUCCESS)
-        {
-            return allocate;
-        }
-
-        const GAMresult write = pGmmu->writeTableEntry(entryPhysAddr, gam::gmmu::makePageTableEntry(nextPhysAddr));
-        if (write != GAM_SUCCESS)
-        {
-            return write;
-        }
-
-        tablePhysAddr = nextPhysAddr;
-    }
-
-    return GAM_ERROR_UNKNOWN;
-}
-
-// Return the physical address of the leaf PTE for virtAddr in asid. This is a test helper, not a GMMU
-// hardware interface.
-GAMresult leafEntryPhysAddr(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t virtAddr, std::uint64_t* pEntryPhysAddr)
-{
-    if ((pGmmu == nullptr) || (pEntryPhysAddr == nullptr) || (!gam::gmmu::isVirtualAddressInRange(virtAddr)))
-    {
-        return GAM_ERROR_INVALID_VALUE;
-    }
-
-    const gam::gmmu::AddressSpace* pAddressSpace = pGmmu->getAddressSpace(asid);
-    if ((pAddressSpace == nullptr) || (!pAddressSpace->hasPageTableRoot()))
-    {
-        return GAM_ERROR_INVALID_VALUE;
-    }
-
-    std::uint64_t tablePhysAddr = pAddressSpace->getPageTableRoot();
-    std::uint64_t entryPhysAddr = 0;
-    for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
-    {
-        entryPhysAddr = tablePhysAddr + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level)) *
-                                         gam::gmmu::kPageTableEntrySize);
-        if (level == (gam::gmmu::kPageTableLevelCount - 1))
-        {
-            *pEntryPhysAddr = entryPhysAddr;
-            return GAM_SUCCESS;
-        }
-
-        std::uint64_t   entry = 0;
-        const GAMresult read  = pGmmu->readTableEntry(entryPhysAddr, &entry);
-        if ((read != GAM_SUCCESS) || (!gam::gmmu::pageTableEntryIsValid(entry)))
-        {
-            return GAM_ERROR_INVALID_VALUE;
-        }
-
-        tablePhysAddr = gam::gmmu::pageTableEntryAddress(entry);
-    }
-
-    return GAM_ERROR_UNKNOWN;
-}
-
-// Overwrite the leaf PTE for virtAddr in asid. This does not invalidate the TLB.
-GAMresult writeLeaf(gam::gmmu::Gmmu* pGmmu, int asid, std::uint64_t virtAddr, std::uint64_t physAddr)
-{
-    std::uint64_t   entryPhysAddr = 0;
-    const GAMresult result        = leafEntryPhysAddr(pGmmu, asid, virtAddr, &entryPhysAddr);
-    if (result != GAM_SUCCESS)
-    {
-        return result;
-    }
-
-    return pGmmu->writeTableEntry(entryPhysAddr, gam::gmmu::makePageTableEntry(physAddr));
-}
-
-} // namespace
+using tests::helper::GamTestPageAllocator;
+using tests::helper::GamTestRunlist;
+using tests::helper::kTestRunlistEntryWordCount;
 
 class GamCmdProcessorTest : public ::testing::Test
 {
 protected:
     void SetUp() override
     {
-        gam::core::GlobalManager::getInstance().deinit();
-        unsetOpenGamEnv();
-        m_dir = testing::TempDir();
-        ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
-    }
-
-    void TearDown() override
-    {
-        gam::core::GlobalManager::getInstance().deinit();
-        unsetOpenGamEnv();
-    }
-
-    std::string                         m_dir;
-    tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kDefaultDeviceMemorySize};
-};
-
-TEST_F(GamCmdProcessorTest, CreateBuildsCmdProcessor)
-{
-    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-
-    GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
-
-    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
-    ASSERT_NE(pGpu, nullptr);
-    ASSERT_NE(pGpu->getCmdProcessor(), nullptr);
-    ASSERT_NE(pGpu->getGmmu(), nullptr);
-}
-
-TEST_F(GamCmdProcessorTest, ResetClearsContextsAndChannelsAndKeepsCmdProcessor)
-{
-    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-
-    GAMgpu gpu = -1;
-    ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
-
-    gam::core::Gpu* pGpu = const_cast<gam::core::Gpu*>(gam::core::GlobalManager::getInstance().findGpuByHandle(gpu));
-    ASSERT_NE(pGpu, nullptr);
-    gam::cp::CmdProcessor* pCmdProcessor = pGpu->getCmdProcessor();
-    ASSERT_NE(pCmdProcessor, nullptr);
-
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-    ASSERT_NE(pContext, nullptr);
-
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
-    ASSERT_NE(pChannel, nullptr);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(pGpu->getGmmu(), &m_pageAllocator, pContext->getAsid(), page, 2 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, (2 * page) + 16);
-
-    ASSERT_EQ(gamGpuReset(gpu), GAM_SUCCESS);
-
-    const gam::core::Gpu* pGpuAfter = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
-    ASSERT_EQ(pGpuAfter, static_cast<const gam::core::Gpu*>(pGpu));
-    EXPECT_EQ(pGpuAfter->getCmdProcessor(), pCmdProcessor);
-    EXPECT_EQ(pGpuAfter->getGmmu(), pGpu->getGmmu());
-    EXPECT_EQ(pGpuAfter->handle(), gpu);
-
-    EXPECT_EQ(pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(pCmdProcessor->destroyContext(pContext), GAM_ERROR_INVALID_VALUE);
-
-    gam::cp::Context* pNewContext = nullptr;
-    ASSERT_EQ(pCmdProcessor->createContext(&pNewContext), GAM_SUCCESS);
-    ASSERT_NE(pNewContext, nullptr);
-    EXPECT_EQ(pNewContext->getAsid(), 0);
-}
-
-TEST_F(GamCmdProcessorTest, DestroyThenCreateBuildsANewCmdProcessor)
-{
-    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-
-    GAMgpu first = -1;
-    ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
-    const gam::core::Gpu* pFirst = gam::core::GlobalManager::getInstance().findGpuByHandle(first);
-    ASSERT_NE(pFirst, nullptr);
-    ASSERT_NE(pFirst->getCmdProcessor(), nullptr);
-    ASSERT_EQ(gamGpuDestroy(first), GAM_SUCCESS);
-    EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(first), nullptr);
-
-    GAMgpu second = -1;
-    ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
-    EXPECT_NE(second, first);
-
-    const gam::core::Gpu* pSecond = gam::core::GlobalManager::getInstance().findGpuByHandle(second);
-    ASSERT_NE(pSecond, nullptr);
-    ASSERT_NE(pSecond->getCmdProcessor(), nullptr);
-}
-
-TEST_F(GamCmdProcessorTest, SecondGpuHasItsOwnCmdProcessorAndAsidPool)
-{
-    ASSERT_EQ(gamInit(0), GAM_SUCCESS);
-
-    GAMgpu first  = -1;
-    GAMgpu second = -1;
-    ASSERT_EQ(gamGpuCreate(&first, 0), GAM_SUCCESS);
-    ASSERT_EQ(gamGpuCreate(&second, 0), GAM_SUCCESS);
-
-    gam::core::Gpu* pFirst =
-        const_cast<gam::core::Gpu*>(gam::core::GlobalManager::getInstance().findGpuByHandle(first));
-    gam::core::Gpu* pSecond =
-        const_cast<gam::core::Gpu*>(gam::core::GlobalManager::getInstance().findGpuByHandle(second));
-    ASSERT_NE(pFirst, nullptr);
-    ASSERT_NE(pSecond, nullptr);
-    ASSERT_NE(pFirst->getCmdProcessor(), nullptr);
-    ASSERT_NE(pSecond->getCmdProcessor(), nullptr);
-    EXPECT_NE(pFirst->getCmdProcessor(), pSecond->getCmdProcessor());
-    EXPECT_NE(pFirst->getGmmu(), pSecond->getGmmu());
-
-    gam::cp::Context* pFirstContext  = nullptr;
-    gam::cp::Context* pSecondContext = nullptr;
-    ASSERT_EQ(pFirst->getCmdProcessor()->createContext(&pFirstContext), GAM_SUCCESS);
-    ASSERT_EQ(pSecond->getCmdProcessor()->createContext(&pSecondContext), GAM_SUCCESS);
-    ASSERT_NE(pFirstContext, nullptr);
-    ASSERT_NE(pSecondContext, nullptr);
-    EXPECT_EQ(pFirstContext->getAsid(), 0);
-    EXPECT_EQ(pSecondContext->getAsid(), 0);
-    EXPECT_NE(pFirstContext->getAddressSpace(), pSecondContext->getAddressSpace());
-
-    gam::cp::Channel* pFirstChannel  = nullptr;
-    gam::cp::Channel* pSecondChannel = nullptr;
-    ASSERT_EQ(pFirst->getCmdProcessor()->createChannel(pFirstContext, &pFirstChannel), GAM_SUCCESS);
-    ASSERT_EQ(pSecond->getCmdProcessor()->createChannel(pSecondContext, &pSecondChannel), GAM_SUCCESS);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(pFirst->getGmmu(), &m_pageAllocator, pFirstContext->getAsid(), page, 2 * page),
-              GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(pSecond->getGmmu(), &m_pageAllocator, pSecondContext->getAsid(), page, 7 * page),
-              GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(pFirst->getCmdProcessor()->translate(pFirstChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 2 * page);
-    ASSERT_EQ(pSecond->getCmdProcessor()->translate(pSecondChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 7 * page);
-    EXPECT_EQ(pFirst->getCmdProcessor()->translate(pSecondChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
-}
-
-class GamContextTest : public ::testing::Test
-{
-protected:
-    void SetUp() override
-    {
         ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
-        ASSERT_NE(m_pDeviceMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
-        ASSERT_NE(m_pGmmu, nullptr);
         ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu), GAM_SUCCESS);
-        ASSERT_NE(m_pCmdProcessor, nullptr);
+        ASSERT_EQ(m_pageAllocator.allocate(1, &m_runlist), GAM_SUCCESS);
     }
 
     void TearDown() override
@@ -349,397 +50,388 @@ protected:
         m_pDeviceMemory = nullptr;
     }
 
-    gam::memory::DeviceMemory*          m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*                    m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor*              m_pCmdProcessor = nullptr;
-    tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
-};
-
-TEST_F(GamContextTest, SixteenContextsSucceedAndSeventeenthFails)
-{
-    gam::cp::Context* pContexts[gam::cp::kMaxContextCount] = {};
-    bool              asidSeen[gam::gmmu::kAsidCount]      = {};
-
-    for (int i = 0; i < gam::cp::kMaxContextCount; ++i)
+    std::uint64_t allocatePage()
     {
-        ASSERT_EQ(m_pCmdProcessor->createContext(&pContexts[i]), GAM_SUCCESS) << "context=" << i;
-        ASSERT_NE(pContexts[i], nullptr) << "context=" << i;
-        const int asid = pContexts[i]->getAsid();
-        ASSERT_GE(asid, 0) << "context=" << i;
-        ASSERT_LT(asid, gam::gmmu::kAsidCount) << "context=" << i;
-        EXPECT_FALSE(asidSeen[asid]) << "asid=" << asid;
-        asidSeen[asid] = true;
-        EXPECT_EQ(pContexts[i]->getAddressSpace(), m_pGmmu->getAddressSpace(asid)) << "asid=" << asid;
+        std::uint64_t physAddr = 0;
+        EXPECT_EQ(m_pageAllocator.allocate(1, &physAddr), GAM_SUCCESS);
+        return physAddr;
     }
 
-    for (int asid = 0; asid < gam::gmmu::kAsidCount; ++asid)
+    void writeEntry(std::uint32_t index, const std::uint32_t* pWords)
     {
-        EXPECT_TRUE(asidSeen[asid]) << "asid=" << asid;
-    }
-
-    gam::cp::Context* pRejected = reinterpret_cast<gam::cp::Context*>(0x1);
-    EXPECT_EQ(m_pCmdProcessor->createContext(&pRejected), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(pRejected, reinterpret_cast<gam::cp::Context*>(0x1));
-    EXPECT_EQ(m_pCmdProcessor->createContext(nullptr), GAM_ERROR_INVALID_VALUE);
-}
-
-TEST_F(GamContextTest, TwoContextsGetDifferentAsids)
-{
-    gam::cp::Context* pFirst  = nullptr;
-    gam::cp::Context* pSecond = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pFirst), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pSecond), GAM_SUCCESS);
-    ASSERT_NE(pFirst, nullptr);
-    ASSERT_NE(pSecond, nullptr);
-    EXPECT_NE(pFirst->getAsid(), pSecond->getAsid());
-    EXPECT_NE(pFirst->getAddressSpace(), pSecond->getAddressSpace());
-}
-
-TEST_F(GamContextTest, DestroyContextFailsWhileChannelsRemainAndReusesAsid)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-    ASSERT_NE(pContext, nullptr);
-    const int asid = pContext->getAsid();
-
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
-    ASSERT_NE(pChannel, nullptr);
-    EXPECT_EQ(m_pCmdProcessor->getChannelCount(pContext), 1);
-    EXPECT_EQ(m_pCmdProcessor->destroyContext(pContext), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pCmdProcessor->getChannelCount(pContext), 1);
-
-    ASSERT_EQ(m_pCmdProcessor->destroyChannel(pChannel), GAM_SUCCESS);
-    EXPECT_EQ(m_pCmdProcessor->getChannelCount(pContext), 0);
-    ASSERT_EQ(m_pCmdProcessor->destroyContext(pContext), GAM_SUCCESS);
-
-    gam::cp::Context* pReused = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pReused), GAM_SUCCESS);
-    ASSERT_NE(pReused, nullptr);
-    EXPECT_EQ(pReused->getAsid(), asid);
-
-    EXPECT_EQ(m_pCmdProcessor->destroyContext(nullptr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pCmdProcessor->destroyContext(reinterpret_cast<gam::cp::Context*>(0x1)), GAM_ERROR_INVALID_VALUE);
-}
-
-class GamChannelTest : public ::testing::Test
-{
-protected:
-    void SetUp() override
-    {
-        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+        ASSERT_EQ(m_pDeviceMemory->write(m_runlist + (static_cast<std::uint64_t>(index) * gam::cp::kRunlistEntrySize),
+                                         pWords,
+                                         gam::cp::kRunlistEntrySize),
                   GAM_SUCCESS);
-        ASSERT_NE(m_pDeviceMemory, nullptr);
-        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
-        ASSERT_NE(m_pGmmu, nullptr);
-        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu), GAM_SUCCESS);
-        ASSERT_NE(m_pCmdProcessor, nullptr);
     }
 
-    void TearDown() override
+    void writeTsg(std::uint32_t index, std::uint32_t tsgId, std::uint32_t tsgLength)
     {
-        delete m_pCmdProcessor;
-        m_pCmdProcessor = nullptr;
-        delete m_pGmmu;
-        m_pGmmu = nullptr;
-        delete m_pDeviceMemory;
-        m_pDeviceMemory = nullptr;
+        std::uint32_t words[kTestRunlistEntryWordCount] = {};
+        GamTestRunlist::makeTsgEntry(tsgId, tsgLength, words);
+        writeEntry(index, words);
     }
 
-    gam::memory::DeviceMemory*          m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*                    m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor*              m_pCmdProcessor = nullptr;
-    tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
+    void writeChannel(std::uint32_t index, std::uint32_t channelId, std::uint64_t instBlockPhysAddr)
+    {
+        std::uint32_t words[kTestRunlistEntryWordCount] = {};
+        GamTestRunlist::makeChannelEntry(channelId, instBlockPhysAddr, words);
+        writeEntry(index, words);
+    }
+
+    void writeInstanceBlock(std::uint64_t instBlockPhysAddr, std::uint64_t pageDirectoryBase)
+    {
+        std::uint32_t lo = 0;
+        lo               = GAM_FIELD_SET(
+            GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, lo, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY);
+        lo = GAM_FIELD_SET(
+            GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT, lo, GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL);
+        lo                     = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_ADDR,
+                           lo,
+                           static_cast<std::uint32_t>(pageDirectoryBase >> gam::gmmu::kInstanceBlockShift));
+        const std::uint32_t hi = static_cast<std::uint32_t>(pageDirectoryBase >> 32);
+        ASSERT_EQ(m_pDeviceMemory->write(instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_LO, &lo, sizeof(lo)),
+                  GAM_SUCCESS);
+        ASSERT_EQ(m_pDeviceMemory->write(instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_HI, &hi, sizeof(hi)),
+                  GAM_SUCCESS);
+    }
+
+    // Map one 4 KiB page under a new page directory with a four-level table chain.
+    std::uint64_t createMappedPageDirectory(std::uint64_t virtAddr, std::uint64_t leafPhysAddr)
+    {
+        const std::uint64_t root      = allocatePage();
+        std::uint64_t       tablePage = root;
+        for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
+        {
+            const std::uint64_t entryPhysAddr =
+                tablePage + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level)) *
+                             gam::gmmu::kPageTableEntrySize);
+            const std::uint64_t next = (level == (gam::gmmu::kPageTableLevelCount - 1)) ? leafPhysAddr : allocatePage();
+            EXPECT_EQ(m_pGmmu->writeTableEntry(entryPhysAddr, gam::gmmu::makePageTableEntry(next)), GAM_SUCCESS);
+            tablePage = next;
+        }
+
+        return root;
+    }
+
+    void expectUnbound(std::uint32_t channelId)
+    {
+        EXPECT_FALSE(m_pCmdProcessor->getChannel(channelId)->isBound()) << "channel=" << channelId;
+    }
+
+    void expectBound(std::uint32_t channelId, std::uint64_t instBlockPhysAddr)
+    {
+        const gam::cp::Channel* pChannel = m_pCmdProcessor->getChannel(channelId);
+        ASSERT_TRUE(pChannel->isBound()) << "channel=" << channelId;
+        EXPECT_EQ(pChannel->getInstanceBlockPhysAddr(), instBlockPhysAddr) << "channel=" << channelId;
+    }
+
+    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
+    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
+    GamTestPageAllocator       m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
+
+    // Runlist page allocated for each test.
+    std::uint64_t m_runlist = 0;
 };
 
-TEST_F(GamChannelTest, ThirtyTwoChannelsSucceedAndThirtyThirdFails)
+TEST_F(GamCmdProcessorTest, CreateStartsWithEveryChannelUnboundAndNotPending)
 {
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-    ASSERT_NE(pContext, nullptr);
-
-    gam::cp::Channel* pChannels[gam::cp::kMaxChannelCount] = {};
-    for (int i = 0; i < gam::cp::kMaxChannelCount; ++i)
+    for (std::uint32_t channelId = 0; channelId < gam::cp::kMaxChannelCount; ++channelId)
     {
-        ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannels[i]), GAM_SUCCESS) << "channel=" << i;
-        ASSERT_NE(pChannels[i], nullptr) << "channel=" << i;
-        EXPECT_EQ(pChannels[i]->getAsid(), pContext->getAsid()) << "channel=" << i;
-        EXPECT_EQ(pChannels[i]->getContext(), pContext) << "channel=" << i;
+        expectUnbound(channelId);
+        EXPECT_FALSE(m_pCmdProcessor->getChannel(channelId)->isPending()) << "channel=" << channelId;
+    }
+}
+
+TEST_F(GamCmdProcessorTest, SubmitBindsEveryChannelOfEveryTsg)
+{
+    const std::uint64_t instA = allocatePage();
+    const std::uint64_t instB = allocatePage();
+    const std::uint64_t instC = allocatePage();
+    writeTsg(0, 7, 2);
+    writeChannel(1, 3, instA);
+    writeChannel(2, 31, instB);
+    writeTsg(3, 0, 1);
+    writeChannel(4, 0, instC);
+
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 5), GAM_SUCCESS);
+    expectBound(3, instA);
+    expectBound(31, instB);
+    expectBound(0, instC);
+    expectUnbound(1);
+    expectUnbound(30);
+}
+
+TEST_F(GamCmdProcessorTest, SubmitReplacesThePreviousRunlist)
+{
+    const std::uint64_t instA = allocatePage();
+    const std::uint64_t instB = allocatePage();
+    writeTsg(0, 0, 2);
+    writeChannel(1, 1, instA);
+    writeChannel(2, 2, instA);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 3), GAM_SUCCESS);
+    expectBound(1, instA);
+    expectBound(2, instA);
+
+    // Channel 1 moves to another instance block and channel 2 leaves the runlist.
+    writeTsg(0, 4, 1);
+    writeChannel(1, 1, instB);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    expectBound(1, instB);
+    expectUnbound(2);
+}
+
+TEST_F(GamCmdProcessorTest, EmptyRunlistUnbindsEveryChannelWithoutReadingMemory)
+{
+    const std::uint64_t inst = allocatePage();
+    writeTsg(0, 0, 1);
+    writeChannel(1, 5, inst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    expectBound(5, inst);
+
+    // An empty runlist reads no entry, so its base does not have to lie in device memory.
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_pDeviceMemory->getSize(), 0), GAM_SUCCESS);
+    expectUnbound(5);
+}
+
+TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
+{
+    const std::uint64_t inst      = allocatePage();
+    const std::uint64_t otherInst = allocatePage();
+    writeTsg(0, 0, 1);
+    writeChannel(1, 9, inst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    expectBound(9, inst);
+
+    const auto expectRejected = [&](const char* pName, std::uint32_t entryCount) {
+        EXPECT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, entryCount), GAM_ERROR_INVALID_VALUE) << pName;
+        expectBound(9, inst);
+        expectUnbound(10);
+    };
+
+    // A channel entry outside a TSG.
+    writeChannel(0, 10, otherInst);
+    expectRejected("channel outside tsg", 1);
+
+    // A TSG of length 0.
+    writeTsg(0, 1, 0);
+    writeChannel(1, 10, otherInst);
+    expectRejected("tsg length 0", 2);
+
+    // A TSG longer than the largest TSG length.
+    writeTsg(0, 1, gam::cp::kMaxTsgLength + 1U);
+    expectRejected("tsg length above 128", 2);
+
+    // A runlist that ends inside a TSG.
+    writeTsg(0, 1, 2);
+    writeChannel(1, 10, otherInst);
+    expectRejected("ends inside tsg", 2);
+
+    // A TSG header before the previous TSG is complete.
+    writeTsg(0, 1, 2);
+    writeChannel(1, 10, otherInst);
+    writeTsg(2, 2, 1);
+    writeChannel(3, 11, otherInst);
+    expectRejected("tsg header inside tsg", 4);
+
+    // A channel listed twice.
+    writeTsg(0, 1, 2);
+    writeChannel(1, 10, otherInst);
+    writeChannel(2, 10, otherInst);
+    expectRejected("duplicate channel", 3);
+
+    // A TSG ID listed twice.
+    writeTsg(0, 1, 1);
+    writeChannel(1, 10, otherInst);
+    writeTsg(2, 1, 1);
+    writeChannel(3, 11, otherInst);
+    expectRejected("duplicate tsg", 4);
+
+    // A channel ID above the last channel.
+    writeTsg(0, 1, 1);
+    writeChannel(1, gam::cp::kMaxChannelCount, otherInst);
+    expectRejected("channel id above 31", 2);
+
+    // A TSG ID above the last TSG.
+    writeTsg(0, gam::cp::kMaxTsgCount, 1);
+    writeChannel(1, 10, otherInst);
+    expectRejected("tsg id above 31", 2);
+
+    // An instance block aperture other than device memory.
+    std::uint32_t words[kTestRunlistEntryWordCount] = {};
+    writeTsg(0, 1, 1);
+    GamTestRunlist::makeChannelEntry(10, otherInst, words);
+    words[0] = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, words[0], 2U);
+    writeEntry(1, words);
+    expectRejected("instance block aperture", 2);
+
+    // More entries than the largest runlist.
+    writeTsg(0, 1, 1);
+    writeChannel(1, 10, otherInst);
+    expectRejected("too many entries", gam::cp::kMaxRunlistEntryCount + 1U);
+
+    // A runlist that does not lie in device memory.
+    EXPECT_EQ(m_pCmdProcessor->submitRunlist(m_pDeviceMemory->getSize(), 2), GAM_ERROR_INVALID_VALUE);
+    expectBound(9, inst);
+}
+
+TEST_F(GamCmdProcessorTest, IgnoredEntryFieldsDoNotAffectBinding)
+{
+    const std::uint64_t inst                             = allocatePage();
+    std::uint32_t       tsg[kTestRunlistEntryWordCount]  = {};
+    std::uint32_t       chan[kTestRunlistEntryWordCount] = {};
+    GamTestRunlist::makeTsgEntry(2, 1, tsg);
+    GamTestRunlist::makeChannelEntry(6, inst, chan);
+
+    // Timeslice fields of the TSG header and the run-queue selector and USERD fields of the channel entry.
+    tsg[0] |= 0xFF0F0000U;
+    tsg[3] = 0xFFFFFFFFU;
+    chan[0] |= 0xFFFFFFC2U;
+    chan[1] = 0xFFFFFFFFU;
+    writeEntry(0, tsg);
+    writeEntry(1, chan);
+
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    expectBound(6, inst);
+}
+
+TEST_F(GamCmdProcessorTest, SubmitDoesNotReadInstanceBlocksAndTranslateDoes)
+{
+    // The instance block lies past the end of device memory; the submit still succeeds.
+    const std::uint64_t badInst = m_pDeviceMemory->getSize();
+    writeTsg(0, 0, 1);
+    writeChannel(1, 4, badInst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    expectBound(4, badInst);
+
+    std::uint64_t physAddr = 0;
+    EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+
+    // An instance block in device memory whose page directory base has not been written is rejected at translate.
+    const std::uint64_t emptyInst = allocatePage();
+    writeChannel(1, 4, emptyInst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    std::uint32_t lo = 0;
+    lo               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, lo, 1U);
+    ASSERT_EQ(m_pDeviceMemory->write(emptyInst + GAM_INST_PAGE_DIRECTORY_BASE_LO, &lo, sizeof(lo)), GAM_SUCCESS);
+    EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamCmdProcessorTest, TranslateWalksThePageDirectoryOfTheBoundInstanceBlock)
+{
+    const std::uint64_t page     = gam::gmmu::kPageSize;
+    const std::uint64_t virtAddr = 0x0000123456789000ULL;
+    const std::uint64_t leafA    = allocatePage();
+    const std::uint64_t leafB    = allocatePage();
+    const std::uint64_t rootA    = createMappedPageDirectory(virtAddr, leafA);
+    const std::uint64_t rootB    = createMappedPageDirectory(virtAddr, leafB);
+    const std::uint64_t instA    = allocatePage();
+    const std::uint64_t instB    = allocatePage();
+    writeInstanceBlock(instA, rootA);
+    writeInstanceBlock(instB, rootB);
+
+    writeTsg(0, 0, 2);
+    writeChannel(1, 1, instA);
+    writeChannel(2, 2, instB);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 3), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pCmdProcessor->translate(1, virtAddr + 0x123U, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leafA + 0x123U);
+    ASSERT_EQ(m_pCmdProcessor->translate(2, virtAddr + 0x123U, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leafB + 0x123U);
+    EXPECT_EQ(m_pCmdProcessor->translate(1, virtAddr + page, &physAddr), GAM_ERROR_NOT_MAPPED);
+
+    // The instance block is read on every translate, so a new page directory base takes effect without a submit.
+    writeInstanceBlock(instA, rootB);
+    ASSERT_EQ(m_pCmdProcessor->translate(1, virtAddr, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leafB);
+}
+
+TEST_F(GamCmdProcessorTest, TranslateFailsForAnUnboundChannelAndAnOutOfRangeVa)
+{
+    const std::uint64_t virtAddr = 0x4000U;
+    const std::uint64_t leaf     = allocatePage();
+    const std::uint64_t root     = createMappedPageDirectory(virtAddr, leaf);
+    const std::uint64_t inst     = allocatePage();
+    writeInstanceBlock(inst, root);
+    writeTsg(0, 0, 1);
+    writeChannel(1, 8, inst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0x5A5AU;
+    EXPECT_EQ(m_pCmdProcessor->translate(7, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pCmdProcessor->translate(8, 1ULL << 48, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pCmdProcessor->translate(8, 1ULL << 63, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(physAddr, 0x5A5AU);
+    ASSERT_EQ(m_pCmdProcessor->translate(8, virtAddr, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leaf);
+}
+
+TEST_F(GamCmdProcessorTest, TranslateKeepsStaleTlbEntriesUntilInvalidate)
+{
+    const std::uint64_t virtAddr = 0x7000U;
+    const std::uint64_t leaf     = allocatePage();
+    const std::uint64_t newLeaf  = allocatePage();
+    const std::uint64_t root     = createMappedPageDirectory(virtAddr, leaf);
+    const std::uint64_t inst     = allocatePage();
+    writeInstanceBlock(inst, root);
+    writeTsg(0, 0, 1);
+    writeChannel(1, 3, inst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leaf);
+
+    // Replace the leaf PTE and resubmit the same runlist. Neither invalidates the TLB.
+    std::uint64_t tablePage = root;
+    std::uint64_t leafEntry = 0;
+    for (int level = 0; level < gam::gmmu::kPageTableLevelCount; ++level)
+    {
+        leafEntry           = tablePage + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level)) *
+                                 gam::gmmu::kPageTableEntrySize);
+        std::uint64_t entry = 0;
+        ASSERT_EQ(m_pGmmu->readTableEntry(leafEntry, &entry), GAM_SUCCESS);
+        tablePage = gam::gmmu::pageTableEntryAddress(entry);
     }
 
-    EXPECT_EQ(m_pCmdProcessor->getChannelCount(pContext), gam::cp::kMaxChannelCount);
+    ASSERT_EQ(m_pGmmu->writeTableEntry(leafEntry, gam::gmmu::makePageTableEntry(newLeaf)), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leaf);
 
-    gam::cp::Channel* pRejected = reinterpret_cast<gam::cp::Channel*>(0x1);
-    EXPECT_EQ(m_pCmdProcessor->createChannel(pContext, &pRejected), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(pRejected, reinterpret_cast<gam::cp::Channel*>(0x1));
-    EXPECT_EQ(m_pCmdProcessor->createChannel(pContext, nullptr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pCmdProcessor->createChannel(nullptr, &pRejected), GAM_ERROR_INVALID_VALUE);
+    m_pGmmu->invalidatePageDirectory(gam::gmmu::kPageDirectoryApertureDeviceMemory, root);
+    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, newLeaf);
 }
 
-TEST_F(GamChannelTest, TwoChannelsOfOneContextShareAsid)
+TEST_F(GamCmdProcessorTest, PendingSurvivesSubmitsAndResetClearsIt)
 {
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
+    const std::uint64_t inst = allocatePage();
 
-    gam::cp::Channel* pFirst  = nullptr;
-    gam::cp::Channel* pSecond = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pFirst), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pSecond), GAM_SUCCESS);
-    ASSERT_NE(pFirst, nullptr);
-    ASSERT_NE(pSecond, nullptr);
-    EXPECT_NE(pFirst, pSecond);
-    EXPECT_EQ(pFirst->getAsid(), pContext->getAsid());
-    EXPECT_EQ(pSecond->getAsid(), pContext->getAsid());
-    EXPECT_EQ(pFirst->getContext(), pContext);
-    EXPECT_EQ(pSecond->getContext(), pContext);
-}
+    // A channel can be marked pending before it is bound.
+    m_pCmdProcessor->notifyChannelPending(12);
+    EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
+    EXPECT_FALSE(m_pCmdProcessor->getChannel(13)->isPending());
 
-TEST_F(GamChannelTest, TranslateReturnsLeafPhysicalAddressPlusOffset)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
+    writeTsg(0, 0, 1);
+    writeChannel(1, 12, inst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 0), GAM_SUCCESS);
+    expectUnbound(12);
+    EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
-    const std::uint64_t virtAddr = 0x8800604ABCULL;
-    const std::uint64_t leafPage = 0x88000ULL;
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, pContext->getAsid(), virtAddr, leafPage), GAM_SUCCESS);
+    m_pCmdProcessor->notifyChannelPending(12);
+    EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, virtAddr, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, leafPage + (virtAddr & (gam::gmmu::kPageSize - 1U)));
-    EXPECT_EQ(physAddr, 0x88ABCULL);
-}
-
-TEST_F(GamChannelTest, TwoContextsCanMapTheSameVaToDifferentPhysicalAddresses)
-{
-    gam::cp::Context* pFirstContext  = nullptr;
-    gam::cp::Context* pSecondContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pFirstContext), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pSecondContext), GAM_SUCCESS);
-    ASSERT_NE(pFirstContext->getAsid(), pSecondContext->getAsid());
-
-    gam::cp::Channel* pFirstChannel  = nullptr;
-    gam::cp::Channel* pSecondChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pFirstContext, &pFirstChannel), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pSecondContext, &pSecondChannel), GAM_SUCCESS);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, pFirstContext->getAsid(), page, 2 * page), GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, pSecondContext->getAsid(), page, 7 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pFirstChannel, page + 16, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, (2 * page) + 16);
-    ASSERT_EQ(m_pCmdProcessor->translate(pSecondChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 7 * page);
-}
-
-TEST_F(GamChannelTest, TranslateFailsForNullUnknownChannelUnsetRootAndOutOfRangeVa)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    EXPECT_EQ(m_pCmdProcessor->translate(nullptr, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pCmdProcessor->translate(reinterpret_cast<gam::cp::Channel*>(0x1), 0, &physAddr),
-              GAM_ERROR_INVALID_VALUE);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_INVALID_VALUE);
-
-    std::uint64_t rootPhysAddr = 0;
-    ASSERT_EQ(m_pageAllocator.allocate(1, &rootPhysAddr), GAM_SUCCESS);
-    ASSERT_EQ(m_pGmmu->setPageTableRoot(pContext->getAsid(), rootPhysAddr), GAM_SUCCESS);
-    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_ERROR_NOT_MAPPED);
-
-    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, 1ULL << 48, &physAddr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pCmdProcessor->translate(pChannel, page, nullptr), GAM_ERROR_INVALID_VALUE);
-}
-
-TEST_F(GamChannelTest, HitReturnsCachedTranslationWithoutInvalidate)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    const int           asid = pContext->getAsid();
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, (2 * page) + 16);
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page + 32, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, (2 * page) + 32);
-
-    ASSERT_EQ(writeLeaf(m_pGmmu, asid, page, 3 * page), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, (2 * page) + 16);
-}
-
-TEST_F(GamChannelTest, TwoContextsIsolateCachedTranslations)
-{
-    gam::cp::Context* pFirstContext  = nullptr;
-    gam::cp::Context* pSecondContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pFirstContext), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pSecondContext), GAM_SUCCESS);
-    ASSERT_NE(pFirstContext->getAsid(), pSecondContext->getAsid());
-
-    gam::cp::Channel* pFirstChannel  = nullptr;
-    gam::cp::Channel* pSecondChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pFirstContext, &pFirstChannel), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pSecondContext, &pSecondChannel), GAM_SUCCESS);
-
-    const std::uint64_t page       = gam::gmmu::kPageSize;
-    const int           firstAsid  = pFirstContext->getAsid();
-    const int           secondAsid = pSecondContext->getAsid();
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, firstAsid, page, 2 * page), GAM_SUCCESS);
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, secondAsid, page, 7 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pFirstChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 2 * page);
-    ASSERT_EQ(m_pCmdProcessor->translate(pSecondChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 7 * page);
-
-    m_pGmmu->invalidatePageDirectory(gam::gmmu::kPageDirectoryApertureDeviceMemory,
-                                     m_pGmmu->getAddressSpace(firstAsid)->getPageTableRoot());
-    ASSERT_EQ(writeLeaf(m_pGmmu, firstAsid, page, 3 * page), GAM_SUCCESS);
-    ASSERT_EQ(writeLeaf(m_pGmmu, secondAsid, page, 9 * page), GAM_SUCCESS);
-
-    ASSERT_EQ(m_pCmdProcessor->translate(pFirstChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 3 * page);
-    ASSERT_EQ(m_pCmdProcessor->translate(pSecondChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 7 * page);
-}
-
-TEST_F(GamChannelTest, DestroyContextInvalidatesAsidBeforeReuse)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-    const int asid = pContext->getAsid();
-
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 2 * page);
-    EXPECT_TRUE(m_pGmmu->getAddressSpace(asid)->hasPageTableRoot());
-    const std::uint64_t root = m_pGmmu->getAddressSpace(asid)->getPageTableRoot();
-
-    ASSERT_EQ(m_pCmdProcessor->destroyChannel(pChannel), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->destroyContext(pContext), GAM_SUCCESS);
-    EXPECT_TRUE(m_pGmmu->getAddressSpace(asid)->hasPageTableRoot());
-    EXPECT_EQ(m_pGmmu->getAddressSpace(asid)->getPageTableRoot(), root);
-
-    ASSERT_EQ(writeLeaf(m_pGmmu, asid, page, 5 * page), GAM_SUCCESS);
-
-    gam::cp::Context* pReused = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pReused), GAM_SUCCESS);
-    ASSERT_NE(pReused, nullptr);
-    EXPECT_EQ(pReused->getAsid(), asid);
-
-    gam::cp::Channel* pReusedChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pReused, &pReusedChannel), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->translate(pReusedChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 5 * page);
-}
-
-TEST_F(GamChannelTest, DestroyContextWithUnchangedTablesWalksToTheSamePhysicalAddress)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-    const int asid = pContext->getAsid();
-
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page + 16, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, (2 * page) + 16);
-
-    ASSERT_EQ(m_pCmdProcessor->destroyChannel(pChannel), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->destroyContext(pContext), GAM_SUCCESS);
-
-    gam::cp::Context* pReused = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pReused), GAM_SUCCESS);
-    EXPECT_EQ(pReused->getAsid(), asid);
-
-    gam::cp::Channel* pReusedChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pReused, &pReusedChannel), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->translate(pReusedChannel, page + 16, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, (2 * page) + 16);
-}
-
-TEST_F(GamChannelTest, DestroyChannelDoesNotDropAHitUsedByAnotherChannel)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-    const int asid = pContext->getAsid();
-
-    gam::cp::Channel* pFirst  = nullptr;
-    gam::cp::Channel* pSecond = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pFirst), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pSecond), GAM_SUCCESS);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pFirst, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 2 * page);
-
-    ASSERT_EQ(m_pCmdProcessor->destroyChannel(pFirst), GAM_SUCCESS);
-    ASSERT_EQ(writeLeaf(m_pGmmu, asid, page, 5 * page), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->translate(pSecond, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 2 * page);
-}
-
-TEST_F(GamChannelTest, CmdProcessorResetInvalidatesTlbAndKeepsRoots)
-{
-    gam::cp::Context* pContext = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pContext), GAM_SUCCESS);
-    const int asid = pContext->getAsid();
-
-    gam::cp::Channel* pChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pContext, &pChannel), GAM_SUCCESS);
-
-    const std::uint64_t page = gam::gmmu::kPageSize;
-    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, asid, page, 2 * page), GAM_SUCCESS);
-
-    std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(pChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 2 * page);
-    const std::uint64_t root = m_pGmmu->getAddressSpace(asid)->getPageTableRoot();
-
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
     m_pCmdProcessor->reset();
-    EXPECT_TRUE(m_pGmmu->getAddressSpace(asid)->hasPageTableRoot());
-    EXPECT_EQ(m_pGmmu->getAddressSpace(asid)->getPageTableRoot(), root);
-
-    ASSERT_EQ(writeLeaf(m_pGmmu, asid, page, 5 * page), GAM_SUCCESS);
-
-    gam::cp::Context* pReused = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createContext(&pReused), GAM_SUCCESS);
-    EXPECT_EQ(pReused->getAsid(), asid);
-
-    gam::cp::Channel* pReusedChannel = nullptr;
-    ASSERT_EQ(m_pCmdProcessor->createChannel(pReused, &pReusedChannel), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->translate(pReusedChannel, page, &physAddr), GAM_SUCCESS);
-    EXPECT_EQ(physAddr, 5 * page);
+    expectUnbound(12);
+    EXPECT_FALSE(m_pCmdProcessor->getChannel(12)->isPending());
 }
 
 TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateOnGpu)
@@ -778,10 +470,12 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_ILLEGAL_STATE);
     ASSERT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
     ASSERT_EQ(gpu.createGmmu(), GAM_SUCCESS);
+    EXPECT_EQ(gpu.createRegisterFile(), GAM_ERROR_ILLEGAL_STATE);
     ASSERT_EQ(gpu.createCmdProcessor(), GAM_SUCCESS);
     ASSERT_NE(gpu.getCmdProcessor(), nullptr);
     EXPECT_EQ(gpu.createCmdProcessor(), GAM_ERROR_INVALID_VALUE);
     ASSERT_NE(gpu.getCmdProcessor(), nullptr);
+    ASSERT_EQ(gpu.createRegisterFile(), GAM_SUCCESS);
 }
 
 TEST(GamGpuRegistryCmdProcessorTest, SuccessfulCreateRegistersGpuWithCmdProcessor)
@@ -793,6 +487,7 @@ TEST(GamGpuRegistryCmdProcessorTest, SuccessfulCreateRegistersGpuWithCmdProcesso
     EXPECT_EQ(pGpu->handle(), 1);
     ASSERT_NE(pGpu->getCmdProcessor(), nullptr);
     ASSERT_NE(pGpu->getGmmu(), nullptr);
+    ASSERT_NE(pGpu->getRegisterFile(), nullptr);
 }
 
 TEST(GamGpuRegistryCmdProcessorTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)

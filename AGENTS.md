@@ -61,54 +61,59 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/gmmu/` — internal GPU Memory Management Unit types, including
-  `gam::gmmu::Gmmu`, `gam::gmmu::AddressSpace`, and `gam::gmmu::Tlb`.
-  - The GMMU is a page-table walker. It owns 16 internal address spaces
-    (ASIDs 0 through 15) and holds a non-owning pointer to the GPU's device
-    memory. The walker reads page-table entries from that memory by physical
-    address. A walk that meets a clear valid bit or a table entry outside device
-    memory returns `GAM_ERROR_NOT_MAPPED`.
-  - `walkFromPageDirectoryBase` walks from a given page directory base without an
-    ASID and without the TLB. `translateFromPageDirectoryBase` looks up the TLB
-    first and walks on a miss. The host window uses that translate path.
+  `gam::gmmu::Gmmu` and `gam::gmmu::Tlb`.
+  - The GMMU is a page-table walker. It keeps no page-table root of its own and holds a
+    non-owning pointer to the GPU's device memory. The walker reads page-table entries
+    from that memory by physical address. A walk that meets a clear valid bit or a table
+    entry outside device memory returns `GAM_ERROR_NOT_MAPPED`.
+  - `walkFromPageDirectoryBase` walks from a given page directory base without the
+    TLB. `translateFromPageDirectoryBase` looks up the TLB first and walks on a miss.
+    The host window and channels use that translate path.
   - `gam_instance_block.h` defines the 4 KiB instance-block format and
     `gam_page_table.h` the page-table format. Both are internal and are not
-    installed.
+    installed. `readInstanceBlockPageDirectoryBase` reads and checks the page
+    directory base of an instance block; the BUS bank and the command processor
+    share it.
   - Each GMMU owns one shared TLB tagged by page-directory identity (aperture
     and page-directory physical address) plus virtual page. A TLB hit returns
     the cached leaf page plus the page offset. A miss walks the page tables and
     fills the TLB on success. The TLB is not coherent with device-memory
     page-table writes. After a page-table change, software must invalidate
     through the MMU registers, or a later translate may return a stale
-    translation. `translate` for an ASID uses that ASID's current page-table
-    root as the page-directory tag and shares the same TLB.
+    translation.
   - Built as the static library `libgmmu.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/cp/` — internal command-processor types, including
-  `gam::cp::CmdProcessor`, `gam::cp::Context`, and `gam::cp::Channel`.
-  - The command processor is owned by a GPU. It creates contexts bound to
-    GMMU address spaces and channels that inherit a context's ASID.
-  - A context is bound to one internal ASID in the range 0 through 15.
-    Creating a 17th context fails. A GPU may have at most 32 channels.
+  `gam::cp::CmdProcessor` and `gam::cp::Channel`.
+  - The command processor is owned by a GPU and owns 32 channel slots, channel IDs
+    0 through 31. It binds channels by decoding a runlist from device memory
+    (`submitRunlist`), marks channels pending on doorbells, and translates a
+    channel's virtual address through the page directory named by its bound
+    instance block.
+  - `gam_runlist.h` defines the internal 16-byte runlist entry format (TSG headers
+    and channel entries). A runlist holds at most 64 entries and at most 32 TSGs.
   - Built as the static library `libcp.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/mmio/` — internal register-space types, including `gam::mmio::RegisterFile`,
-  `gam::mmio::ChipIdentificationBank`, `gam::mmio::BusBank`, and `gam::mmio::MmuBank`.
+  `gam::mmio::ChipIdentificationBank`, `gam::mmio::BusBank`, `gam::mmio::MmuBank`, and
+  `gam::mmio::RunlistBank`.
   - Each GPU owns one register file, a 16 MiB space of 32-bit registers. It holds a fixed
     bank table sorted by base offset. A bank handles one hardware unit, receives
     bank-relative offsets, and dispatches to named registers; there is no flat backing
     store.
   - Each bank has a handwritten layout header (`gam_reg_mc.h`, `gam_reg_bus.h`,
-    `gam_reg_mmu.h`) that derives its bank-relative offsets from
+    `gam_reg_mmu.h`, `gam_reg_runlist.h`) that derives its bank-relative offsets from
     `include/opengam_registers.h`.
-  - The register file holds a non-owning pointer to the GPU's device memory and a
-    non-owning pointer to the GPU's GMMU. The GMMU must outlive the register file.
-    The BUS bank reads instance blocks from device memory when a host window binding
-    is committed, and holds the committed window mode and page directory base. The
-    MMU bank programs TLB invalidates on the GMMU.
+  - The register file holds non-owning pointers to the GPU's device memory, GMMU, and
+    command processor. The GMMU and the command processor must outlive the register
+    file. The BUS bank reads instance blocks from device memory when a host window
+    binding is committed, and holds the committed window mode and page directory base.
+    The MMU bank programs TLB invalidates on the GMMU. The RUNLIST bank submits
+    runlists and doorbells to the command processor.
   - Built as the static library `libmmio.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -262,8 +267,8 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Device-memory coverage lives in `GamDeviceMemoryTest`,
   `GamDeviceMemoryCreateTest`, and `GamGpuDeviceMemoryTest`.
 - Command-processor coverage lives in `GamCmdProcessorTest`,
-  `GamContextTest`, `GamChannelTest`, `GamCmdProcessorCreateTest`, and
-  `GamGpuRegistryCmdProcessorTest`.
+  `GamCmdProcessorCreateTest`, and `GamGpuRegistryCmdProcessorTest`.
+- Runlist register coverage lives in `GamRunlistTest`.
 - Register-space coverage lives in `GamRegisterFileTest`, `GamRegisterTest`,
   `GamRegisterInitTest`, and `GamGpuRegistryRegisterFileTest`.
 - Host window coverage lives in `GamBusBankHostWindowTest`, `GamHostWindowTest`,
@@ -346,11 +351,11 @@ The workflow:
   - A null out-pointer, or an ordinal outside `0 .. count-1`, returns
     `GAM_ERROR_INVALID_VALUE`.
 
-- `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest
-  free slot, builds its GPC, TPC, and SM tree from process settings, creates
-  device memory from the process `DeviceMemorySize` setting, creates a GMMU
-  with 16 internal address spaces, creates a command processor, creates a
-  register file, and writes its handle. This is the only way to register a GPU.
+- `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest free slot,
+  builds its GPC, TPC, and SM tree from process settings, creates device memory from the
+  process `DeviceMemorySize` setting, creates a GMMU, creates a command processor,
+  creates a register file, and writes its handle. This is the only way to register a
+  GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
     written, no GPU is registered, and no handle is consumed.
@@ -365,23 +370,20 @@ The workflow:
   a handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This
   does not deinitialize the library.
 
-- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first restores every
-  register to its reset value, then resets the command processor, which
-  destroys all channels and contexts and releases ASID assignments, then
-  clears the GMMU TLB and programmed page-table roots, then resets device
-  memory (releases touched pages), and then walks the GPC, TPC, and SM tree,
-  calling `reset()` on each node. It does not destroy or rebuild the tree, the
-  device memory, the command processor, the GMMU, the register file, or the
-  16 address-space objects, and it does not change the device-memory size
-  or topology counts. The object and handle remain valid. Handle value 0, a
-  handle that was never issued, or a handle that was already destroyed
-  returns `GAM_ERROR_INVALID_HANDLE`.
-  Translation state, including TLB contents, is internal and is cleared by
-  reset. Context, channel, and device-memory contents are also internal and
-  are cleared by reset. A valid handle currently returns `GAM_SUCCESS`.
-  TODO: Drain and free GPU-owned work through this entry point when the GPU
-  model owns outstanding work. This call is not a substitute for
-  `gamGpuDestroy` or `gamDeinit`.
+- `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first restores every register to
+  its reset value, then resets the command processor, which unbinds every channel and
+  clears every pending doorbell, then clears the GMMU TLB, then resets device memory
+  (releases touched pages), and then walks the GPC, TPC, and SM tree, calling `reset()`
+  on each node. It does not destroy or rebuild the tree, the device memory, the command
+  processor, the GMMU, or the register file, and it does not change the device-memory
+  size or topology counts. The object and handle remain valid. Handle value 0, a handle
+  that was never issued, or a handle that was already destroyed returns
+  `GAM_ERROR_INVALID_HANDLE`. Translation state, including TLB contents, is internal and
+  is cleared by reset. Channel bindings, pending doorbells, and device-memory contents
+  are also internal and are cleared by reset. A valid handle currently returns
+  `GAM_SUCCESS`. TODO: Drain and free GPU-owned work through this entry point when the
+  GPU model owns outstanding work. This call is not a substitute for `gamGpuDestroy` or
+  `gamDeinit`.
 
 - `gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu)`
   writes a read-only hardware attribute of that GPU into `*value`. Attribute
@@ -390,13 +392,13 @@ The workflow:
   not a wrapper around registers.
   - `GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE` (1) is the size in bytes of the
     device physical address space, which starts at physical address 0.
-  - `GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT` (2) is the number of GMMU
-    address-space slots. Valid ASIDs are 0 through this value minus 1.
-  - `GAM_GPU_ATTRIBUTE_MAX` is the exclusive upper bound of published
+  - Identifier 2 is reserved and is not a queryable attribute. Querying it
+    returns `GAM_ERROR_INVALID_VALUE`.
+  - `GAM_GPU_ATTRIBUTE_MAX` is 3, the exclusive upper bound of published
     attribute identifiers. It is not itself a queryable attribute.
-  - Only `DEVICE_MEMORY_SIZE` and `ADDRESS_SPACE_COUNT` are queryable.
-    Control, status, and doorbell registers stay for a later MMIO path.
-  - A null `value`, or an unknown `attribute` (including
+  - Only `DEVICE_MEMORY_SIZE` is queryable. Control, status, and doorbell
+    state is in the register space, not in attributes.
+  - A null `value`, or an unknown `attribute` (including identifier 2 and
     `GAM_GPU_ATTRIBUTE_MAX`), returns `GAM_ERROR_INVALID_VALUE`. On
     failure `*value` is not written.
 
@@ -426,14 +428,13 @@ The workflow:
   `include/opengam_registers.h`.
   - The register space of each GPU is 16 MiB, offsets 0 through `0xFFFFFC`. The
     size is an internal constant, not a GPU attribute.
-  - A null `value`, an offset that is not a multiple of 4, an offset at or
-    above 16 MiB, an offset that does not name a register, or a write to a
-    read-only register returns `GAM_ERROR_INVALID_VALUE`. On failure `*value`
-    is not written and no register changes. No other result code is used for
-    these cases.
+  - A null `value`, an offset that is not a multiple of 4, an offset at or above 16 MiB,
+    an offset that does not name a register, a write to a read-only register, or a read
+    of a write-only register returns `GAM_ERROR_INVALID_VALUE`. On failure `*value` is
+    not written and no register changes. No other result code is used for these cases.
   - Reserved bits are ignored on write and read as 0.
   - Every effect of a write completes inside the call, under the GPU mutex.
-  - The register space has three banks: the chip identification bank at `0x0000`, with
+  - The register space has four banks: the chip identification bank at `0x0000`, with
     the read-only chip identification register `GAM_REG_MC_BOOT_0` at offset 0; the
     BUS bank at `0x1000`, with the host window bind registers
     `GAM_REG_BUS_HOST_WINDOW_BIND_LO` (`0x1000`) and `GAM_REG_BUS_HOST_WINDOW_BIND_HI`
@@ -442,7 +443,8 @@ The workflow:
     `0x10FC` do not name registers); and the MMU bank at `0x2000`, with
     `GAM_REG_MMU_INVALIDATE_PDB_LO` (`0x2000`), `GAM_REG_MMU_INVALIDATE_PDB_HI`
     (`0x2004`), `GAM_REG_MMU_INVALIDATE_VA_LO` (`0x2008`),
-    `GAM_REG_MMU_INVALIDATE_VA_HI` (`0x200C`), and `GAM_REG_MMU_INVALIDATE` (`0x2010`).
+    `GAM_REG_MMU_INVALIDATE_VA_HI` (`0x200C`), and `GAM_REG_MMU_INVALIDATE` (`0x2010`);
+    and the RUNLIST bank at `0x3000`, described below.
     Writes to the page-directory and virtual-address registers only stage values. A
     write that sets `GAM_REG_MMU_INVALIDATE_TRIGGER` (bit 0) completes the invalidate
     in the same call, then the trigger bit reads 0. `ALL_VA` (bit 1) skips the staged
@@ -452,6 +454,23 @@ The workflow:
     `GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER` (0). Only a device-memory aperture is
     accepted. A failed trigger returns `GAM_ERROR_INVALID_VALUE`, leaves the TLB
     unchanged, and leaves the last committed control word unchanged.
+  - The RUNLIST bank holds, in address order, `GAM_REG_RUNLIST_SUBMIT_BASE_LO`
+    (`0x3000`, APERTURE 1:0, PTR 31:12 = runlist physical address >> 12),
+    `GAM_REG_RUNLIST_SUBMIT_BASE_HI` (`0x3004`, address bits 63:32),
+    `GAM_REG_RUNLIST_SUBMIT` (`0x3008`, LENGTH 15:0, OFFSET 31:16), read-only
+    `GAM_REG_RUNLIST_SUBMIT_INFO` (`0x300C`, PENDING 15:15), and write-only
+    `GAM_REG_RUNLIST_DOORBELL` (`0x3010`, CHANNEL_ID 11:0, FUNCTION_ID 21:16). The base
+    registers only stage values. Writing `SUBMIT` is the trigger: it decodes the whole
+    runlist of 16-byte TSG headers and channel entries, then binds every listed channel
+    to its instance block and unbinds every other channel, in the same call, so
+    `SUBMIT_INFO.PENDING` always reads 0. LENGTH 0 unbinds every channel. Only a
+    device-memory aperture and OFFSET 0 are accepted. A rejected submit returns
+    `GAM_ERROR_INVALID_VALUE`, changes no binding, and keeps the last submitted `SUBMIT`
+    value and the staged base. A submit does not read instance blocks; a channel reads
+    its page directory base from its instance block each time it translates. A doorbell
+    write marks the channel pending, even when it is unbound; CHANNEL_ID above 31 or a
+    nonzero FUNCTION_ID is rejected. Pending survives submits and is cleared only by
+    reset.
   - `GAM_REG_MC_BOOT_0` fields are architecture (31:24), implementation
     (23:16), major revision (15:8), and minor revision (7:0). The value is
     fixed when the GPU is created and is not changed by reset.
@@ -534,16 +553,17 @@ The workflow:
     inclusive. Other values are invalid and are skipped at load.
   - The size is read from process settings when a GPU is created and is fixed
     for that GPU's device memory.
-- OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, ASID,
-  TLB, command-processor, context, channel, or device-memory handles, and it
-  does not provide a public map, unmap, page-table-root, translate, or TLB invalidate ABI.
-  Host virtual access goes through the bound host window and takes no ASID.
+- OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, TLB,
+  command-processor, channel, or device-memory handles, and it does not provide a
+  public map, unmap, page-table-root, translate, or TLB invalidate ABI. Host virtual
+  access goes through the bound host window and takes no address-space selector.
+  Channels are bound only through runlists submitted with the RUNLIST registers.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
 - `gamGpuCreate` also creates one device-memory object, one GMMU under the
-  GPU, one command processor, and one register file. The GMMU is a page-table walker and owns 16
-  internal address spaces, ASIDs 0 through 15. All 16 are equivalent walked
-  spaces. Each GMMU also owns one shared TLB tagged by page-directory identity
+  GPU, one command processor, and one register file. The GMMU is a page-table walker
+  that keeps no page-table root of its own; every walk starts from a page directory
+  base read from an instance block. Each GMMU owns one shared TLB tagged by page-directory identity
   (aperture and page-directory physical address) plus virtual page. It has 8
   sets and 4 ways. The set index is virtual address bits 14:12. These capacities
   are internal constants, not process settings, and are not declared in
@@ -553,30 +573,25 @@ The workflow:
   replacement state. A fill of an existing `(page-directory identity, virtual
   page)` updates the leaf physical page in place and does not update replacement
   state.
-- The TLB is not coherent with device-memory page-table writes. After a
-  page-table change made through `writeTableEntry` or a direct device-memory
-  write, software must invalidate through the MMU registers, or a later
-  translate may return a stale translation. `setPageTableRoot` only programs
-  the root and does not invalidate the TLB; a later lookup under a reused
-  page-directory identity may stay stale until software issues an explicit
-  invalidate through the same internal page-directory or full-TLB path that
-  the MMU invalidate registers use. Destroying a context invalidates that
-  page-directory identity, if a root is programmed, and leaves the programmed
-  root in place. Destroying a channel does not invalidate. A full TLB
-  shootdown clears every entry and leaves programmed roots and device memory
-  unchanged. It is not a GPU reset. OpenGAM does not expose a public TLB handle
-  or a `gamMmu*` invalidate ABI; callers program invalidates with
-  `gamGpuWriteRegister`.
-- The command processor binds a context to one free ASID and that ASID's
-  address space. A channel is created under a context and inherits that
-  context's ASID. Multiple channels may share one context. Translation for a
-  channel uses the command processor, which looks up the channel's ASID and
-  calls the GMMU walker. The internal caps, not declared in
-  `include/opengam.h`, are 16 contexts per GPU and 32 channels per GPU.
-- Each address space holds a programmed page-table root. An unprogrammed root
-  is a translation failure. Physical address 0 is a valid root and a valid
-  device-memory address; it is not an identity-map sentinel and is not used
-  to mean "unset".
+- The TLB is not coherent with device-memory page-table writes. After a page-table
+  change made through `writeTableEntry` or a direct device-memory write, software must
+  invalidate through the MMU registers, or a later translate may return a stale
+  translation. Submitting a runlist, rebinding a channel, or rewriting an instance block
+  does not invalidate the TLB; a later lookup under a reused page-directory identity may
+  stay stale until software invalidates through the MMU registers. A full TLB shootdown
+  clears every entry and leaves device memory unchanged. It is not a GPU reset. OpenGAM
+  does not expose a public TLB handle or a `gamMmu*` invalidate ABI; callers program
+  invalidates with `gamGpuWriteRegister`.
+- The command processor owns 32 channels per GPU. A channel is bound when the
+  last successful runlist lists it, and holds the physical address of its instance
+  block. Translation for a channel reads the page directory base from that instance
+  block on every call, as a context load would, and then calls the GMMU translate
+  path. An unbound channel, an out-of-range virtual address, or an instance block
+  that fails the instance-block checks returns `GAM_ERROR_INVALID_VALUE`. Several
+  channels may share one instance block. The internal caps, not declared in
+  `include/opengam.h`, are 32 channels, 32 TSGs, and 64 runlist entries per GPU.
+- Physical address 0 is a valid page directory base and a valid device-memory
+  address; it is not an identity-map sentinel and is not used to mean "unset".
 - Device memory is a flat physical address space `[0, size)`. Any in-range
   physical address may be read or written. Out-of-range accesses fail. OpenGAM
   does not allocate or free device-memory pages; software chooses physical
@@ -584,7 +599,7 @@ The workflow:
 - The walker reads 8-byte, 8-byte-aligned entries from the GPU's device
   memory by physical address. It checks range, alignment, and the entry valid
   bit. A clear valid bit or an entry outside device memory returns
-  `GAM_ERROR_NOT_MAPPED`; an unprogrammed ASID root returns `GAM_ERROR_INVALID_VALUE`.
+  `GAM_ERROR_NOT_MAPPED`.
 - OpenGAM uses a 48-bit virtual address and a 4-level, 4 KiB page table:
   - Level 0 (root): VA bits 47:39
   - Level 1: bits 38:30
@@ -602,13 +617,11 @@ The workflow:
   command processor, the GMMU, and the device memory with the GPU.
 - `gamGpuReset` first calls `reset()` on the register file, then on the
   command processor, then on the GMMU, then on device memory, and then on each GPC, TPC, and SM. The
-  command-processor reset destroys all channels and contexts, releases ASID
-  assignments, and invalidates each released ASID in the TLB. The GMMU reset
-  clears the TLB and programmed page-table roots. The device-memory reset
-  releases touched pages. Reset does not destroy or rebuild the tree, the
-  device memory, the command processor, the GMMU, the register file, or the
-  16 address-space objects, and it does not change the device-memory size or
-  topology counts.
+  command-processor reset unbinds every channel and clears every pending doorbell.
+  The GMMU reset clears the TLB. The device-memory reset releases touched pages.
+  Reset does not destroy or rebuild the tree, the device memory, the command
+  processor, the GMMU, or the register file, and it does not change the
+  device-memory size or topology counts.
 - The register file is created after the command processor, because register
   banks control the other units, and is reset before them. Its reset returns the host
   window to physical mode before device memory is cleared.

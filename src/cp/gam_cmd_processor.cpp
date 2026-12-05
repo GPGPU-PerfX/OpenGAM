@@ -5,7 +5,12 @@
 
 #include "gam_cmd_processor.h"
 
+#include "gam_assert.h"
+#include "gam_field.h"
+#include "gam_instance_block.h"
 #include "gam_log.h"
+#include "gam_page_table.h"
+#include "gam_runlist.h"
 
 #include <new>
 
@@ -17,19 +22,12 @@ namespace cp
 // =====================================================================================================================
 CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu)
     : m_pGmmu(pGmmu)
-    , m_pContexts{}
-    , m_pChannels{}
-    , m_asidInUse{}
-    , m_contextCount(0)
-    , m_channelCount(0)
+    , m_channels()
 {
 }
 
 // =====================================================================================================================
-CmdProcessor::~CmdProcessor()
-{
-    reset();
-}
+CmdProcessor::~CmdProcessor() {}
 
 // =====================================================================================================================
 GAMresult CmdProcessor::create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu)
@@ -56,298 +54,164 @@ GAMresult CmdProcessor::create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu)
 }
 
 // =====================================================================================================================
-int CmdProcessor::findFreeAsid() const
+GAMresult CmdProcessor::readRunlistEntry(std::uint64_t entryPhysAddr, std::uint32_t* pWords) const
 {
-    for (int asid = 0; asid < gmmu::kAsidCount; ++asid)
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pWords != nullptr);
+    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+
+    result = m_pGmmu->getDeviceMemory()->read(entryPhysAddr, pWords, kRunlistEntrySize);
+    if (result != GAM_SUCCESS)
     {
-        if (!m_asidInUse[asid])
-        {
-            return asid;
-        }
+        GAM_LOG_ERROR("failed to read runlist entry, result=%d", result);
+        return result;
     }
 
-    return -1;
+    return result;
 }
 
 // =====================================================================================================================
-int CmdProcessor::findContextIndex(const Context* pContext) const
+GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32_t entryCount)
 {
-    if (pContext == nullptr)
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+    GAM_ASSERT(gmmu::isPageAligned(runlistPhysAddr));
+
+    // An empty runlist reads no entry and unbinds every channel.
+    const std::uint64_t memSize      = m_pGmmu->getDeviceMemory()->getSize();
+    const std::uint64_t runlistBytes = static_cast<std::uint64_t>(entryCount) * kRunlistEntrySize;
+    if ((entryCount > kMaxRunlistEntryCount) ||
+        ((entryCount != 0U) && ((runlistPhysAddr > memSize) || (runlistBytes > (memSize - runlistPhysAddr)))))
     {
-        return -1;
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+        return result;
     }
 
-    for (int i = 0; i < kMaxContextCount; ++i)
+    // Decode the whole runlist before any channel changes, so a rejected runlist leaves every binding unchanged.
+    bool          listed[kMaxChannelCount]             = {};
+    std::uint64_t instBlockPhysAddrs[kMaxChannelCount] = {};
+    bool          tsgListed[kMaxTsgCount]              = {};
+    std::uint32_t tsgRemaining                         = 0;
+    for (std::uint32_t i = 0; i < entryCount; ++i)
     {
-        if (m_pContexts[i] == pContext)
+        std::uint32_t words[kRunlistEntryWordCount] = {};
+        result = readRunlistEntry(runlistPhysAddr + (static_cast<std::uint64_t>(i) * kRunlistEntrySize), words);
+        if (result != GAM_SUCCESS)
         {
-            return i;
+            GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+            return result;
         }
-    }
 
-    return -1;
-}
-
-// =====================================================================================================================
-int CmdProcessor::findChannelIndex(const Channel* pChannel) const
-{
-    if (pChannel == nullptr)
-    {
-        return -1;
-    }
-
-    for (int i = 0; i < kMaxChannelCount; ++i)
-    {
-        if (m_pChannels[i] == pChannel)
+        const std::uint32_t word0 = words[GAM_RUNLIST_ENTRY_WORD_0 / sizeof(std::uint32_t)];
+        const std::uint32_t word1 = words[GAM_RUNLIST_ENTRY_WORD_1 / sizeof(std::uint32_t)];
+        const std::uint32_t word2 = words[GAM_RUNLIST_ENTRY_WORD_2 / sizeof(std::uint32_t)];
+        const std::uint32_t word3 = words[GAM_RUNLIST_ENTRY_WORD_3 / sizeof(std::uint32_t)];
+        const std::uint32_t id    = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_2_ID, word2);
+        if (GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, word0) == GAM_RUNLIST_ENTRY_WORD_0_TYPE_TSG)
         {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
-// =====================================================================================================================
-int CmdProcessor::findFreeContextSlot() const
-{
-    for (int i = 0; i < kMaxContextCount; ++i)
-    {
-        if (m_pContexts[i] == nullptr)
-        {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
-// =====================================================================================================================
-int CmdProcessor::findFreeChannelSlot() const
-{
-    for (int i = 0; i < kMaxChannelCount; ++i)
-    {
-        if (m_pChannels[i] == nullptr)
-        {
-            return i;
-        }
-    }
-
-    return -1;
-}
-
-// =====================================================================================================================
-int CmdProcessor::getChannelCount(const Context* pContext) const
-{
-    int count = 0;
-
-    if (pContext == nullptr)
-    {
-        return count;
-    }
-
-    for (int i = 0; i < kMaxChannelCount; ++i)
-    {
-        if ((m_pChannels[i] != nullptr) && (m_pChannels[i]->getContext() == pContext))
-        {
-            ++count;
-        }
-    }
-
-    return count;
-}
-
-// =====================================================================================================================
-void CmdProcessor::destroyAllChannels()
-{
-    for (int i = 0; i < kMaxChannelCount; ++i)
-    {
-        if (m_pChannels[i] != nullptr)
-        {
-            delete m_pChannels[i];
-            m_pChannels[i] = nullptr;
-            --m_channelCount;
-        }
-    }
-}
-
-// =====================================================================================================================
-void CmdProcessor::destroyAllContexts()
-{
-    for (int i = 0; i < kMaxContextCount; ++i)
-    {
-        if (m_pContexts[i] != nullptr)
-        {
-            const int asid = m_pContexts[i]->getAsid();
-            if ((m_pGmmu != nullptr) && (asid >= 0) && (asid < gmmu::kAsidCount))
+            // A TSG header must not start inside another TSG, and each TSG ID appears once.
+            const std::uint32_t tsgLength = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_TSG_LENGTH, word1);
+            if ((tsgRemaining != 0U) || (tsgLength < kMinTsgLength) || (tsgLength > kMaxTsgLength) ||
+                (id >= kMaxTsgCount) || tsgListed[id])
             {
-                const gmmu::AddressSpace* pAddressSpace = m_pGmmu->getAddressSpace(asid);
-                if ((pAddressSpace != nullptr) && pAddressSpace->hasPageTableRoot())
-                {
-                    m_pGmmu->invalidatePageDirectory(gmmu::kPageDirectoryApertureDeviceMemory,
-                                                     pAddressSpace->getPageTableRoot());
-                }
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+                return result;
             }
 
-            delete m_pContexts[i];
-            m_pContexts[i] = nullptr;
-            --m_contextCount;
-            if ((asid >= 0) && (asid < gmmu::kAsidCount))
-            {
-                m_asidInUse[asid] = false;
-            }
+            tsgListed[id] = true;
+            tsgRemaining  = tsgLength;
         }
-    }
-}
-
-// =====================================================================================================================
-GAMresult CmdProcessor::createContext(Context** ppContext)
-{
-    GAMresult result = GAM_SUCCESS;
-
-    if ((ppContext == nullptr) || (m_pGmmu == nullptr) || (m_contextCount >= kMaxContextCount))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to create context, result=%d", result);
-        return result;
-    }
-
-    const int asid = findFreeAsid();
-    const int slot = findFreeContextSlot();
-    if ((asid < 0) || (slot < 0))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to create context, result=%d", result);
-        return result;
-    }
-
-    gmmu::AddressSpace* pAddressSpace = m_pGmmu->getAddressSpace(asid);
-    if (pAddressSpace == nullptr)
-    {
-        result = GAM_ERROR_UNKNOWN;
-        GAM_LOG_ERROR("failed to create context, result=%d", result);
-        return result;
-    }
-
-    Context* pContext = nullptr;
-    result            = Context::create(&pContext, asid, pAddressSpace);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to create context, result=%d", result);
-        return result;
-    }
-
-    m_pContexts[slot] = pContext;
-    m_asidInUse[asid] = true;
-    ++m_contextCount;
-    *ppContext = pContext;
-    return result;
-}
-
-// =====================================================================================================================
-GAMresult CmdProcessor::destroyContext(Context* pContext)
-{
-    GAMresult result = GAM_SUCCESS;
-
-    const int index = findContextIndex(pContext);
-    if ((index < 0) || (getChannelCount(pContext) != 0))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to destroy context, result=%d", result);
-        return result;
-    }
-
-    const int asid = pContext->getAsid();
-    if ((m_pGmmu != nullptr) && (asid >= 0) && (asid < gmmu::kAsidCount))
-    {
-        const gmmu::AddressSpace* pAddressSpace = m_pGmmu->getAddressSpace(asid);
-        if ((pAddressSpace != nullptr) && pAddressSpace->hasPageTableRoot())
+        else
         {
-            m_pGmmu->invalidatePageDirectory(gmmu::kPageDirectoryApertureDeviceMemory,
-                                             pAddressSpace->getPageTableRoot());
+            // A channel entry must belong to a TSG, and each channel ID appears once.
+            if ((tsgRemaining == 0U) || (id >= kMaxChannelCount) || listed[id] ||
+                (GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, word0) !=
+                 GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY))
+            {
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+                return result;
+            }
+
+            const std::uint64_t instPtrLo = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_2_INST_PTR, word2);
+            const std::uint64_t instPtrHi = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_3_INST_PTR, word3);
+            listed[id]                    = true;
+            instBlockPhysAddrs[id]        = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
+            --tsgRemaining;
         }
     }
 
-    delete pContext;
-    m_pContexts[index] = nullptr;
-    --m_contextCount;
-    if ((asid >= 0) && (asid < gmmu::kAsidCount))
+    // The runlist must not end inside a TSG.
+    if (tsgRemaining != 0U)
     {
-        m_asidInUse[asid] = false;
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+        return result;
+    }
+
+    for (std::uint32_t channelId = 0; channelId < kMaxChannelCount; ++channelId)
+    {
+        if (listed[channelId])
+        {
+            m_channels[channelId].bind(instBlockPhysAddrs[channelId]);
+        }
+        else
+        {
+            m_channels[channelId].unbind();
+        }
     }
 
     return result;
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::createChannel(Context* pContext, Channel** ppChannel)
+void CmdProcessor::notifyChannelPending(std::uint32_t channelId)
+{
+    GAM_ASSERT(channelId < kMaxChannelCount);
+    m_channels[channelId].setPending();
+}
+
+// =====================================================================================================================
+const Channel* CmdProcessor::getChannel(std::uint32_t channelId) const
+{
+    GAM_ASSERT(channelId < kMaxChannelCount);
+    return &m_channels[channelId];
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::translate(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppChannel == nullptr) || (findContextIndex(pContext) < 0) || (m_channelCount >= kMaxChannelCount))
+    GAM_ASSERT(channelId < kMaxChannelCount);
+    GAM_ASSERT(pPhysAddr != nullptr);
+
+    const Channel& channel = m_channels[channelId];
+    if ((!channel.isBound()) || (!gmmu::isVirtualAddressInRange(virtAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to create channel, result=%d", result);
+        GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
         return result;
     }
 
-    const int slot = findFreeChannelSlot();
-    if (slot < 0)
-    {
-        result = GAM_ERROR_UNKNOWN;
-        GAM_LOG_ERROR("failed to create channel, result=%d", result);
-        return result;
-    }
-
-    Channel* pChannel = nullptr;
-    result            = Channel::create(&pChannel, pContext);
+    std::uint64_t pageDirectoryBase = 0;
+    result                          = gmmu::readInstanceBlockPageDirectoryBase(
+        m_pGmmu->getDeviceMemory(), channel.getInstanceBlockPhysAddr(), &pageDirectoryBase);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to create channel, result=%d", result);
+        GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
         return result;
     }
 
-    m_pChannels[slot] = pChannel;
-    ++m_channelCount;
-    *ppChannel = pChannel;
-    return result;
-}
-
-// =====================================================================================================================
-GAMresult CmdProcessor::destroyChannel(Channel* pChannel)
-{
-    GAMresult result = GAM_SUCCESS;
-
-    const int index = findChannelIndex(pChannel);
-    if (index < 0)
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to destroy channel, result=%d", result);
-        return result;
-    }
-
-    delete pChannel;
-    m_pChannels[index] = nullptr;
-    --m_channelCount;
-
-    return result;
-}
-
-// =====================================================================================================================
-GAMresult CmdProcessor::translate(const Channel* pChannel, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
-{
-    GAMresult result = GAM_SUCCESS;
-
-    if ((findChannelIndex(pChannel) < 0) || (m_pGmmu == nullptr))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
-        return result;
-    }
-
-    result = m_pGmmu->translate(pChannel->getAsid(), virtAddr, pPhysAddr);
+    result = m_pGmmu->translateFromPageDirectoryBase(
+        gmmu::kPageDirectoryApertureDeviceMemory, pageDirectoryBase, virtAddr, pPhysAddr);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to translate virtual address, result=%d", result);
+        GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
         return result;
     }
 
@@ -357,8 +221,10 @@ GAMresult CmdProcessor::translate(const Channel* pChannel, std::uint64_t virtAdd
 // =====================================================================================================================
 void CmdProcessor::reset()
 {
-    destroyAllChannels();
-    destroyAllContexts();
+    for (Channel& channel : m_channels)
+    {
+        channel.reset();
+    }
 }
 
 } // namespace cp

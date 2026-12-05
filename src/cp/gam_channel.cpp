@@ -5,9 +5,8 @@
 
 #include "gam_channel.h"
 
-#include "gam_log.h"
-
-#include <new>
+#include "gam_assert.h"
+#include "gam_page_table.h"
 
 namespace gam
 {
@@ -15,59 +14,58 @@ namespace cp
 {
 
 // =====================================================================================================================
-Channel::Channel(Context* pContext)
-    : m_pContext(pContext)
+Channel::Channel()
+    : m_bound(false)
+    , m_instBlockPhysAddr(0)
+    , m_pending(false)
 {
 }
 
 // =====================================================================================================================
-Channel::~Channel() {}
-
-// =====================================================================================================================
-GAMresult Channel::create(Channel** ppChannel, Context* pContext)
+bool Channel::isBound() const
 {
-    GAMresult result = GAM_SUCCESS;
-
-    if ((ppChannel == nullptr) || (pContext == nullptr))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to create channel, result=%d", result);
-        return result;
-    }
-
-    Channel* pChannel = new (std::nothrow) Channel(pContext);
-    if (pChannel == nullptr)
-    {
-        result = GAM_ERROR_OUT_OF_MEMORY;
-        GAM_LOG_ERROR("failed to create channel, result=%d", result);
-        return result;
-    }
-
-    *ppChannel = pChannel;
-    return result;
+    return m_bound;
 }
 
 // =====================================================================================================================
-int Channel::getAsid() const
+std::uint64_t Channel::getInstanceBlockPhysAddr() const
 {
-    if (m_pContext == nullptr)
-    {
-        return -1;
-    }
-
-    return m_pContext->getAsid();
+    GAM_ASSERT(m_bound);
+    return m_instBlockPhysAddr;
 }
 
 // =====================================================================================================================
-const Context* Channel::getContext() const
+bool Channel::isPending() const
 {
-    return m_pContext;
+    return m_pending;
 }
 
 // =====================================================================================================================
-Context* Channel::getContext()
+void Channel::bind(std::uint64_t instBlockPhysAddr)
 {
-    return const_cast<Context*>(static_cast<const Channel*>(this)->getContext());
+    GAM_ASSERT(gmmu::isPageAligned(instBlockPhysAddr));
+    m_bound             = true;
+    m_instBlockPhysAddr = instBlockPhysAddr;
+}
+
+// =====================================================================================================================
+void Channel::unbind()
+{
+    m_bound             = false;
+    m_instBlockPhysAddr = 0;
+}
+
+// =====================================================================================================================
+void Channel::setPending()
+{
+    m_pending = true;
+}
+
+// =====================================================================================================================
+void Channel::reset()
+{
+    unbind();
+    m_pending = false;
 }
 
 } // namespace cp

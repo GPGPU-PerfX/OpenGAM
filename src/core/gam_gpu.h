@@ -9,9 +9,10 @@
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
  * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one device-memory
- * object, one GMMU with 16 address spaces, one command processor, and one register file. Host virtual accesses go
- * through the host window: they translate from the page directory base committed in the register file's BUS bank with
- * the GMMU walk that takes no ASID and no TLB. It does not execute work.
+ * object, one GMMU, one command processor with its channels, and one register file. Host virtual accesses go through
+ * the host window: they translate from the page directory base committed in the register file's BUS bank with the
+ * GMMU walk that uses no TLB. Channels are bound by runlists submitted through the register file's RUNLIST bank. It
+ * does not execute work.
  * Boundary methods may be called concurrently from multiple threads. The caller must guarantee that no call is in
  * flight on this GPU during reset or destruction.
  *
@@ -102,8 +103,7 @@ public:
     // Return the mutable device memory owned by this GPU, or null if none has been created.
     memory::DeviceMemory* getDeviceMemory();
 
-    // Create the GMMU bound to this GPU's device memory, with 16 address spaces. On failure, leave this GPU with no
-    // GMMU.
+    // Create the GMMU bound to this GPU's device memory. On failure, leave this GPU with no GMMU.
     GAMresult createGmmu();
 
     // Return the GMMU owned by this GPU, or null if none has been created.

@@ -1,0 +1,173 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gam_runlist_bank.h"
+
+#include "gam_assert.h"
+#include "gam_field.h"
+#include "gam_log.h"
+#include "gam_page_table.h"
+
+#include <opengam_registers.h>
+
+namespace gam
+{
+namespace mmio
+{
+
+// =====================================================================================================================
+RunlistBank::RunlistBank(cp::CmdProcessor* pCmdProcessor)
+    : m_pCmdProcessor(pCmdProcessor)
+    , m_submitBaseLo(0)
+    , m_submitBaseHi(0)
+    , m_submit(0)
+{
+    GAM_ASSERT(pCmdProcessor != nullptr);
+}
+
+// =====================================================================================================================
+GAMresult RunlistBank::read(std::uint32_t offset, std::uint32_t* pValue) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pValue != nullptr);
+
+    if (offset == kRunlistSubmitBaseLo)
+    {
+        *pValue = m_submitBaseLo;
+    }
+    else if (offset == kRunlistSubmitBaseHi)
+    {
+        *pValue = m_submitBaseHi;
+    }
+    else if (offset == kRunlistSubmit)
+    {
+        *pValue = m_submit;
+    }
+    else if (offset == kRunlistSubmitInfo)
+    {
+        // A submit completes inside the writing call, so PENDING is never set.
+        *pValue = 0;
+    }
+    else
+    {
+        // GAM_REG_RUNLIST_DOORBELL is write-only.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read runlist register, result=%d", result);
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult RunlistBank::write(std::uint32_t offset, std::uint32_t value)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (offset == kRunlistSubmitBaseLo)
+    {
+        std::uint32_t baseLo = 0;
+        baseLo               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE,
+                               baseLo,
+                               GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE, value));
+        baseLo               = GAM_FIELD_SET(
+            GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, baseLo, GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, value));
+        m_submitBaseLo = baseLo;
+    }
+    else if (offset == kRunlistSubmitBaseHi)
+    {
+        m_submitBaseHi = GAM_FIELD_SET(
+            GAM_REG_RUNLIST_SUBMIT_BASE_HI_PTR, 0U, GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_HI_PTR, value));
+    }
+    else if (offset == kRunlistSubmit)
+    {
+        result = submitRunlist(value);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to write runlist submit register, result=%d", result);
+        }
+    }
+    else if (offset == kRunlistDoorbell)
+    {
+        result = ringDoorbell(value);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to write runlist doorbell register, result=%d", result);
+        }
+    }
+    else
+    {
+        // GAM_REG_RUNLIST_SUBMIT_INFO is read-only.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write runlist register, result=%d", result);
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult RunlistBank::submitRunlist(std::uint32_t value)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pCmdProcessor != nullptr);
+
+    const std::uint32_t length = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_LENGTH, value);
+    const std::uint32_t offset = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_OFFSET, value);
+    if ((GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE, m_submitBaseLo) !=
+         GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_DEVICE_MEMORY) ||
+        (offset != 0U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+        return result;
+    }
+
+    const std::uint64_t ptrLo = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, m_submitBaseLo);
+    const std::uint64_t ptrHi = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_HI_PTR, m_submitBaseHi);
+    result                    = m_pCmdProcessor->submitRunlist((ptrHi << 32) | (ptrLo << gmmu::kPageShift), length);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+        return result;
+    }
+
+    std::uint32_t submit = 0;
+    submit               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_LENGTH, submit, length);
+    submit               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_OFFSET, submit, offset);
+    m_submit             = submit;
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult RunlistBank::ringDoorbell(std::uint32_t value)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pCmdProcessor != nullptr);
+
+    const std::uint32_t channelId  = GAM_FIELD_GET(GAM_REG_RUNLIST_DOORBELL_CHANNEL_ID, value);
+    const std::uint32_t functionId = GAM_FIELD_GET(GAM_REG_RUNLIST_DOORBELL_FUNCTION_ID, value);
+    if ((channelId >= cp::kMaxChannelCount) || (functionId != 0U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to ring runlist doorbell, result=%d", result);
+        return result;
+    }
+
+    m_pCmdProcessor->notifyChannelPending(channelId);
+    return result;
+}
+
+// =====================================================================================================================
+void RunlistBank::reset()
+{
+    m_submitBaseLo = 0;
+    m_submitBaseHi = 0;
+    m_submit       = 0;
+}
+
+} // namespace mmio
+} // namespace gam

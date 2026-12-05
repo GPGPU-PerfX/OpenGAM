@@ -8,7 +8,6 @@
 add_library(cp STATIC
     gam_channel.cpp
     gam_cmd_processor.cpp
-    gam_context.cpp
 )
 
 set_target_properties(cp PROPERTIES

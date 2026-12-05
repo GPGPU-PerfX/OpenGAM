@@ -1,0 +1,197 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gam_test_runlist.h"
+
+#include "gam_field.h"
+#include "gam_log.h"
+#include "gam_runlist.h"
+
+#include <opengam_registers.h>
+
+namespace tests
+{
+namespace helper
+{
+
+static_assert(kTestRunlistEntryWordCount == gam::cp::kRunlistEntryWordCount, "helper entries must match the format");
+
+// =====================================================================================================================
+void GamTestRunlist::makeTsgEntry(std::uint32_t tsgId, std::uint32_t tsgLength, std::uint32_t* pWords)
+{
+    for (std::uint32_t i = 0; i < kTestRunlistEntryWordCount; ++i)
+    {
+        pWords[i] = 0;
+    }
+
+    pWords[GAM_RUNLIST_ENTRY_WORD_0 / sizeof(std::uint32_t)] =
+        GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, 0U, GAM_RUNLIST_ENTRY_WORD_0_TYPE_TSG);
+    pWords[GAM_RUNLIST_ENTRY_WORD_1 / sizeof(std::uint32_t)] =
+        GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_1_TSG_LENGTH, 0U, tsgLength);
+    pWords[GAM_RUNLIST_ENTRY_WORD_2 / sizeof(std::uint32_t)] = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_2_ID, 0U, tsgId);
+}
+
+// =====================================================================================================================
+void GamTestRunlist::makeChannelEntry(std::uint32_t channelId, std::uint64_t instBlockPhysAddr, std::uint32_t* pWords)
+{
+    for (std::uint32_t i = 0; i < kTestRunlistEntryWordCount; ++i)
+    {
+        pWords[i] = 0;
+    }
+
+    std::uint32_t word0 = 0;
+    word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, word0, GAM_RUNLIST_ENTRY_WORD_0_TYPE_CHANNEL);
+    word0               = GAM_FIELD_SET(
+        GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, word0, GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY);
+
+    std::uint32_t word2 = 0;
+    word2               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_2_ID, word2, channelId);
+    word2               = GAM_FIELD_SET(
+        GAM_RUNLIST_ENTRY_WORD_2_INST_PTR, word2, static_cast<std::uint32_t>((instBlockPhysAddr >> 12) & 0xFFFFFU));
+
+    pWords[GAM_RUNLIST_ENTRY_WORD_0 / sizeof(std::uint32_t)] = word0;
+    pWords[GAM_RUNLIST_ENTRY_WORD_2 / sizeof(std::uint32_t)] = word2;
+    pWords[GAM_RUNLIST_ENTRY_WORD_3 / sizeof(std::uint32_t)] = static_cast<std::uint32_t>(instBlockPhysAddr >> 32);
+}
+
+// =====================================================================================================================
+GAMresult GamTestRunlist::writeEntry(GAMgpu               gpu,
+                                     std::uint64_t        runlistPhysAddr,
+                                     std::uint32_t        index,
+                                     const std::uint32_t* pWords)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    result =
+        gamGpuWritePhysicalMemory(gpu,
+                                  runlistPhysAddr + (static_cast<std::uint64_t>(index) * gam::cp::kRunlistEntrySize),
+                                  pWords,
+                                  gam::cp::kRunlistEntrySize);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write test runlist entry, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+std::uint32_t GamTestRunlist::makeSubmitBaseLo(std::uint32_t aperture, std::uint64_t runlistPhysAddr)
+{
+    std::uint32_t value = 0;
+    value               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE, value, aperture);
+    value               = GAM_FIELD_SET(
+        GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, value, static_cast<std::uint32_t>((runlistPhysAddr >> 12) & 0xFFFFFU));
+    return value;
+}
+
+// =====================================================================================================================
+std::uint32_t GamTestRunlist::makeSubmit(std::uint32_t length, std::uint32_t offset)
+{
+    std::uint32_t value = 0;
+    value               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_LENGTH, value, length);
+    value               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_OFFSET, value, offset);
+    return value;
+}
+
+// =====================================================================================================================
+std::uint32_t GamTestRunlist::makeDoorbell(std::uint32_t channelId, std::uint32_t functionId)
+{
+    std::uint32_t value = 0;
+    value               = GAM_FIELD_SET(GAM_REG_RUNLIST_DOORBELL_CHANNEL_ID, value, channelId);
+    value               = GAM_FIELD_SET(GAM_REG_RUNLIST_DOORBELL_FUNCTION_ID, value, functionId);
+    return value;
+}
+
+// =====================================================================================================================
+GAMresult GamTestRunlist::submit(GAMgpu gpu, std::uint64_t runlistPhysAddr, std::uint32_t length)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    result =
+        gamGpuWriteRegister(gpu,
+                            GAM_REG_RUNLIST_SUBMIT_BASE_LO,
+                            makeSubmitBaseLo(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_DEVICE_MEMORY, runlistPhysAddr));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit test runlist, result=%d", result);
+        return result;
+    }
+
+    result =
+        gamGpuWriteRegister(gpu, GAM_REG_RUNLIST_SUBMIT_BASE_HI, static_cast<std::uint32_t>(runlistPhysAddr >> 32));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit test runlist, result=%d", result);
+        return result;
+    }
+
+    result = gamGpuWriteRegister(gpu, GAM_REG_RUNLIST_SUBMIT, makeSubmit(length, 0));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit test runlist, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GamTestRunlist::submitChannels(GAMgpu               gpu,
+                                         std::uint64_t        runlistPhysAddr,
+                                         const std::uint32_t* pChannelIds,
+                                         const std::uint64_t* pInstBlockPhysAddrs,
+                                         std::uint32_t        channelCount)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    for (std::uint32_t i = 0; i < channelCount; ++i)
+    {
+        std::uint32_t words[kTestRunlistEntryWordCount] = {};
+        makeTsgEntry(i, 1, words);
+        result = writeEntry(gpu, runlistPhysAddr, 2 * i, words);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to submit test runlist channels, result=%d", result);
+            return result;
+        }
+
+        makeChannelEntry(pChannelIds[i], pInstBlockPhysAddrs[i], words);
+        result = writeEntry(gpu, runlistPhysAddr, (2 * i) + 1, words);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to submit test runlist channels, result=%d", result);
+            return result;
+        }
+    }
+
+    result = submit(gpu, runlistPhysAddr, 2 * channelCount);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit test runlist channels, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GamTestRunlist::ringDoorbell(GAMgpu gpu, std::uint32_t channelId)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    result = gamGpuWriteRegister(gpu, GAM_REG_RUNLIST_DOORBELL, makeDoorbell(channelId, 0));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to ring test runlist doorbell, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+} // namespace helper
+} // namespace tests

@@ -10,9 +10,10 @@
  * A `gam::mmio::RegisterFile` is the 32-bit register space of one GPU, `[0, kRegisterSpaceSize)`. It owns one object
  * per register bank and the fixed table `kBanks`, sorted by base offset. An access must be 4-byte aligned and lie in
  * the space. The register file finds the bank whose range holds the offset and passes the bank-relative offset to it.
- * The register file holds a non-owning pointer to the GPU's device memory and a non-owning pointer to the GPU's GMMU.
- * The BUS bank reads instance blocks from device memory when a host window binding is committed. The MMU bank
- * invalidates the GMMU TLB. The GMMU must outlive the register file.
+ * The register file holds non-owning pointers to the GPU's device memory, GMMU, and command processor. The BUS bank
+ * reads instance blocks from device memory when a host window binding is committed. The MMU bank invalidates the GMMU
+ * TLB. The RUNLIST bank submits runlists and doorbells to the command processor. The GMMU and the command processor
+ * must outlive the register file.
  * Each bank dispatches on that offset to a named register and has no flat backing store. An offset outside every bank,
  * or an offset in a bank that does not name a register, is rejected with `GAM_ERROR_INVALID_VALUE`. A failed access
  * does not write the read value and does not change any register. The register file and its banks take no locks; the
@@ -24,11 +25,14 @@
 
 #include "gam_bus_bank.h"
 #include "gam_chip_identification_bank.h"
+#include "gam_cmd_processor.h"
 #include "gam_gmmu.h"
 #include "gam_mmu_bank.h"
 #include "gam_reg_bus.h"
 #include "gam_reg_mc.h"
 #include "gam_reg_mmu.h"
+#include "gam_reg_runlist.h"
+#include "gam_runlist_bank.h"
 
 #include <opengam.h>
 
@@ -55,7 +59,10 @@ enum class BankId : std::uint32_t
     Bus,
 
     // Memory management unit bank, gam::mmio::MmuBank.
-    Mmu
+    Mmu,
+
+    // Runlist bank, gam::mmio::RunlistBank.
+    Runlist
 };
 
 struct BankEntry
@@ -75,6 +82,7 @@ inline constexpr BankEntry kBanks[] = {
     {kChipIdentificationBankBase, kChipIdentificationBankSize, BankId::ChipIdentification},
     {kBusBankBase, kBusBankSize, BankId::Bus},
     {kMmuBankBase, kMmuBankSize, BankId::Mmu},
+    {kRunlistBankBase, kRunlistBankSize, BankId::Runlist},
 };
 
 class RegisterFile
@@ -83,10 +91,12 @@ public:
     // Create a register file with every register at its reset value and write the object to *ppRegisterFile.
     // pDeviceMemory holds instance blocks read by the BUS bank and must outlive the register file.
     // pGmmu is used by the MMU bank to invalidate the TLB and must outlive the register file.
+    // pCmdProcessor receives runlist submits and doorbells from the RUNLIST bank and must outlive the register file.
     static GAMresult create(RegisterFile**              ppRegisterFile,
                             const ChipIdentity&         chipIdentity,
                             const memory::DeviceMemory* pDeviceMemory,
-                            gmmu::Gmmu*                 pGmmu);
+                            gmmu::Gmmu*                 pGmmu,
+                            cp::CmdProcessor*           pCmdProcessor);
 
     // Not copyable.
     RegisterFile(const RegisterFile&) = delete;
@@ -108,8 +118,11 @@ public:
 
 private:
     // Construct a register file whose chip identification bank reports chipIdentity, whose BUS bank reads instance
-    // blocks from pDeviceMemory, and whose MMU bank invalidates pGmmu.
-    RegisterFile(const ChipIdentity& chipIdentity, const memory::DeviceMemory* pDeviceMemory, gmmu::Gmmu* pGmmu);
+    // blocks from pDeviceMemory, whose MMU bank invalidates pGmmu, and whose RUNLIST bank drives pCmdProcessor.
+    RegisterFile(const ChipIdentity&         chipIdentity,
+                 const memory::DeviceMemory* pDeviceMemory,
+                 gmmu::Gmmu*                 pGmmu,
+                 cp::CmdProcessor*           pCmdProcessor);
 
     // Return the bank entry whose range holds offset, or null when no bank holds it.
     static const BankEntry* findBank(std::uint32_t offset);
@@ -125,6 +138,9 @@ private:
 
     // Memory management unit bank.
     MmuBank m_mmuBank;
+
+    // Runlist bank.
+    RunlistBank m_runlistBank;
 };
 
 } // namespace mmio

@@ -89,6 +89,7 @@ add_executable(gamUnittests
     tests/helper/gam_test_instance_block.cpp
     tests/helper/gam_test_page_allocator.cpp
     tests/helper/gam_test_page_table_builder.cpp
+    tests/helper/gam_test_runlist.cpp
     tests/gam_model_get_version_test.cpp
     tests/gam_align_test.cpp
     tests/gam_log_test.cpp
@@ -108,6 +109,7 @@ add_executable(gamUnittests
     tests/gam_register_test.cpp
     tests/gam_host_window_test.cpp
     tests/gam_mmu_invalidate_test.cpp
+    tests/gam_runlist_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE

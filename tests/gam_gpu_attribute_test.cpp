@@ -45,19 +45,16 @@ TEST_F(GamGpuAttributeTest, DeviceMemorySizeMatchesSettings)
     EXPECT_EQ(value, kTestDeviceMemorySize);
 }
 
-TEST_F(GamGpuAttributeTest, AddressSpaceCountIsSixteen)
-{
-    std::uint64_t value = kSentinel;
-    ASSERT_EQ(gamGpuGetAttribute(&value, GAM_GPU_ATTRIBUTE_ADDRESS_SPACE_COUNT, m_gpu), GAM_SUCCESS);
-    EXPECT_EQ(value, 16U);
-}
-
 TEST_F(GamGpuAttributeTest, NullValueAndUnknownAttributeDoNotWriteValue)
 {
     std::uint64_t value = kSentinel;
     EXPECT_EQ(gamGpuGetAttribute(nullptr, GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE, m_gpu), GAM_ERROR_INVALID_VALUE);
 
     EXPECT_EQ(gamGpuGetAttribute(&value, static_cast<GAMgpuAttribute>(0), m_gpu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(value, kSentinel);
+
+    // Identifier 2 is reserved and is not a queryable attribute.
+    EXPECT_EQ(gamGpuGetAttribute(&value, static_cast<GAMgpuAttribute>(2), m_gpu), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(value, kSentinel);
 
     EXPECT_EQ(gamGpuGetAttribute(&value, static_cast<GAMgpuAttribute>(99), m_gpu), GAM_ERROR_INVALID_VALUE);

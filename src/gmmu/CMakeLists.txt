@@ -6,8 +6,8 @@
 # public C ABI.
 
 add_library(gmmu STATIC
-    gam_address_space.cpp
     gam_gmmu.cpp
+    gam_instance_block.cpp
     gam_tlb.cpp
 )
 

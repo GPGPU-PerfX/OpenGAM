@@ -225,9 +225,6 @@ TEST_F(GamGpuDeviceMemoryTest, ResetKeepsObjectsAndClearsMemory)
     ASSERT_NE(pDeviceMemory, nullptr);
     ASSERT_NE(pGmmu, nullptr);
 
-    const std::uint64_t rootPhysAddr = 0;
-    ASSERT_EQ(pGmmu->setPageTableRoot(0, rootPhysAddr), GAM_SUCCESS);
-
     const std::uint32_t value = 0xABCD1234U;
     ASSERT_EQ(pDeviceMemory->write(0, &value, sizeof(value)), GAM_SUCCESS);
     ASSERT_EQ(pDeviceMemory->write(0x88000U, &value, sizeof(value)), GAM_SUCCESS);
@@ -239,7 +236,6 @@ TEST_F(GamGpuDeviceMemoryTest, ResetKeepsObjectsAndClearsMemory)
     EXPECT_EQ(pGpuAfter->getDeviceMemory(), pDeviceMemory);
     EXPECT_EQ(pGpuAfter->getGmmu(), pGmmu);
     EXPECT_EQ(pGpuAfter->getCmdProcessor(), pGpu->getCmdProcessor());
-    EXPECT_FALSE(pGmmu->getAddressSpace(0)->hasPageTableRoot());
 
     std::uint32_t read = 0xFFFFFFFFU;
     ASSERT_EQ(pDeviceMemory->read(0, &read, sizeof(read)), GAM_SUCCESS);

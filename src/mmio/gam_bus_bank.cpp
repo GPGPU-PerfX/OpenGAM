@@ -41,13 +41,6 @@ bool BusBank::isSwScratch(std::uint32_t offset)
 }
 
 // =====================================================================================================================
-bool BusBank::isPageInDeviceMemory(std::uint64_t physAddr) const
-{
-    const std::uint64_t memSize = m_pDeviceMemory->getSize();
-    return (physAddr <= memSize) && (gmmu::kInstanceBlockSize <= (memSize - physAddr));
-}
-
-// =====================================================================================================================
 GAMresult BusBank::read(std::uint32_t offset, std::uint32_t* pValue) const
 {
     GAMresult result = GAM_SUCCESS;
@@ -156,7 +149,7 @@ GAMresult BusBank::commitHostWindowBind(std::uint32_t bindHi)
     const std::uint64_t instBlockPhysAddr =
         (static_cast<std::uint64_t>(bindHi) << 32) | (ptrLo << gmmu::kInstanceBlockShift);
     std::uint64_t pageDirectoryBase = 0;
-    result                          = readInstanceBlockPageDirectoryBase(instBlockPhysAddr, &pageDirectoryBase);
+    result = gmmu::readInstanceBlockPageDirectoryBase(m_pDeviceMemory, instBlockPhysAddr, &pageDirectoryBase);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to commit host window bind, result=%d", result);
@@ -166,62 +159,6 @@ GAMresult BusBank::commitHostWindowBind(std::uint32_t bindHi)
     m_hostWindowBindHi            = bindHi;
     m_hostWindowMode              = HostWindowMode::Virtual;
     m_hostWindowPageDirectoryBase = pageDirectoryBase;
-    return result;
-}
-
-// =====================================================================================================================
-GAMresult BusBank::readInstanceBlockPageDirectoryBase(std::uint64_t  instBlockPhysAddr,
-                                                      std::uint64_t* pPageDirectoryBase) const
-{
-    GAMresult result = GAM_SUCCESS;
-
-    GAM_ASSERT(pPageDirectoryBase != nullptr);
-
-    if (!isPageInDeviceMemory(instBlockPhysAddr))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
-        return result;
-    }
-
-    std::uint32_t pageDirectoryBaseLo = 0;
-    result                            = m_pDeviceMemory->read(
-        instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_LO, &pageDirectoryBaseLo, sizeof(pageDirectoryBaseLo));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
-        return result;
-    }
-
-    std::uint32_t pageDirectoryBaseHi = 0;
-    result                            = m_pDeviceMemory->read(
-        instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_HI, &pageDirectoryBaseHi, sizeof(pageDirectoryBaseHi));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
-        return result;
-    }
-
-    if ((GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, pageDirectoryBaseLo) !=
-         GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY) ||
-        (GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT, pageDirectoryBaseLo) !=
-         GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
-        return result;
-    }
-
-    const std::uint64_t pageDirectoryBase =
-        gmmu::getInstanceBlockPageDirectoryBase(pageDirectoryBaseLo, pageDirectoryBaseHi);
-    if (!isPageInDeviceMemory(pageDirectoryBase))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
-        return result;
-    }
-
-    *pPageDirectoryBase = pageDirectoryBase;
     return result;
 }
 
