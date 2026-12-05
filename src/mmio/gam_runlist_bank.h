@@ -10,8 +10,8 @@
  * A `gam::mmio::RunlistBank` holds the runlist submit registers and the doorbell register. Writes to the submit base
  * registers only stage values. A write to `GAM_REG_RUNLIST_SUBMIT` submits the runlist to the command processor and
  * completes in the same call, so the submit status never reads pending. A write to `GAM_REG_RUNLIST_DOORBELL` marks a
- * channel as pending. The bank holds a non-owning pointer to the GPU's command processor, which must outlive the bank.
- * The bank takes no locks; the owning GPU serializes every call.
+ * channel as pending and, when the channel is bound, services its GPFIFO. The bank holds a non-owning pointer to the
+ * GPU's command processor, which must outlive the bank. The bank takes no locks; the owning GPU serializes every call.
  */
 
 #ifndef OPENGAM_MMIO_GAM_RUNLIST_BANK_H
@@ -53,11 +53,14 @@ public:
     void reset();
 
 private:
-    // Submit the runlist described by the staged base registers and the submit fields of value. On failure the
-    // committed submit register and every channel binding are unchanged.
+    // Submit the runlist described by the staged base registers and the submit fields of value. On a structural failure
+    // the committed submit register and every channel binding are unchanged. After a successful bind the committed
+    // submit register is updated and already-pending channels are serviced in runlist order; a service failure leaves
+    // the new bindings and the updated submit register in place.
     GAMresult submitRunlist(std::uint32_t value);
 
-    // Mark the channel named by the doorbell value as pending. On failure no channel changes.
+    // Mark the channel named by the doorbell value as pending and service it when bound. On a doorbell-format failure
+    // no channel changes. A service failure leaves the channel pending and faulted.
     GAMresult ringDoorbell(std::uint32_t value);
 
     // Non-owning pointer to the command processor that owns the channels.

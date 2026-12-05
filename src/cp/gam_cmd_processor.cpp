@@ -7,11 +7,16 @@
 
 #include "gam_assert.h"
 #include "gam_field.h"
+#include "gam_gpfifo.h"
 #include "gam_instance_block.h"
 #include "gam_log.h"
 #include "gam_page_table.h"
+#include "gam_pushbuffer.h"
 #include "gam_runlist.h"
+#include "gam_userd.h"
 
+#include <cstddef>
+#include <cstring>
 #include <new>
 
 namespace gam
@@ -19,10 +24,23 @@ namespace gam
 namespace cp
 {
 
+namespace
+{
+
+// Return the GPFIFO circular-buffer entry mask for log2EntryCount.
+std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
+{
+    return (1U << log2EntryCount) - 1U;
+}
+
+} // namespace
+
 // =====================================================================================================================
 CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu)
     : m_pGmmu(pGmmu)
     , m_channels()
+    , m_submitOrder()
+    , m_submitOrderCount(0)
 {
 }
 
@@ -93,6 +111,10 @@ GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32
     // Decode the whole runlist before any channel changes, so a rejected runlist leaves every binding unchanged.
     bool          listed[kMaxChannelCount]             = {};
     std::uint64_t instBlockPhysAddrs[kMaxChannelCount] = {};
+    std::uint64_t userdPhysAddrs[kMaxChannelCount]     = {};
+    std::uint32_t userdApertures[kMaxChannelCount]     = {};
+    std::uint32_t submitOrder[kMaxChannelCount]        = {};
+    std::uint32_t submitOrderCount                     = 0;
     bool          tsgListed[kMaxTsgCount]              = {};
     std::uint32_t tsgRemaining                         = 0;
     for (std::uint32_t i = 0; i < entryCount; ++i)
@@ -137,10 +159,16 @@ GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32
                 return result;
             }
 
-            const std::uint64_t instPtrLo = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_2_INST_PTR, word2);
-            const std::uint64_t instPtrHi = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_3_INST_PTR, word3);
-            listed[id]                    = true;
-            instBlockPhysAddrs[id]        = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
+            const std::uint64_t instPtrLo  = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_2_INST_PTR, word2);
+            const std::uint64_t instPtrHi  = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_3_INST_PTR, word3);
+            const std::uint64_t userdPtrLo = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR, word0);
+            const std::uint64_t userdPtrHi = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_USERD_PTR, word1);
+            listed[id]                     = true;
+            instBlockPhysAddrs[id]         = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
+            userdPhysAddrs[id]             = (userdPtrHi << 32) | (userdPtrLo << GAM_RUNLIST_ENTRY_USERD_PTR_SHIFT);
+            userdApertures[id]             = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE, word0);
+            submitOrder[submitOrderCount]  = id;
+            ++submitOrderCount;
             --tsgRemaining;
         }
     }
@@ -157,11 +185,40 @@ GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32
     {
         if (listed[channelId])
         {
-            m_channels[channelId].bind(instBlockPhysAddrs[channelId]);
+            m_channels[channelId].bind(
+                instBlockPhysAddrs[channelId], userdPhysAddrs[channelId], userdApertures[channelId]);
         }
         else
         {
             m_channels[channelId].unbind();
+        }
+    }
+
+    m_submitOrderCount = submitOrderCount;
+    for (std::uint32_t i = 0; i < submitOrderCount; ++i)
+    {
+        m_submitOrder[i] = submitOrder[i];
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::servicePendingInSubmitOrder()
+{
+    GAMresult result = GAM_SUCCESS;
+
+    for (std::uint32_t i = 0; i < m_submitOrderCount; ++i)
+    {
+        const std::uint32_t channelId = m_submitOrder[i];
+        if (m_channels[channelId].isPending())
+        {
+            result = serviceChannel(channelId);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to service pending channels, result=%d", result);
+                return result;
+            }
         }
     }
 
@@ -173,6 +230,85 @@ void CmdProcessor::notifyChannelPending(std::uint32_t channelId)
 {
     GAM_ASSERT(channelId < kMaxChannelCount);
     m_channels[channelId].setPending();
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::serviceChannel(std::uint32_t channelId)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(channelId < kMaxChannelCount);
+
+    Channel& channel = m_channels[channelId];
+    if (!channel.isBound())
+    {
+        return result;
+    }
+
+    if (channel.isFaulted())
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to service channel, result=%d", result);
+        return result;
+    }
+
+    ChannelHostState state = {};
+    result                 = loadChannelHostState(channel, &state);
+    if (result != GAM_SUCCESS)
+    {
+        channel.setFaulted();
+        GAM_LOG_ERROR("failed to service channel, result=%d", result);
+        return result;
+    }
+
+    const std::uint32_t entryMask = gpfifoEntryMask(state.log2EntryCount);
+    if ((state.gpfifoGet > entryMask) || (state.gpfifoPut > entryMask))
+    {
+        channel.setFaulted();
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to service channel, result=%d", result);
+        return result;
+    }
+
+    const std::uint64_t gpfifoBytes = static_cast<std::uint64_t>(1U << state.log2EntryCount) * kGpfifoEntrySize;
+    if ((state.gpfifoBase > kHostVirtualAddressMask) ||
+        (gpfifoBytes > ((kHostVirtualAddressMask + 1U) - state.gpfifoBase)))
+    {
+        channel.setFaulted();
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to service channel, result=%d", result);
+        return result;
+    }
+
+    while (state.gpfifoGet != state.gpfifoPut)
+    {
+        result = processGpfifoEntry(channelId, &state);
+        if (result != GAM_SUCCESS)
+        {
+            // Keep gpfifoGet at the failing entry. Side effects of earlier methods remain.
+            const GAMresult saveResult = saveChannelHostState(channel, state);
+            channel.setFaulted();
+            if (saveResult != GAM_SUCCESS)
+            {
+                result = saveResult;
+            }
+            GAM_LOG_ERROR("failed to service channel, result=%d", result);
+            return result;
+        }
+
+        state.gpfifoGet = (state.gpfifoGet + 1U) & entryMask;
+    }
+
+    result = saveChannelHostState(channel, state);
+    if (result != GAM_SUCCESS)
+    {
+        channel.setFaulted();
+        GAM_LOG_ERROR("failed to service channel, result=%d", result);
+        return result;
+    }
+
+    channel.clearPending();
+    return result;
 }
 
 // =====================================================================================================================
@@ -225,6 +361,513 @@ void CmdProcessor::reset()
     {
         channel.reset();
     }
+    m_submitOrderCount = 0;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::readChannelWord(std::uint32_t channelId, std::uint64_t virtAddr, std::uint32_t* pValue) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pValue != nullptr);
+
+    std::uint64_t physAddr = 0;
+    result                 = translate(channelId, virtAddr, &physAddr);
+    if (result != GAM_SUCCESS)
+    {
+        return result;
+    }
+
+    result = m_pGmmu->getDeviceMemory()->read(physAddr, pValue, sizeof(*pValue));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read channel word, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::writeChannelBytes(std::uint32_t channelId,
+                                          std::uint64_t virtAddr,
+                                          const void*   pSrc,
+                                          std::size_t   size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pSrc != nullptr);
+    GAM_ASSERT(size > 0U);
+
+    std::uint64_t physAddr = 0;
+    result                 = translate(channelId, virtAddr, &physAddr);
+    if (result != GAM_SUCCESS)
+    {
+        return result;
+    }
+
+    result = m_pGmmu->getDeviceMemory()->write(physAddr, pSrc, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write channel bytes, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHostState* pState) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pState != nullptr);
+    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+
+    if ((channel.getUserdAperture() != GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY) ||
+        (!isUserdAligned(channel.getUserdPhysAddr())))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    const std::uint64_t memSize = m_pGmmu->getDeviceMemory()->getSize();
+    if ((channel.getUserdPhysAddr() > memSize) || (kUserdSize > (memSize - channel.getUserdPhysAddr())))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    const std::uint64_t inst         = channel.getInstanceBlockPhysAddr();
+    std::uint32_t       gpfifoBaseLo = 0;
+    std::uint32_t       gpfifoBaseHi = 0;
+    std::uint32_t       gpfifoGet    = 0;
+    std::uint32_t       semAddrHi    = 0;
+    std::uint32_t       semAddrLo    = 0;
+    std::uint32_t       semPayloadLo = 0;
+    std::uint32_t       semPayloadHi = 0;
+    std::uint32_t       gpfifoPut    = 0;
+
+    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semAddrHi, sizeof(semAddrHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semAddrLo, sizeof(semAddrLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result =
+        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semPayloadLo, sizeof(semPayloadLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result =
+        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semPayloadHi, sizeof(semPayloadHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->read(
+        channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    pState->gpfifoBase = (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_GPFIFO_BASE_HI_ADDR, gpfifoBaseHi)) << 32) |
+                         (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_GPFIFO_BASE_LO_ADDR, gpfifoBaseLo)) << 3);
+    pState->log2EntryCount = GAM_FIELD_GET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi);
+    pState->gpfifoGet      = gpfifoGet;
+    pState->gpfifoPut      = gpfifoPut;
+    pState->semaphoreVirtAddr =
+        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_SEMAPHORE_ADDRESS_HI_OFFSET, semAddrHi)) << 32) |
+        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, semAddrLo)) << 2);
+    pState->semaphorePayload =
+        (static_cast<std::uint64_t>(semPayloadHi) << 32) | static_cast<std::uint64_t>(semPayloadLo);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const ChannelHostState& state)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+
+    const std::uint64_t inst         = channel.getInstanceBlockPhysAddr();
+    const std::uint32_t gpfifoGet    = state.gpfifoGet;
+    const std::uint32_t gpfifoPut    = state.gpfifoPut;
+    std::uint32_t       semAddrLo    = 0;
+    std::uint32_t       semAddrHi    = 0;
+    const std::uint32_t semPayloadLo = static_cast<std::uint32_t>(state.semaphorePayload);
+    const std::uint32_t semPayloadHi = static_cast<std::uint32_t>(state.semaphorePayload >> 32);
+
+    semAddrLo = GAM_FIELD_SET(
+        GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, 0U, static_cast<std::uint32_t>(state.semaphoreVirtAddr >> 2));
+    semAddrHi = GAM_FIELD_SET(
+        GAM_INST_SEMAPHORE_ADDRESS_HI_OFFSET, 0U, static_cast<std::uint32_t>(state.semaphoreVirtAddr >> 32));
+
+    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semAddrLo, sizeof(semAddrLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semAddrHi, sizeof(semAddrHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+    result =
+        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semPayloadLo, sizeof(semPayloadLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+    result =
+        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semPayloadHi, sizeof(semPayloadHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+    result = m_pGmmu->getDeviceMemory()->write(
+        channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::processGpfifoEntry(std::uint32_t channelId, ChannelHostState* pState)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pState != nullptr);
+
+    const std::uint64_t entryVirtAddr =
+        pState->gpfifoBase + (static_cast<std::uint64_t>(pState->gpfifoGet) * kGpfifoEntrySize);
+    std::uint32_t word0 = 0;
+    std::uint32_t word1 = 0;
+    result              = readChannelWord(channelId, entryVirtAddr, &word0);
+    if (result != GAM_SUCCESS)
+    {
+        return result;
+    }
+    result = readChannelWord(channelId, entryVirtAddr + sizeof(std::uint32_t), &word1);
+    if (result != GAM_SUCCESS)
+    {
+        return result;
+    }
+
+    const std::uint32_t length = GAM_FIELD_GET(GAM_GPFIFO_ENTRY_WORD_1_LENGTH, word1);
+    if (length == 0U)
+    {
+        const std::uint32_t opcode = GAM_FIELD_GET(GAM_GPFIFO_ENTRY_WORD_1_OPCODE, word1);
+        if (opcode != GAM_GPFIFO_ENTRY_WORD_1_OPCODE_NOP)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to process GPFIFO entry, result=%d", result);
+            return result;
+        }
+        return result;
+    }
+
+    const std::uint64_t pbVirtAddr =
+        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_GPFIFO_ENTRY_WORD_1_GET_HI, word1)) << 32) |
+        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_GPFIFO_ENTRY_WORD_0_GET, word0)) << 2);
+    const std::uint64_t pbBytes = static_cast<std::uint64_t>(length) * kPushbufferWordSize;
+    if ((pbVirtAddr > kHostVirtualAddressMask) || (pbBytes > ((kHostVirtualAddressMask + 1U) - pbVirtAddr)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to process GPFIFO entry, result=%d", result);
+        return result;
+    }
+
+    result = processPushbufferSegment(channelId, pState, pbVirtAddr, length);
+    if (result != GAM_SUCCESS)
+    {
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
+                                                 ChannelHostState* pState,
+                                                 std::uint64_t     pbVirtAddr,
+                                                 std::uint32_t     lengthDwords)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pState != nullptr);
+
+    Channel&              channel = m_channels[channelId];
+    PushbufferDecodeState pbState = channel.getPushbufferDecodeState();
+
+    for (std::uint32_t index = 0; index < lengthDwords; ++index)
+    {
+        const std::uint64_t wordVirtAddr = pbVirtAddr + (static_cast<std::uint64_t>(index) * kPushbufferWordSize);
+        std::uint32_t       word         = 0;
+        result                           = readChannelWord(channelId, wordVirtAddr, &word);
+        if (result != GAM_SUCCESS)
+        {
+            channel.setPushbufferDecodeState(pbState);
+            return result;
+        }
+
+        if (!pbState.active)
+        {
+            if (word == GAM_PUSHBUFFER_NOP)
+            {
+                continue;
+            }
+
+            const std::uint32_t secOp   = GAM_FIELD_GET(GAM_PUSHBUFFER_SEC_OP, word);
+            const std::uint32_t address = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_ADDRESS, word);
+            const std::uint32_t count   = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_COUNT, word);
+
+            if (secOp == GAM_PUSHBUFFER_SEC_OP_END_SEGMENT)
+            {
+                break;
+            }
+
+            if (secOp == GAM_PUSHBUFFER_SEC_OP_IMMEDIATE)
+            {
+                const std::uint32_t data = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
+                result                   = executeMethod(channelId, pState, address << 2, data);
+                if (result != GAM_SUCCESS)
+                {
+                    channel.setPushbufferDecodeState(pbState);
+                    return result;
+                }
+                continue;
+            }
+
+            if ((secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENTING) || (secOp == GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING) ||
+                (secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE))
+            {
+                if ((secOp != GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING) && (count > 0U) &&
+                    ((address + (count - 1U)) > 0xFFFU))
+                {
+                    result = GAM_ERROR_INVALID_VALUE;
+                    GAM_LOG_ERROR("failed to process push-buffer segment, result=%d", result);
+                    channel.setPushbufferDecodeState(pbState);
+                    return result;
+                }
+
+                if (count == 0U)
+                {
+                    continue;
+                }
+
+                pbState.active          = true;
+                pbState.secOp           = secOp;
+                pbState.methodDwordAddr = address;
+                pbState.remainingCount  = count;
+                continue;
+            }
+
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to process push-buffer segment, result=%d", result);
+            channel.setPushbufferDecodeState(pbState);
+            return result;
+        }
+
+        result = executeMethod(channelId, pState, pbState.methodDwordAddr << 2, word);
+        if (result != GAM_SUCCESS)
+        {
+            channel.setPushbufferDecodeState(pbState);
+            return result;
+        }
+
+        --pbState.remainingCount;
+        if (pbState.secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENTING)
+        {
+            pbState.methodDwordAddr = (pbState.methodDwordAddr + 1U) & 0xFFFU;
+        }
+        else if (pbState.secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE)
+        {
+            // The second and later methods reuse the first address plus one.
+            pbState.methodDwordAddr = (pbState.methodDwordAddr + 1U) & 0xFFFU;
+            // Freeze at that address for any further words by not incrementing again: after the first bump, keep it.
+            // remainingCount after first data word is originalCount-1; only bump once.
+            if (pbState.remainingCount > 0U)
+            {
+                // Subsequent words must not increment again. Encode this by switching to NON_INCREMENTING semantics
+                // while keeping the bumped address.
+                pbState.secOp = GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING;
+            }
+        }
+
+        if (pbState.remainingCount == 0U)
+        {
+            pbState.active = false;
+        }
+    }
+
+    channel.setPushbufferDecodeState(pbState);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
+                                      ChannelHostState* pState,
+                                      std::uint32_t     methodByteAddr,
+                                      std::uint32_t     data)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pState != nullptr);
+
+    if (methodByteAddr >= GAM_HOST_METHOD_RANGE)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute method, result=%d", result);
+        return result;
+    }
+
+    switch (methodByteAddr)
+    {
+    case GAM_HOST_METHOD_NOP:
+    case GAM_HOST_METHOD_WFI:
+        return result;
+
+    case GAM_HOST_METHOD_SEM_ADDR_LO:
+        pState->semaphoreVirtAddr = ((pState->semaphoreVirtAddr >> 32) << 32) |
+                                    (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEM_ADDR_LO_OFFSET, data)) << 2);
+        return result;
+
+    case GAM_HOST_METHOD_SEM_ADDR_HI:
+        pState->semaphoreVirtAddr =
+            (pState->semaphoreVirtAddr & 0xFFFFFFFFULL) |
+            (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEM_ADDR_HI_OFFSET, data)) << 32);
+        return result;
+
+    case GAM_HOST_METHOD_SEM_PAYLOAD_LO:
+        pState->semaphorePayload = (pState->semaphorePayload & ~0xFFFFFFFFULL) | static_cast<std::uint64_t>(data);
+        return result;
+
+    case GAM_HOST_METHOD_SEM_PAYLOAD_HI:
+        pState->semaphorePayload =
+            (pState->semaphorePayload & 0xFFFFFFFFULL) | (static_cast<std::uint64_t>(data) << 32);
+        return result;
+
+    case GAM_HOST_METHOD_SEM_EXECUTE:
+        return executeSemaphoreRelease(channelId, pState, data);
+
+    default:
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute method, result=%d", result);
+        return result;
+    }
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pState != nullptr);
+
+    const std::uint32_t operation   = GAM_FIELD_GET(GAM_HOST_SEM_EXECUTE_OPERATION, data);
+    const std::uint32_t payloadSize = GAM_FIELD_GET(GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE, data);
+    const std::uint32_t timestamp   = GAM_FIELD_GET(GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP, data);
+
+    if ((operation != GAM_HOST_SEM_EXECUTE_OPERATION_RELEASE) ||
+        (timestamp != GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP_DIS))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+        return result;
+    }
+
+    if (payloadSize == GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_32BIT)
+    {
+        if ((pState->semaphoreVirtAddr & 0x3ULL) != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+            return result;
+        }
+
+        const std::uint32_t payloadLo = static_cast<std::uint32_t>(pState->semaphorePayload);
+        result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payloadLo, sizeof(payloadLo));
+        if (result != GAM_SUCCESS)
+        {
+            return result;
+        }
+        return result;
+    }
+
+    if (payloadSize == GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_64BIT)
+    {
+        if ((pState->semaphoreVirtAddr & 0x7ULL) != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+            return result;
+        }
+
+        const std::uint64_t payload = pState->semaphorePayload;
+        result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payload, sizeof(payload));
+        if (result != GAM_SUCCESS)
+        {
+            return result;
+        }
+        return result;
+    }
+
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+    return result;
 }
 
 } // namespace cp

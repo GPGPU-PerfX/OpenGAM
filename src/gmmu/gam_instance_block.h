@@ -13,12 +13,19 @@
  * notation of the register definitions, and are read with the `gam_field.h` helpers. This header is internal and is not
  * installed.
  *
- * The page directory base uses the hardware instance-block layout: it sits at word 128 (byte offset 0x200), after the
- * first 128 double words that hold the channel host state. The word offsets and field positions below follow the
- * hardware instance-block layout; only the four-level page-table format that `USE_VER2_PT_FORMAT` selects is defined by
- * OpenGAM.
+ * The page directory base sits at word 128 (byte offset 0x200), after the first 128 double words that hold the channel
+ * host state used for GPFIFO fetch. The word offsets and field positions below follow the hardware instance-block
+ * layout; only the four-level page-table format that `USE_VER2_PT_FORMAT` selects is defined by OpenGAM.
  *
- *     0x000 .. 0x1FF  reserved and ignored (channel host state)
+ *     0x000  GAM_INST_GPFIFO_PUT                 cached GPFIFO put index
+ *     0x014  GAM_INST_GPFIFO_GET                 GPFIFO get index
+ *     0x038  GAM_INST_SEMAPHORE_ADDRESS_HI       semaphore VA bits 39:32
+ *     0x03C  GAM_INST_SEMAPHORE_ADDRESS_LO       semaphore VA bits 31:2
+ *     0x040  GAM_INST_SEMAPHORE_PAYLOAD_LO       semaphore payload bits 31:0
+ *     0x048  GAM_INST_GPFIFO_BASE_LO             GPFIFO VA bits 31:3
+ *     0x04C  GAM_INST_GPFIFO_BASE_HI             GPFIFO VA bits 39:32, LOG2_ENTRY_COUNT 20:16
+ *     0x09C  GAM_INST_SEMAPHORE_PAYLOAD_HI       semaphore payload bits 63:32
+ *     other bytes in 0x000 .. 0x1FF              reserved and ignored
  *     0x200  GAM_INST_PAGE_DIRECTORY_BASE_LO  APERTURE 1:0, USE_VER2_PT_FORMAT 10:10, ADDR 31:12
  *     0x204  GAM_INST_PAGE_DIRECTORY_BASE_HI  ADDR 31:0 (page directory bits 63:32)
  *     0x208 .. 0xFFF  reserved and ignored
@@ -32,9 +39,8 @@
  * bits (bits 4 and 5), and the big-page-size bit (bit 11) are reserved and ignored: OpenGAM models no cache
  * volatility, faults, or big pages.
  *
- * @todo Model the channel host state (bytes 0x000 to 0x1FF), the virtual address limit (words 130 and 131, which
- * the hardware deprecated), the engine context pointers, the volatile, fault-replay, and big-page fields, and the
- * subcontext page directory bases (valid bits at bytes 0x298 and 0x29C, entries from byte 0x2A0) when those
+ * @todo Model the remaining channel host-state words in 0x000 to 0x1FF, the virtual address limit, the engine context
+ * pointers, the volatile, fault-replay, and big-page fields, and the subcontext page directory bases when those
  * capabilities are modeled. Align the page-table walk with the hardware page-table layout.
  */
 
@@ -48,6 +54,45 @@
 #include <opengam.h>
 
 #include <cstdint>
+
+/** Byte offset of the cached GPFIFO put index in the instance block. */
+#define GAM_INST_GPFIFO_PUT 0x00000000U
+
+/** Byte offset of the GPFIFO get index in the instance block. */
+#define GAM_INST_GPFIFO_GET 0x00000014U
+
+/** Byte offset of the high word of the semaphore virtual address in the instance block. */
+#define GAM_INST_SEMAPHORE_ADDRESS_HI 0x00000038U
+
+/** Bits 39:32 of the semaphore virtual address. */
+#define GAM_INST_SEMAPHORE_ADDRESS_HI_OFFSET 7 : 0
+
+/** Byte offset of the low word of the semaphore virtual address in the instance block. */
+#define GAM_INST_SEMAPHORE_ADDRESS_LO 0x0000003CU
+
+/** Bits 31:2 of the semaphore virtual address. */
+#define GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET 31 : 2
+
+/** Byte offset of the low word of the semaphore payload in the instance block. */
+#define GAM_INST_SEMAPHORE_PAYLOAD_LO 0x00000040U
+
+/** Byte offset of the low word of the GPFIFO base in the instance block. */
+#define GAM_INST_GPFIFO_BASE_LO 0x00000048U
+
+/** Bits 31:3 of the GPFIFO virtual address. The GPFIFO is 8-byte aligned. */
+#define GAM_INST_GPFIFO_BASE_LO_ADDR 31 : 3
+
+/** Byte offset of the high word of the GPFIFO base in the instance block. */
+#define GAM_INST_GPFIFO_BASE_HI 0x0000004CU
+
+/** Bits 39:32 of the GPFIFO virtual address. */
+#define GAM_INST_GPFIFO_BASE_HI_ADDR 7 : 0
+
+/** Log2 of the number of GPFIFO entries in the circular buffer. */
+#define GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT 20 : 16
+
+/** Byte offset of the high word of the semaphore payload in the instance block. */
+#define GAM_INST_SEMAPHORE_PAYLOAD_HI 0x0000009CU
 
 /** Byte offset of the low word of the page directory base in an instance block: word 128. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO 0x00000200U

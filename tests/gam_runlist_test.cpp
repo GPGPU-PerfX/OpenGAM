@@ -165,7 +165,7 @@ TEST_F(GamRunlistTest, BaseLowWordEncodesA4KiBAlignedAddressShiftedBy12)
     std::uint32_t       words[kTestRunlistEntryWordCount] = {};
     GamTestRunlist::makeTsgEntry(0, 1, words);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, words), GAM_SUCCESS);
-    GamTestRunlist::makeChannelEntry(5, instBlock, words);
+    GamTestRunlist::makeChannelEntry(5, instBlock, 0, words);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, words), GAM_SUCCESS);
 
     // Use a runlist page other than page 0 so that PTR is not 0.
@@ -173,7 +173,7 @@ TEST_F(GamRunlistTest, BaseLowWordEncodesA4KiBAlignedAddressShiftedBy12)
     ASSERT_NE(runlist, 0U);
     GamTestRunlist::makeTsgEntry(0, 1, words);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, runlist, 0, words), GAM_SUCCESS);
-    GamTestRunlist::makeChannelEntry(6, instBlock, words);
+    GamTestRunlist::makeChannelEntry(6, instBlock, 0, words);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, runlist, 1, words), GAM_SUCCESS);
 
     // Bits 11:2 are not part of PTR; they are dropped, so the base stays 4 KiB aligned.
@@ -255,7 +255,7 @@ TEST_F(GamRunlistTest, FailedSubmitsLeaveBindingsAndSubmitRegisterAndStagedBaseU
 
     // A runlist with a channel entry outside a TSG.
     std::uint32_t words[kTestRunlistEntryWordCount] = {};
-    GamTestRunlist::makeChannelEntry(8, inst, words);
+    GamTestRunlist::makeChannelEntry(8, inst, 0, words);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, words), GAM_SUCCESS);
     EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(1, 0)),
               GAM_ERROR_INVALID_VALUE);
@@ -312,15 +312,19 @@ TEST_F(GamRunlistTest, DoorbellMarksAChannelPendingEvenWhenUnbound)
     EXPECT_TRUE(getChannel(10)->isPending());
 }
 
-TEST_F(GamRunlistTest, PendingSurvivesSubmits)
+TEST_F(GamRunlistTest, SubmitServicesPendingEmptyWorkAndPendingSurvivesUnbind)
 {
     const std::uint64_t inst = allocatePage();
     ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
     submitChannel(2, inst);
-    EXPECT_TRUE(getChannel(2)->isPending());
+    // Empty GPFIFO work is serviced during submit, so pending clears.
+    EXPECT_FALSE(getChannel(2)->isPending());
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 3), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(3)->isPending());
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(0, 0)), GAM_SUCCESS);
     EXPECT_FALSE(getChannel(2)->isBound());
-    EXPECT_TRUE(getChannel(2)->isPending());
+    EXPECT_TRUE(getChannel(3)->isPending());
 }
 
 TEST_F(GamRunlistTest, InvalidDoorbellsChangeNothing)
@@ -348,8 +352,10 @@ TEST_F(GamRunlistTest, ResetClearsRegistersBindingsAndPending)
 {
     const std::uint64_t inst = allocatePage();
     submitChannel(1, inst);
-    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
     ASSERT_NE(readRegister(GAM_REG_RUNLIST_SUBMIT), 0U);
+    // An unbound doorbell leaves pending set for reset to clear.
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(4)->isPending());
 
     ASSERT_EQ(gamGpuReset(m_gpu), GAM_SUCCESS);
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT_BASE_LO), 0U);
@@ -357,7 +363,7 @@ TEST_F(GamRunlistTest, ResetClearsRegistersBindingsAndPending)
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT), 0U);
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT_INFO), 0U);
     EXPECT_FALSE(getChannel(1)->isBound());
-    EXPECT_FALSE(getChannel(1)->isPending());
+    EXPECT_FALSE(getChannel(4)->isPending());
 }
 
 TEST_F(GamRunlistTest, ChannelTranslatesThroughItsInstanceBlock)
