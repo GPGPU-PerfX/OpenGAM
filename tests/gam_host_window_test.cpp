@@ -85,9 +85,12 @@ protected:
         const std::uint32_t words[2] = {
             GamTestInstanceBlock::makePageDirectoryBaseLo(pageDirectoryBase,
                                                           GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
-                                                          GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL),
+                                                          GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE),
             GamTestInstanceBlock::makePageDirectoryBaseHi(pageDirectoryBase)};
-        ASSERT_EQ(m_pDeviceMemory->write(instBlockPhysAddr, words, sizeof(words)), GAM_SUCCESS);
+        static_assert(GAM_INST_PAGE_DIRECTORY_BASE_HI == GAM_INST_PAGE_DIRECTORY_BASE_LO + sizeof(std::uint32_t),
+                      "the page directory base words are adjacent");
+        ASSERT_EQ(m_pDeviceMemory->write(instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_LO, words, sizeof(words)),
+                  GAM_SUCCESS);
     }
 
     GAMresult bindVirtual(std::uint64_t instBlockPhysAddr)
@@ -337,16 +340,29 @@ TEST_F(GamHostWindowTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommi
     // The instance block names a page-directory aperture other than device memory.
     ASSERT_EQ(GamTestInstanceBlock::writeWords(m_gpu,
                                                badInstBlock,
-                                               GamTestInstanceBlock::makePageDirectoryBaseLo(root, 3U, 0U),
+                                               GamTestInstanceBlock::makePageDirectoryBaseLo(root, 3U, 1U),
                                                GamTestInstanceBlock::makePageDirectoryBaseHi(root)),
               GAM_SUCCESS);
     EXPECT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, badInstBlock), GAM_ERROR_INVALID_VALUE);
     expectCommittedBindingUnchanged("page directory aperture");
 
-    // The instance block names a page-table format other than the four-level format.
+    // The page directory base is in the first two words of the instance block, where the hardware layout has host
+    // state, and the words at byte 0x200 are zero.
+    const std::uint32_t oldLayoutWords[2] = {
+        GamTestInstanceBlock::makePageDirectoryBaseLo(root,
+                                                      GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
+                                                      GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE),
+        GamTestInstanceBlock::makePageDirectoryBaseHi(root)};
+    const std::uint32_t zeroWords[2] = {0U, 0U};
+    ASSERT_EQ(GamTestInstanceBlock::writeWords(m_gpu, badInstBlock, zeroWords[0], zeroWords[1]), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, badInstBlock, oldLayoutWords, sizeof(oldLayoutWords)), GAM_SUCCESS);
+    EXPECT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, badInstBlock), GAM_ERROR_INVALID_VALUE);
+    expectCommittedBindingUnchanged("page directory base in the first words");
+
+    // The instance block does not set USE_VER2_PT_FORMAT.
     ASSERT_EQ(GamTestInstanceBlock::writeWords(m_gpu,
                                                badInstBlock,
-                                               GamTestInstanceBlock::makePageDirectoryBaseLo(root, 0U, 1U),
+                                               GamTestInstanceBlock::makePageDirectoryBaseLo(root, 0U, 0U),
                                                GamTestInstanceBlock::makePageDirectoryBaseHi(root)),
               GAM_SUCCESS);
     EXPECT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, badInstBlock), GAM_ERROR_INVALID_VALUE);

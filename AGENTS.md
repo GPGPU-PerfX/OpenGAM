@@ -69,7 +69,8 @@ This file is the working guide for changes in this repository:
   - `walkFromPageDirectoryBase` walks from a given page directory base without the
     TLB. `translateFromPageDirectoryBase` looks up the TLB first and walks on a miss.
     The host window and channels use that translate path.
-  - `gam_instance_block.h` defines the 4 KiB instance-block format and
+  - `gam_instance_block.h` defines the 4 KiB instance-block format (the hardware
+    layout, with the page directory base at byte 0x200) and
     `gam_page_table.h` the page-table format. Both are internal and are not
     installed. `readInstanceBlockPageDirectoryBase` reads and checks the page
     directory base of an instance block; the BUS bank and the command processor
@@ -495,11 +496,18 @@ The workflow:
   - A physical-mode commit always succeeds and does not read the instance block. Physical
     mode is the reset state; it is not a second physical access path.
   - A virtual-mode commit reads the 4 KiB, 4 KiB aligned instance block from device
-    memory. Its word at offset 0 holds the page directory aperture (1:0, only 0), the
-    page-table format (2:2, only 0), and page directory bits 31:12; its word at offset 4
-    holds page directory bits 63:32. Other bytes are ignored.
-  - A rejected aperture or format, or an instance block or page directory that does not
-    lie entirely in device memory, fails the commit with `GAM_ERROR_INVALID_VALUE`.
+    memory. The instance block uses the hardware layout: its page directory base is at
+    word 128. The word at byte 0x200 holds the page directory aperture (1:0, only 0 =
+    device memory), `USE_VER2_PT_FORMAT` (10:10, must be 1), and page directory bits
+    31:12; the word at byte 0x204 holds page directory bits 63:32. `USE_VER2_PT_FORMAT`
+    selects OpenGAM's own four-level, 48-bit format of 4 KiB pages. All other bytes are
+    reserved and ignored, including the channel host state in bytes 0x000 to 0x1FF, the
+    volatile bit (2), the fault-replay bits (4 and 5), the big-page-size bit (11), and the
+    subcontext page directory bases from byte 0x298. An all-zero instance block does not
+    set `USE_VER2_PT_FORMAT`, so it is rejected.
+  - A rejected aperture, an instance block without `USE_VER2_PT_FORMAT`, or an instance
+    block or page directory that does not lie entirely in device memory, fails the commit
+    with `GAM_ERROR_INVALID_VALUE`.
     `BIND_HI` and the committed binding do not change; the staged `BIND_LO` keeps its
     value.
   - A successful virtual-mode commit copies the page directory base. A later change to

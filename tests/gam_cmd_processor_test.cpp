@@ -21,6 +21,7 @@
 #include "gam_settings.h"
 
 #include <cstdint>
+#include <cstring>
 
 #include <gtest/gtest.h>
 
@@ -84,8 +85,9 @@ protected:
         std::uint32_t lo = 0;
         lo               = GAM_FIELD_SET(
             GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, lo, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY);
-        lo = GAM_FIELD_SET(
-            GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT, lo, GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL);
+        lo                     = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT,
+                           lo,
+                           GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE);
         lo                     = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_ADDR,
                            lo,
                            static_cast<std::uint32_t>(pageDirectoryBase >> gam::gmmu::kInstanceBlockShift));
@@ -312,8 +314,15 @@ TEST_F(GamCmdProcessorTest, SubmitDoesNotReadInstanceBlocksAndTranslateDoes)
     const std::uint64_t emptyInst = allocatePage();
     writeChannel(1, 4, emptyInst);
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+
+    // A page directory base that names an aperture other than device memory is rejected at translate.
     std::uint32_t lo = 0;
-    lo               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, lo, 1U);
+    lo               = GAM_FIELD_SET(
+        GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, lo, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT);
+    lo = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT,
+                       lo,
+                       GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE);
     ASSERT_EQ(m_pDeviceMemory->write(emptyInst + GAM_INST_PAGE_DIRECTORY_BASE_LO, &lo, sizeof(lo)), GAM_SUCCESS);
     EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
 }
@@ -347,6 +356,43 @@ TEST_F(GamCmdProcessorTest, TranslateWalksThePageDirectoryOfTheBoundInstanceBloc
     writeInstanceBlock(instA, rootB);
     ASSERT_EQ(m_pCmdProcessor->translate(1, virtAddr, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leafB);
+}
+
+TEST_F(GamCmdProcessorTest, TranslateReadsTheHardwareInstanceBlockLayoutOnly)
+{
+    const std::uint64_t virtAddr = 0x4000U;
+    const std::uint64_t leaf     = allocatePage();
+    const std::uint64_t root     = createMappedPageDirectory(virtAddr, leaf);
+    const std::uint64_t inst     = allocatePage();
+    writeTsg(0, 0, 1);
+    writeChannel(1, 3, inst);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+
+    // A page directory base written at the first two words of the instance block is not read.
+    std::uint32_t lo = 0;
+    lo               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT,
+                       lo,
+                       GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE);
+    lo               = GAM_FIELD_SET(
+        GAM_INST_PAGE_DIRECTORY_BASE_LO_ADDR, lo, static_cast<std::uint32_t>(root >> gam::gmmu::kInstanceBlockShift));
+    const std::uint32_t hi = 0;
+    ASSERT_EQ(m_pDeviceMemory->write(inst, &lo, sizeof(lo)), GAM_SUCCESS);
+    ASSERT_EQ(m_pDeviceMemory->write(inst + sizeof(lo), &hi, sizeof(hi)), GAM_SUCCESS);
+    std::uint64_t physAddr = 0x5A5AU;
+    EXPECT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(physAddr, 0x5A5AU);
+
+    // The same words at word 128 are read, even when the other bytes of the instance block are not zero.
+    std::uint8_t fill[gam::gmmu::kInstanceBlockSize];
+    std::memset(fill, 0xFF, sizeof(fill));
+    ASSERT_EQ(m_pDeviceMemory->write(inst, fill, GAM_INST_PAGE_DIRECTORY_BASE_LO), GAM_SUCCESS);
+    writeInstanceBlock(inst, root);
+    ASSERT_EQ(m_pDeviceMemory->write(inst + GAM_INST_PAGE_DIRECTORY_BASE_HI + sizeof(hi),
+                                     fill,
+                                     gam::gmmu::kInstanceBlockSize - GAM_INST_PAGE_DIRECTORY_BASE_HI - sizeof(hi)),
+              GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr + 0x10U, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, leaf + 0x10U);
 }
 
 TEST_F(GamCmdProcessorTest, TranslateFailsForAnUnboundChannelAndAnOutOfRangeVa)

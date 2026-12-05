@@ -84,21 +84,25 @@
  *
  * Committing ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL binds the window to the 4 KiB instance block at physical
  * address `(BIND_HI.PTR << 32) | (BIND_LO.PTR << 12)` in device memory. The instance block is 4 KiB aligned, and
- * software fills it with ::gamGpuWritePhysicalMemory. Its first two 32-bit words give the page directory base:
+ * software fills it with ::gamGpuWritePhysicalMemory. The instance block uses the hardware layout. Its first 128
+ * double words (bytes 0x000 through 0x1FF) are reserved for channel host state and are ignored. The page directory base
+ * is in the two 32-bit words at word 128 (byte 0x200):
  *
- *     Byte 0x00, bits 1:0   : page directory aperture. 0 is device memory; other values are rejected.
- *     Byte 0x00, bit  2     : page-table format. 0 is the OpenGAM four-level format of 4 KiB pages with 8-byte
- *                             entries; 1 is rejected.
- *     Byte 0x00, bits 31:12 : bits 31:12 of the page directory physical address.
- *     Byte 0x04, bits 31:0  : bits 63:32 of the page directory physical address.
+ *     Byte 0x200, bits 1:0   : page directory aperture. 0 is device memory; 1, 2, and 3 are rejected.
+ *     Byte 0x200, bit  10    : `USE_VER2_PT_FORMAT`. It must be 1; 0 is rejected. OpenGAM models this format with its
+ *                              own four-level layout of 4 KiB pages with 8-byte entries.
+ *     Byte 0x200, bits 31:12 : bits 31:12 of the page directory physical address.
+ *     Byte 0x204, bits 31:0  : bits 63:32 of the page directory physical address.
  *
- * Other bits and bytes of the instance block are reserved and ignored. The commit fails with
- * ::GAM_ERROR_INVALID_VALUE when ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY, when the instance block or the 4 KiB page directory does
- * not lie entirely in device memory, or when the instance block names an aperture or a format that is rejected. A
- * failed commit changes neither ::GAM_REG_BUS_HOST_WINDOW_BIND_HI nor the committed binding; the staged low word keeps
- * its value. A successful commit copies the page directory address, so a later change to the instance block takes
- * effect only at the next successful commit. Page-table entries are read on every window access.
+ * Other bits and bytes of the instance block are reserved and ignored. That includes the hardware volatile bit (byte
+ * 0x200, bit 2), the fault-replay bits (bits 4 and 5), the big-page-size bit (bit 11), and the subcontext page
+ * directory bases from byte 0x298. The commit fails with ::GAM_ERROR_INVALID_VALUE when
+ * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY, when the
+ * instance block or the 4 KiB page directory does not lie entirely in device memory, or when the instance block names
+ * a rejected aperture or does not set `USE_VER2_PT_FORMAT`. A failed commit changes neither
+ * ::GAM_REG_BUS_HOST_WINDOW_BIND_HI nor the committed binding; the staged low word keeps its value. A successful commit
+ * copies the page directory address, so a later change to the instance block takes effect only at the next successful
+ * commit. Page-table entries are read on every window access.
  *
  * @todo Publish the instance-block and page-table formats in an installed header, and accept system memory apertures,
  * when those capabilities are modeled.

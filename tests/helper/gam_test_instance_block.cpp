@@ -19,12 +19,12 @@ namespace helper
 // =====================================================================================================================
 std::uint32_t GamTestInstanceBlock::makePageDirectoryBaseLo(std::uint64_t pageDirectoryBase,
                                                             std::uint32_t aperture,
-                                                            std::uint32_t ptFormat)
+                                                            std::uint32_t usesVer2PtFormat)
 {
     std::uint32_t value = 0;
     value               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, value, aperture);
-    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT, value, ptFormat);
-    value = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_ADDR,
+    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT, value, usesVer2PtFormat);
+    value               = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_ADDR,
                           value,
                           static_cast<std::uint32_t>(pageDirectoryBase >> gam::gmmu::kInstanceBlockShift));
     return value;
@@ -44,7 +44,7 @@ std::uint32_t GamTestInstanceBlock::makeBindLo(std::uint32_t mode,
     std::uint32_t value = 0;
     value               = GAM_FIELD_SET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE, value, mode);
     value               = GAM_FIELD_SET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE, value, aperture);
-    value = GAM_FIELD_SET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR,
+    value               = GAM_FIELD_SET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR,
                           value,
                           static_cast<std::uint32_t>(instBlockPhysAddr >> gam::gmmu::kInstanceBlockShift));
     return value;
@@ -92,7 +92,7 @@ GAMresult GamTestInstanceBlock::write(GAMgpu gpu, std::uint64_t instBlockPhysAdd
                         instBlockPhysAddr,
                         makePageDirectoryBaseLo(pageDirectoryBase,
                                                 GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
-                                                GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL),
+                                                GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE),
                         makePageDirectoryBaseHi(pageDirectoryBase));
     if (result != GAM_SUCCESS)
     {
