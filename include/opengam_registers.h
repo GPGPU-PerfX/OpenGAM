@@ -86,10 +86,9 @@
  * address `(BIND_HI.PTR << 32) | (BIND_LO.PTR << 12)` in device memory. The instance block is 4 KiB aligned, and
  * software fills it with ::gamGpuWritePhysicalMemory. The instance block uses the hardware layout. Its first 128
  * double words (bytes 0x000 through 0x1FF) are reserved for channel host state and are ignored. The page directory base
- * is in the two 32-bit words at word 128 (byte 0x200), as in the hardware `NV_RAMIN_PAGE_DIR_BASE` field:
+ * is in the two 32-bit words at word 128 (byte 0x200):
  *
- *     Byte 0x200, bits 1:0   : page directory aperture (the hardware `TARGET` field). 0 is device memory; 1, 2, and 3
- *                              are rejected.
+ *     Byte 0x200, bits 1:0   : page directory aperture. 0 is device memory; 1, 2, and 3 are rejected.
  *     Byte 0x200, bit  10    : `USE_VER2_PT_FORMAT`. It must be 1; 0 is rejected. OpenGAM models this format with its
  *                              own four-level layout of 4 KiB pages with 8-byte entries.
  *     Byte 0x200, bits 31:12 : bits 31:12 of the page directory physical address.
