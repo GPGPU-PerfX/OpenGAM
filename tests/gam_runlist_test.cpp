@@ -391,7 +391,7 @@ TEST_F(GamRunlistTest, BadInstanceBlockIsAcceptedBySubmitAndRejectedByTranslate)
     ASSERT_EQ(GamTestInstanceBlock::writeWords(m_gpu,
                                                inst,
                                                GamTestInstanceBlock::makePageDirectoryBaseLo(
-                                                   0, 1U, GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL),
+                                                   0, 1U, GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE),
                                                0U),
               GAM_SUCCESS);
     submitChannel(5, inst);

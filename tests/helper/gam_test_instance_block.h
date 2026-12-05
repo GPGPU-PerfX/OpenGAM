@@ -7,8 +7,9 @@
  * @file gam_test_instance_block.h
  * @brief Test-only helpers that write instance blocks and bind the host window through the public C ABI.
  *
- * `GamTestInstanceBlock` writes the page directory base words of an instance block with ::gamGpuWritePhysicalMemory,
- * encoded with the internal format in `gam_instance_block.h`, and commits host window bindings with
+ * `GamTestInstanceBlock` writes the page directory base words (at bytes 0x200 and 0x204) of an instance block with
+ * ::gamGpuWritePhysicalMemory, encoded with the internal format in `gam_instance_block.h`, and commits host window
+ * bindings with
  * ::gamGpuWriteRegister in the documented low-then-high order. This type is linked only into `gamUnittests`.
  */
 
@@ -27,11 +28,11 @@ namespace helper
 class GamTestInstanceBlock
 {
 public:
-    // Return the GAM_INST_PAGE_DIRECTORY_BASE_LO word for pageDirectoryBase with the given aperture and page-table
-    // format.
+    // Return the GAM_INST_PAGE_DIRECTORY_BASE_LO word for pageDirectoryBase with the given aperture and
+    // USE_VER2_PT_FORMAT value.
     static std::uint32_t makePageDirectoryBaseLo(std::uint64_t pageDirectoryBase,
                                                  std::uint32_t aperture,
-                                                 std::uint32_t ptFormat);
+                                                 std::uint32_t usesVer2PtFormat);
 
     // Return the GAM_INST_PAGE_DIRECTORY_BASE_HI word for pageDirectoryBase.
     static std::uint32_t makePageDirectoryBaseHi(std::uint64_t pageDirectoryBase);
@@ -49,8 +50,8 @@ public:
                                 std::uint32_t pageDirectoryBaseLo,
                                 std::uint32_t pageDirectoryBaseHi);
 
-    // Write a valid device-memory, four-level page directory base pageDirectoryBase to the instance block at
-    // instBlockPhysAddr on gpu.
+    // Write a valid device-memory page directory base pageDirectoryBase, with USE_VER2_PT_FORMAT set, to the instance
+    // block at instBlockPhysAddr on gpu.
     static GAMresult write(GAMgpu gpu, std::uint64_t instBlockPhysAddr, std::uint64_t pageDirectoryBase);
 
     // Commit a virtual-mode host window binding of gpu to the device-memory instance block at instBlockPhysAddr.

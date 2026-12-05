@@ -64,8 +64,8 @@ GAMresult readInstanceBlockPageDirectoryBase(const memory::DeviceMemory* pDevice
 
     if ((GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, pageDirectoryBaseLo) !=
          GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY) ||
-        (GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT, pageDirectoryBaseLo) !=
-         GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL))
+        (GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT, pageDirectoryBaseLo) !=
+         GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);

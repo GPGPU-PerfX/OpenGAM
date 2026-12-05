@@ -9,16 +9,33 @@
  *
  * An instance block is a 4 KiB, 4 KiB aligned structure in device memory that describes one virtual address space.
  * Software writes it with the device-memory write interface. The host window bind registers point at one instance
- * block, and each channel entry of a submitted runlist points at one. Fields use the same byte offset and `high:low`
- * notation as registers, and are read with the `gam_field.h` helpers. This header is internal and is not installed.
+ * block, and each channel entry of a submitted runlist points at one. Fields use the byte offset and `high:low`
+ * notation of the register definitions, and are read with the `gam_field.h` helpers. This header is internal and is not
+ * installed.
  *
- *     0x00  GAM_INST_PAGE_DIRECTORY_BASE_LO  APERTURE 1:0, PT_FORMAT 2:2, ADDR 31:12 (page directory bits 31:12)
- *     0x04  GAM_INST_PAGE_DIRECTORY_BASE_HI  ADDR 31:0 (page directory bits 63:32)
- *     0x08 .. 0xFFF                    reserved and ignored
+ * The page directory base uses the hardware instance-block layout: it sits at word 128 (byte offset 0x200), after the
+ * first 128 double words that hold the channel host state (RAMFC). The word offsets and field positions below are those
+ * of `NV_RAMIN_PAGE_DIR_BASE_*` in the public GPU instance-block manuals; only the four-level page-table format that
+ * `USE_VER2_PT_FORMAT` selects is defined by OpenGAM.
  *
- * Bits 11:3 of GAM_INST_PAGE_DIRECTORY_BASE_LO are reserved and ignored.
+ *     0x000 .. 0x1FF  reserved and ignored (channel host state, RAMFC)
+ *     0x200  GAM_INST_PAGE_DIRECTORY_BASE_LO  APERTURE 1:0, USE_VER2_PT_FORMAT 10:10, ADDR 31:12
+ *     0x204  GAM_INST_PAGE_DIRECTORY_BASE_HI  ADDR 31:0 (page directory bits 63:32)
+ *     0x208 .. 0xFFF  reserved and ignored
  *
- * @todo Define the virtual address limit, big-page, and fault-replay fields when those capabilities are modeled.
+ * APERTURE is the hardware `TARGET` field. 0 is device memory, which is the only accepted aperture. The hardware values
+ * 1 (invalid, which unbinds the instance block), 2, and 3 (system memory) are rejected. USE_VER2_PT_FORMAT must be 1:
+ * the hardware accepts only this page-table format, and OpenGAM models it with its own four-level, 48-bit virtual
+ * address layout of 4 KiB pages with 8-byte entries, not with the hardware page-table layout.
+ *
+ * Bits 3 and 9:6 of GAM_INST_PAGE_DIRECTORY_BASE_LO are not defined. The hardware `VOL` field (bit 2), the
+ * `FAULT_REPLAY_TEX` and `FAULT_REPLAY_GCC` fields (bits 4 and 5), and the `BIG_PAGE_SIZE` field (bit 11) are reserved
+ * and ignored: OpenGAM models no cache volatility, faults, or big pages.
+ *
+ * @todo Model the channel host state (RAMFC, bytes 0x000 to 0x1FF), the virtual address limit (words 130 and 131, which
+ * the hardware deprecated), the engine context pointers, the volatile, fault-replay, and big-page fields, and the
+ * subcontext page directory bases (valid bits at bytes 0x298 and 0x29C, entries from byte 0x2A0) when those
+ * capabilities are modeled. Align the page-table walk with the hardware page-table layout.
  */
 
 #ifndef OPENGAM_GMMU_GAM_INSTANCE_BLOCK_H
@@ -32,26 +49,43 @@
 
 #include <cstdint>
 
-/** Byte offset of the low word of the page directory base in an instance block. */
-#define GAM_INST_PAGE_DIRECTORY_BASE_LO 0x00000000U
+/** Byte offset of the low word of the page directory base in an instance block: word 128, `NV_RAMIN_PAGE_DIR_BASE_LO`.
+ */
+#define GAM_INST_PAGE_DIRECTORY_BASE_LO 0x00000200U
 
-/** Aperture that holds the page directory. */
+/** Aperture that holds the page directory. This is the hardware `TARGET` field. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE 1 : 0
 
 /** The page directory is in device memory. This is the only accepted aperture. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY 0U
 
-/** Page-table format walked from the page directory. */
-#define GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT 2 : 2
+/** Hardware value that unbinds the instance block. It is rejected. */
+#define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_INVALID 1U
 
-/** The OpenGAM four-level format of 4 KiB pages with 8-byte entries. This is the only accepted format. */
-#define GAM_INST_PAGE_DIRECTORY_BASE_LO_PT_FORMAT_FOUR_LEVEL 0U
+/** Hardware value for coherent system memory. It is rejected. */
+#define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+
+/** Hardware value for non-coherent system memory. It is rejected. */
+#define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
+
+/**
+ * Page-table format walked from the page directory. This is the hardware `USE_VER2_PT_FORMAT` field. Only 1 is
+ * accepted. OpenGAM models that format with its own four-level layout of 4 KiB pages with 8-byte entries.
+ */
+#define GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT 10 : 10
+
+/** The old page-table format, which the hardware no longer accepts. It is rejected. */
+#define GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_FALSE 0U
+
+/** The page-table format that OpenGAM models. This is the only accepted format. */
+#define GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE 1U
 
 /** Bits 31:12 of the page directory physical address. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_ADDR 31 : 12
 
-/** Byte offset of the high word of the page directory base in an instance block. */
-#define GAM_INST_PAGE_DIRECTORY_BASE_HI 0x00000004U
+/** Byte offset of the high word of the page directory base in an instance block: word 129, `NV_RAMIN_PAGE_DIR_BASE_HI`.
+ */
+#define GAM_INST_PAGE_DIRECTORY_BASE_HI 0x00000204U
 
 /** Bits 63:32 of the page directory physical address. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_HI_ADDR 31 : 0
@@ -69,6 +103,8 @@ inline constexpr int kInstanceBlockShift = 12;
 
 static_assert(kInstanceBlockSize == (1ULL << kInstanceBlockShift), "kInstanceBlockSize must match kInstanceBlockShift");
 static_assert(kPageShift == kInstanceBlockShift, "the page directory address uses the instance-block address shift");
+static_assert(GAM_INST_PAGE_DIRECTORY_BASE_HI + sizeof(std::uint32_t) <= kInstanceBlockSize,
+              "the page directory base words must lie inside the instance block");
 
 // Return the page directory physical address held by the GAM_INST_PAGE_DIRECTORY_BASE_LO and _HI words.
 inline std::uint64_t getInstanceBlockPageDirectoryBase(std::uint32_t pageDirectoryBaseLo,
@@ -81,8 +117,8 @@ inline std::uint64_t getInstanceBlockPageDirectoryBase(std::uint32_t pageDirecto
 
 // Read the page directory base words of the instance block at instBlockPhysAddr in pDeviceMemory, check them, and write
 // the page directory physical address to *pPageDirectoryBase. Return GAM_ERROR_INVALID_VALUE when the instance block or
-// its 4 KiB page directory does not lie entirely in device memory, or when the instance block names an aperture or a
-// page-table format that is rejected.
+// its 4 KiB page directory does not lie entirely in device memory, or when the instance block names an aperture other
+// than device memory or does not set USE_VER2_PT_FORMAT.
 GAMresult readInstanceBlockPageDirectoryBase(const memory::DeviceMemory* pDeviceMemory,
                                              std::uint64_t               instBlockPhysAddr,
                                              std::uint64_t*              pPageDirectoryBase);
