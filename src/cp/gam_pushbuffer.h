@@ -107,19 +107,19 @@
 #define GAM_HOST_METHOD_SET_REFERENCE 0x00000050U
 
 /** Host method: set semaphore address bits 31:2. */
-#define GAM_HOST_METHOD_SEM_ADDR_LO 0x0000005CU
+#define GAM_HOST_METHOD_SEMA_ADDR_LO 0x0000005CU
 
 /** Host method: set semaphore address bits 39:32. */
-#define GAM_HOST_METHOD_SEM_ADDR_HI 0x00000060U
+#define GAM_HOST_METHOD_SEMA_ADDR_HI 0x00000060U
 
 /** Host method: set semaphore payload bits 31:0. */
-#define GAM_HOST_METHOD_SEM_PAYLOAD_LO 0x00000064U
+#define GAM_HOST_METHOD_SEMA_PAYLOAD_LO 0x00000064U
 
 /** Host method: set semaphore payload bits 63:32. */
-#define GAM_HOST_METHOD_SEM_PAYLOAD_HI 0x00000068U
+#define GAM_HOST_METHOD_SEMA_PAYLOAD_HI 0x00000068U
 
 /** Host method: execute a semaphore operation. */
-#define GAM_HOST_METHOD_SEM_EXECUTE 0x0000006CU
+#define GAM_HOST_METHOD_SEMA_EXECUTE 0x0000006CU
 
 /** Host method: wait for idle. Treated as NOP while engines are not modeled. */
 #define GAM_HOST_METHOD_WFI 0x00000078U
@@ -130,53 +130,53 @@
 /** Host method: clear faulted. Rejected. */
 #define GAM_HOST_METHOD_CLEAR_FAULTED 0x00000084U
 
-/** SEM_ADDR_LO: bits 31:2 of the semaphore virtual address. */
-#define GAM_HOST_SEM_ADDR_LO_OFFSET 31 : 2
+/** SEMA_ADDR_LO: bits 31:2 of the semaphore virtual address. */
+#define GAM_HOST_SEMA_ADDR_LO_OFFSET 31 : 2
 
-/** SEM_ADDR_HI: bits 39:32 of the semaphore virtual address. */
-#define GAM_HOST_SEM_ADDR_HI_OFFSET 7 : 0
+/** SEMA_ADDR_HI: bits 39:32 of the semaphore virtual address. */
+#define GAM_HOST_SEMA_ADDR_HI_OFFSET 7 : 0
 
-/** SEM_EXECUTE: operation. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION 2 : 0
+/** SEMA_EXECUTE: operation. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION 2 : 0
 
-/** SEM_EXECUTE operation: acquire equal. Rejected. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION_ACQUIRE 0U
+/** SEMA_EXECUTE operation: acquire equal. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE 0U
 
-/** SEM_EXECUTE operation: release. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION_RELEASE 1U
+/** SEMA_EXECUTE operation: release. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE 1U
 
-/** SEM_EXECUTE operation: acquire strict greater-or-equal. Rejected. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION_ACQ_STRICT_GEQ 2U
+/** SEMA_EXECUTE operation: acquire strict greater-or-equal. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQ_STRICT_GEQ 2U
 
-/** SEM_EXECUTE operation: acquire circular greater-or-equal. Rejected. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION_ACQ_CIRC_GEQ 3U
+/** SEMA_EXECUTE operation: acquire circular greater-or-equal. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQ_CIRC_GEQ 3U
 
-/** SEM_EXECUTE operation: acquire AND. Rejected. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION_ACQ_AND 4U
+/** SEMA_EXECUTE operation: acquire AND. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQ_AND 4U
 
-/** SEM_EXECUTE operation: acquire NOR. Rejected. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION_ACQ_NOR 5U
+/** SEMA_EXECUTE operation: acquire NOR. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQ_NOR 5U
 
-/** SEM_EXECUTE operation: reduction. Rejected. */
-#define GAM_HOST_SEM_EXECUTE_OPERATION_REDUCTION 6U
+/** SEMA_EXECUTE operation: reduction. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_REDUCTION 6U
 
-/** SEM_EXECUTE: release wait-for-idle. Both values are accepted. */
-#define GAM_HOST_SEM_EXECUTE_RELEASE_WFI 20 : 20
+/** SEMA_EXECUTE: release wait-for-idle. Both values are accepted. */
+#define GAM_HOST_SEMA_EXECUTE_RELEASE_WFI 20 : 20
 
-/** SEM_EXECUTE: payload size. */
-#define GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE 24 : 24
+/** SEMA_EXECUTE: payload size. */
+#define GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE 24 : 24
 
-/** SEM_EXECUTE payload size: 32-bit. */
-#define GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_32BIT 0U
+/** SEMA_EXECUTE payload size: 32-bit. */
+#define GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT 0U
 
-/** SEM_EXECUTE payload size: 64-bit. */
-#define GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_64BIT 1U
+/** SEMA_EXECUTE payload size: 64-bit. */
+#define GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT 1U
 
-/** SEM_EXECUTE: release timestamp. Must be disabled. */
-#define GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP 25 : 25
+/** SEMA_EXECUTE: release timestamp. Must be disabled. */
+#define GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP 25 : 25
 
-/** SEM_EXECUTE release timestamp: disabled. */
-#define GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP_DIS 0U
+/** SEMA_EXECUTE release timestamp: disabled. */
+#define GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DIS 0U
 
 namespace gam
 {

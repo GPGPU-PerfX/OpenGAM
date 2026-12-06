@@ -130,7 +130,7 @@ private:
                             std::uint32_t     methodByteAddr,
                             std::uint32_t     data);
 
-    // Execute a semaphore release for channelId using *pState and the SEM_EXECUTE data word.
+    // Execute a semaphore release for channelId using *pState and the SEMA_EXECUTE data word.
     GAMresult executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data);
 
     // GMMU used to read instance blocks and runlists and to translate virtual addresses.

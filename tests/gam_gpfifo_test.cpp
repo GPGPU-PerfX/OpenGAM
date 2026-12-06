@@ -98,11 +98,12 @@ std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwor
 std::uint32_t makeSemExecuteRelease(bool payload64)
 {
     std::uint32_t data = 0;
-    data               = GAM_FIELD_SET(GAM_HOST_SEM_EXECUTE_OPERATION, data, GAM_HOST_SEM_EXECUTE_OPERATION_RELEASE);
-    data               = GAM_FIELD_SET(GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE,
-                         data,
-                         payload64 ? GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_64BIT : GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_32BIT);
-    data = GAM_FIELD_SET(GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP, data, GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP_DIS);
+    data               = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, data, GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE);
+    data =
+        GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE,
+                      data,
+                      payload64 ? GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT : GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
+    data = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP, data, GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DIS);
     return data;
 }
 
@@ -258,7 +259,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease32WritesPayloadAndAdvancesGet)
 
     const std::uint32_t              payload = 0xA5A5A5A5U;
     const std::vector<std::uint32_t> pbWords = {
-        makeIncrHeader(GAM_HOST_METHOD_SEM_ADDR_LO, 5),
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
         static_cast<std::uint32_t>(kSemaphoreVirtBase),
         static_cast<std::uint32_t>(kSemaphoreVirtBase >> 32),
         payload,
@@ -284,7 +285,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease64RequiresEightByteAlignment)
 {
     setupChannel(2, 2);
     const std::vector<std::uint32_t> pbWords = {
-        makeIncrHeader(GAM_HOST_METHOD_SEM_ADDR_LO, 5),
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
         static_cast<std::uint32_t>(kSemaphoreVirtBase + 4), // 4-byte aligned only
         0U,
         0x11111111U,
@@ -305,7 +306,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease64WritesEightBytes)
     setupChannel(3, 2);
     const std::uint64_t              payload = 0x1122334455667788ULL;
     const std::vector<std::uint32_t> pbWords = {
-        makeIncrHeader(GAM_HOST_METHOD_SEM_ADDR_LO, 5),
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
         static_cast<std::uint32_t>(kSemaphoreVirtBase),
         0U,
         static_cast<std::uint32_t>(payload),
@@ -326,8 +327,8 @@ TEST_F(GamGpfifoTest, RejectsAcquireAndEngineMethods)
 {
     setupChannel(4, 2);
     const std::vector<std::uint32_t> pbWords = {
-        makeNonIncrHeader(GAM_HOST_METHOD_SEM_EXECUTE, 1),
-        GAM_FIELD_SET(GAM_HOST_SEM_EXECUTE_OPERATION, 0U, GAM_HOST_SEM_EXECUTE_OPERATION_ACQUIRE),
+        makeNonIncrHeader(GAM_HOST_METHOD_SEMA_EXECUTE, 1),
+        GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, 0U, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
@@ -431,7 +432,7 @@ TEST_F(GamGpfifoTest, SubmitServicesAlreadyPendingWork)
     // Put work and doorbell again.
     const std::uint32_t              payload = 0xCAFEBABEU;
     const std::vector<std::uint32_t> pbWords = {
-        makeIncrHeader(GAM_HOST_METHOD_SEM_ADDR_LO, 5),
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
         static_cast<std::uint32_t>(kSemaphoreVirtBase),
         0U,
         payload,
@@ -478,7 +479,7 @@ TEST_F(GamGpfifoTest, ImmediateNopAndWfi)
     const std::vector<std::uint32_t> pbWords = {
         makeImmedHeader(GAM_HOST_METHOD_NOP, 0),
         makeImmedHeader(GAM_HOST_METHOD_WFI, 0),
-        makeOneIncrHeader(GAM_HOST_METHOD_SEM_PAYLOAD_LO, 1),
+        makeOneIncrHeader(GAM_HOST_METHOD_SEMA_PAYLOAD_LO, 1),
         0x55AA55AAU,
     };
     writePushbuffer(pbWords);

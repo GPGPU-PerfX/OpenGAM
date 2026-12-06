@@ -793,23 +793,24 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
     case GAM_HOST_METHOD_NOP:
     case GAM_HOST_METHOD_WFI:
         return result;
-    case GAM_HOST_METHOD_SEM_ADDR_LO:
-        pState->semaphoreVirtAddr = ((pState->semaphoreVirtAddr >> 32) << 32) |
-                                    (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEM_ADDR_LO_OFFSET, data)) << 2);
+    case GAM_HOST_METHOD_SEMA_ADDR_LO:
+        pState->semaphoreVirtAddr =
+            ((pState->semaphoreVirtAddr >> 32) << 32) |
+            (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEMA_ADDR_LO_OFFSET, data)) << 2);
         return result;
-    case GAM_HOST_METHOD_SEM_ADDR_HI:
+    case GAM_HOST_METHOD_SEMA_ADDR_HI:
         pState->semaphoreVirtAddr =
             (pState->semaphoreVirtAddr & 0xFFFFFFFFULL) |
-            (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEM_ADDR_HI_OFFSET, data)) << 32);
+            (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEMA_ADDR_HI_OFFSET, data)) << 32);
         return result;
-    case GAM_HOST_METHOD_SEM_PAYLOAD_LO:
+    case GAM_HOST_METHOD_SEMA_PAYLOAD_LO:
         pState->semaphorePayload = (pState->semaphorePayload & ~0xFFFFFFFFULL) | static_cast<std::uint64_t>(data);
         return result;
-    case GAM_HOST_METHOD_SEM_PAYLOAD_HI:
+    case GAM_HOST_METHOD_SEMA_PAYLOAD_HI:
         pState->semaphorePayload =
             (pState->semaphorePayload & 0xFFFFFFFFULL) | (static_cast<std::uint64_t>(data) << 32);
         return result;
-    case GAM_HOST_METHOD_SEM_EXECUTE:
+    case GAM_HOST_METHOD_SEMA_EXECUTE:
         return executeSemaphoreRelease(channelId, pState, data);
     default:
         result = GAM_ERROR_INVALID_VALUE;
@@ -825,19 +826,19 @@ GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, Channel
 
     GAM_ASSERT(pState != nullptr);
 
-    const std::uint32_t operation   = GAM_FIELD_GET(GAM_HOST_SEM_EXECUTE_OPERATION, data);
-    const std::uint32_t payloadSize = GAM_FIELD_GET(GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE, data);
-    const std::uint32_t timestamp   = GAM_FIELD_GET(GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP, data);
+    const std::uint32_t operation   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_OPERATION, data);
+    const std::uint32_t payloadSize = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, data);
+    const std::uint32_t timestamp   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP, data);
 
-    if ((operation != GAM_HOST_SEM_EXECUTE_OPERATION_RELEASE) ||
-        (timestamp != GAM_HOST_SEM_EXECUTE_RELEASE_TIMESTAMP_DIS))
+    if ((operation != GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE) ||
+        (timestamp != GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DIS))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
         return result;
     }
 
-    if (payloadSize == GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_32BIT)
+    if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
     {
         if ((pState->semaphoreVirtAddr & 0x3ULL) != 0U)
         {
@@ -855,7 +856,7 @@ GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, Channel
         return result;
     }
 
-    if (payloadSize == GAM_HOST_SEM_EXECUTE_PAYLOAD_SIZE_64BIT)
+    if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
     {
         if ((pState->semaphoreVirtAddr & 0x7ULL) != 0U)
         {
