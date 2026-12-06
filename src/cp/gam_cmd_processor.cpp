@@ -855,8 +855,7 @@ GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, Channel
         }
         return result;
     }
-
-    if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
+    else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
     {
         if ((pState->semaphoreVirtAddr & 0x7ULL) != 0U)
         {
@@ -873,10 +872,12 @@ GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, Channel
         }
         return result;
     }
-
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
-    return result;
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+        return result;
+    }
 }
 
 } // namespace cp
