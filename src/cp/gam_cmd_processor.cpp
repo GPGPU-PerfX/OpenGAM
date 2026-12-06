@@ -456,30 +456,35 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
+
     result =
         m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
     if (result != GAM_SUCCESS)
@@ -487,6 +492,7 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
+
     result =
         m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
     if (result != GAM_SUCCESS)
@@ -494,6 +500,7 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->read(
         channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
     if (result != GAM_SUCCESS)
@@ -541,24 +548,28 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
+
     result =
         m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
     if (result != GAM_SUCCESS)
@@ -566,6 +577,7 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
+
     result =
         m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
     if (result != GAM_SUCCESS)
@@ -573,6 +585,7 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
+
     result = m_pGmmu->getDeviceMemory()->write(
         channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
     if (result != GAM_SUCCESS)
