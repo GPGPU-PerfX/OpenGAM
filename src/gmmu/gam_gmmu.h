@@ -58,6 +58,9 @@ public:
     // Return the non-owning device memory this GMMU walks, or null when this GMMU has none.
     const memory::DeviceMemory* getDeviceMemory() const;
 
+    // Non-const overload for writers that update device memory through the GMMU's device-memory pointer.
+    memory::DeviceMemory* getDeviceMemory();
+
     // Translate virtAddr from the given page directory, using the TLB on a hit and walking on a miss, and write the
     // physical address to *pPhysAddr. A walk that meets a clear valid bit or a table entry outside device memory
     // returns GAM_ERROR_NOT_MAPPED.

@@ -33,9 +33,12 @@ public:
     // Write the words of a TSG header for tsgId with tsgLength channel entries to pWords[0 .. 3].
     static void makeTsgEntry(std::uint32_t tsgId, std::uint32_t tsgLength, std::uint32_t* pWords);
 
-    // Write the words of a device-memory channel entry for channelId and the instance block at instBlockPhysAddr to
-    // pWords[0 .. 3].
-    static void makeChannelEntry(std::uint32_t channelId, std::uint64_t instBlockPhysAddr, std::uint32_t* pWords);
+    // Write the words of a device-memory channel entry for channelId, the instance block at instBlockPhysAddr, and the
+    // USERD block at userdPhysAddr to pWords[0 .. 3].
+    static void makeChannelEntry(std::uint32_t  channelId,
+                                 std::uint64_t  instBlockPhysAddr,
+                                 std::uint64_t  userdPhysAddr,
+                                 std::uint32_t* pWords);
 
     // Write the entry pWords[0 .. 3] at index of the runlist at runlistPhysAddr on gpu.
     static GAMresult writeEntry(GAMgpu               gpu,
@@ -56,12 +59,14 @@ public:
     static GAMresult submit(GAMgpu gpu, std::uint64_t runlistPhysAddr, std::uint32_t length);
 
     // Write a runlist at runlistPhysAddr on gpu that puts each channel pChannelIds[i] bound to the instance block
-    // pInstBlockPhysAddrs[i] into its own one-channel TSG with TSG ID i, and submit it.
+    // pInstBlockPhysAddrs[i] and USERD pUserdPhysAddrs[i] into its own one-channel TSG with TSG ID i, and submit it.
+    // When pUserdPhysAddrs is null, each USERD is placed at physical address 0.
     static GAMresult submitChannels(GAMgpu               gpu,
                                     std::uint64_t        runlistPhysAddr,
                                     const std::uint32_t* pChannelIds,
                                     const std::uint64_t* pInstBlockPhysAddrs,
-                                    std::uint32_t        channelCount);
+                                    std::uint32_t        channelCount,
+                                    const std::uint64_t* pUserdPhysAddrs = nullptr);
 
     // Ring the doorbell of channelId on gpu.
     static GAMresult ringDoorbell(GAMgpu gpu, std::uint32_t channelId);

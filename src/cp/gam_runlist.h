@@ -27,10 +27,10 @@
  *     0x08  GAM_RUNLIST_ENTRY_WORD_2  ID 11:0 (TSG ID)
  *     0x0C  GAM_RUNLIST_ENTRY_WORD_3  reserved
  *
- * The run-queue selector, USERD, and timeslice fields are not interpreted yet and are ignored. Bits without a field
- * are reserved and ignored.
+ * The run-queue selector and timeslice fields are reserved and ignored. The USERD aperture and pointer are stored on
+ * bind and checked when the channel is serviced. Bits without a field are reserved and ignored.
  *
- * @todo Read the USERD fields when channels fetch GPFIFO entries, and the timeslice fields when channels are scheduled.
+ * @todo Honor the timeslice fields when channels are scheduled.
  */
 
 #ifndef OPENGAM_CP_GAM_RUNLIST_H
@@ -56,11 +56,26 @@
 /** The instance block is in device memory. This is the only accepted aperture. */
 #define GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY 0U
 
+/** Channel entry: aperture that holds the USERD block. */
+#define GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE 7 : 6
+
+/** The USERD block is in device memory. This is the only accepted aperture. */
+#define GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY 0U
+
+/** Channel entry: bits 31:8 of the USERD physical address. */
+#define GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR 31 : 8
+
 /** Byte offset of word 1 of a runlist entry. */
 #define GAM_RUNLIST_ENTRY_WORD_1 0x00000004U
 
+/** Channel entry: bits 63:32 of the USERD physical address. */
+#define GAM_RUNLIST_ENTRY_WORD_1_USERD_PTR 31 : 0
+
 /** TSG header: number of channel entries that follow and form the TSG. */
 #define GAM_RUNLIST_ENTRY_WORD_1_TSG_LENGTH 7 : 0
+
+/** Shift applied to USERD_PTR bits 31:8 when forming the USERD physical address. */
+#define GAM_RUNLIST_ENTRY_USERD_PTR_SHIFT 8
 
 /** Byte offset of word 2 of a runlist entry. */
 #define GAM_RUNLIST_ENTRY_WORD_2 0x00000008U

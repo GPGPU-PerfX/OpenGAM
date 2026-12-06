@@ -76,7 +76,7 @@ protected:
     void writeChannel(std::uint32_t index, std::uint32_t channelId, std::uint64_t instBlockPhysAddr)
     {
         std::uint32_t words[kTestRunlistEntryWordCount] = {};
-        GamTestRunlist::makeChannelEntry(channelId, instBlockPhysAddr, words);
+        GamTestRunlist::makeChannelEntry(channelId, instBlockPhysAddr, 0, words);
         writeEntry(index, words);
     }
 
@@ -263,7 +263,7 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
     // An instance block aperture other than device memory.
     std::uint32_t words[kTestRunlistEntryWordCount] = {};
     writeTsg(0, 1, 1);
-    GamTestRunlist::makeChannelEntry(10, otherInst, words);
+    GamTestRunlist::makeChannelEntry(10, otherInst, 0, words);
     words[0] = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, words[0], 2U);
     writeEntry(1, words);
     expectRejected("instance block aperture", 2);
@@ -284,7 +284,7 @@ TEST_F(GamCmdProcessorTest, IgnoredEntryFieldsDoNotAffectBinding)
     std::uint32_t       tsg[kTestRunlistEntryWordCount]  = {};
     std::uint32_t       chan[kTestRunlistEntryWordCount] = {};
     GamTestRunlist::makeTsgEntry(2, 1, tsg);
-    GamTestRunlist::makeChannelEntry(6, inst, chan);
+    GamTestRunlist::makeChannelEntry(6, inst, 0, chan);
 
     // Timeslice fields of the TSG header and the run-queue selector and USERD fields of the channel entry.
     tsg[0] |= 0xFF0F0000U;

@@ -1,0 +1,192 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file gam_pushbuffer.h
+ * @brief OpenGAM push-buffer method header and host-method addresses.
+ *
+ * A push-buffer segment is a contiguous run of 4-byte words. A word is either a method header, a method data word that
+ * follows a header, a control word, or the universal NOP 0. Method headers carry a secondary opcode in bits 31:29, a
+ * dword method address in bits 11:0, a subchannel in bits 15:13, and for counted headers a count in bits 28:16. Host
+ * methods are those whose byte address (dword address << 2) is less than 0x100; they ignore the subchannel. This header
+ * is internal and is not installed.
+ */
+
+#ifndef OPENGAM_CP_GAM_PUSHBUFFER_H
+#define OPENGAM_CP_GAM_PUSHBUFFER_H
+
+#include <cstdint>
+
+/** Size in bytes of one push-buffer word. */
+#define GAM_PUSHBUFFER_WORD_SIZE 4U
+
+/** Universal NOP push-buffer word. */
+#define GAM_PUSHBUFFER_NOP 0x00000000U
+
+/** Method dword address in a method header. */
+#define GAM_PUSHBUFFER_METHOD_ADDRESS 11 : 0
+
+/** Subchannel in a method header. Ignored for host methods. */
+#define GAM_PUSHBUFFER_METHOD_SUBCHANNEL 15 : 13
+
+/** Tertiary opcode used when the secondary opcode is 0. */
+#define GAM_PUSHBUFFER_TERTIARY_OP 17 : 16
+
+/** Method count, or immediate data for an immediate header. */
+#define GAM_PUSHBUFFER_METHOD_COUNT 28 : 16
+
+/** Immediate method data in an immediate header. Same bits as METHOD_COUNT. */
+#define GAM_PUSHBUFFER_IMMEDIATE_DATA 28 : 16
+
+/** Secondary opcode of a push-buffer instruction. */
+#define GAM_PUSHBUFFER_SECONDARY_OP 31 : 29
+
+/** Secondary opcode: tertiary group (subdevice-mask controls). */
+#define GAM_PUSHBUFFER_SECONDARY_OP_TERTIARY 0U
+
+/** Secondary opcode: incrementing method header. */
+#define GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING 1U
+
+/** Secondary opcode: non-incrementing method header. */
+#define GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING 3U
+
+/** Secondary opcode: immediate-data method header. */
+#define GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE 4U
+
+/** Secondary opcode: increment-once method header. */
+#define GAM_PUSHBUFFER_SECONDARY_OP_INCREMENT_ONCE 5U
+
+/** Secondary opcode: end of push-buffer segment. */
+#define GAM_PUSHBUFFER_SECONDARY_OP_END_SEGMENT 7U
+
+/** Host methods use a byte address strictly less than this value. */
+#define GAM_HOST_METHOD_RANGE 0x00000100U
+
+/** Host method: bind an engine object. Rejected until a copy engine is modeled. */
+#define GAM_HOST_METHOD_SET_OBJECT 0x00000000U
+
+/** Host method: illegal method. Always rejected. */
+#define GAM_HOST_METHOD_ILLEGAL 0x00000004U
+
+/** Host method: no operation. */
+#define GAM_HOST_METHOD_NOP 0x00000008U
+
+/** Host method: old semaphore address high. Rejected. */
+#define GAM_HOST_METHOD_SEMAPHORE_A 0x00000010U
+
+/** Host method: old semaphore address low. Rejected. */
+#define GAM_HOST_METHOD_SEMAPHORE_B 0x00000014U
+
+/** Host method: old semaphore payload. Rejected. */
+#define GAM_HOST_METHOD_SEMAPHORE_C 0x00000018U
+
+/** Host method: old semaphore execute. Rejected. */
+#define GAM_HOST_METHOD_SEMAPHORE_D 0x0000001CU
+
+/** Host method: non-stalling interrupt. Rejected. */
+#define GAM_HOST_METHOD_NON_STALL_INTERRUPT 0x00000020U
+
+/** Host method: framebuffer flush. Rejected. */
+#define GAM_HOST_METHOD_FB_FLUSH 0x00000024U
+
+/** Host method: memory operation word A. Rejected until MEM_OP is modeled. */
+#define GAM_HOST_METHOD_MEM_OP_A 0x00000028U
+
+/** Host method: memory operation word B. Rejected until MEM_OP is modeled. */
+#define GAM_HOST_METHOD_MEM_OP_B 0x0000002CU
+
+/** Host method: memory operation word C. Rejected until MEM_OP is modeled. */
+#define GAM_HOST_METHOD_MEM_OP_C 0x00000030U
+
+/** Host method: memory operation word D. Rejected until MEM_OP is modeled. */
+#define GAM_HOST_METHOD_MEM_OP_D 0x00000034U
+
+/** Host method: set reference. Rejected. */
+#define GAM_HOST_METHOD_SET_REFERENCE 0x00000050U
+
+/** Host method: set semaphore address bits 31:2. */
+#define GAM_HOST_METHOD_SEMA_ADDR_LO 0x0000005CU
+
+/** Host method: set semaphore address bits 39:32. */
+#define GAM_HOST_METHOD_SEMA_ADDR_HI 0x00000060U
+
+/** Host method: set semaphore payload bits 31:0. */
+#define GAM_HOST_METHOD_SEMA_PAYLOAD_LO 0x00000064U
+
+/** Host method: set semaphore payload bits 63:32. */
+#define GAM_HOST_METHOD_SEMA_PAYLOAD_HI 0x00000068U
+
+/** Host method: execute a semaphore operation. */
+#define GAM_HOST_METHOD_SEMA_EXECUTE 0x0000006CU
+
+/** Host method: wait for idle. Treated as NOP while engines are not modeled. */
+#define GAM_HOST_METHOD_WFI 0x00000078U
+
+/** Host method: yield. Rejected. */
+#define GAM_HOST_METHOD_YIELD 0x00000080U
+
+/** Host method: clear faulted. Rejected. */
+#define GAM_HOST_METHOD_CLEAR_FAULTED 0x00000084U
+
+/** SEMA_ADDR_LO: bits 31:2 of the semaphore virtual address. */
+#define GAM_HOST_SEMA_ADDR_LO_OFFSET 31 : 2
+
+/** SEMA_ADDR_HI: bits 39:32 of the semaphore virtual address. */
+#define GAM_HOST_SEMA_ADDR_HI_OFFSET 7 : 0
+
+/** SEMA_EXECUTE: operation. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION 2 : 0
+
+/** SEMA_EXECUTE operation: acquire equal. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE 0U
+
+/** SEMA_EXECUTE operation: release. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE 1U
+
+/** SEMA_EXECUTE operation: acquire strict greater-or-equal. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_STRICT_GEQ 2U
+
+/** SEMA_EXECUTE operation: acquire circular greater-or-equal. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRC_GEQ 3U
+
+/** SEMA_EXECUTE operation: acquire AND. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_AND 4U
+
+/** SEMA_EXECUTE operation: acquire NOR. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_NOR 5U
+
+/** SEMA_EXECUTE operation: reduction. Rejected. */
+#define GAM_HOST_SEMA_EXECUTE_OPERATION_REDUCTION 6U
+
+/** SEMA_EXECUTE: release wait-for-idle. Both values are accepted. */
+#define GAM_HOST_SEMA_EXECUTE_RELEASE_WFI 20 : 20
+
+/** SEMA_EXECUTE: payload size. */
+#define GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE 24 : 24
+
+/** SEMA_EXECUTE payload size: 32-bit. */
+#define GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT 0U
+
+/** SEMA_EXECUTE payload size: 64-bit. */
+#define GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT 1U
+
+/** SEMA_EXECUTE: release timestamp. Must be disabled. */
+#define GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP 25 : 25
+
+/** SEMA_EXECUTE release timestamp: disabled. */
+#define GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DISABLED 0U
+
+namespace gam
+{
+namespace cp
+{
+
+/** Size in bytes of one push-buffer word. */
+inline constexpr std::uint64_t kPushbufferWordSize = GAM_PUSHBUFFER_WORD_SIZE;
+
+} // namespace cp
+} // namespace gam
+
+#endif /* OPENGAM_CP_GAM_PUSHBUFFER_H */
