@@ -472,9 +472,9 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         return result;
     }
 
+    const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
     if (channel.getUserdAperture() == memory::Aperture::DeviceMemory)
     {
-        const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
         if ((channel.getUserdPhysAddr() > memSize) || (kUserdSize > (memSize - channel.getUserdPhysAddr())))
         {
             result = GAM_ERROR_INVALID_VALUE;
@@ -485,7 +485,6 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
 
     if (channel.getInstanceBlockAperture() == memory::Aperture::DeviceMemory)
     {
-        const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
         if ((channel.getInstanceBlockPhysAddr() > memSize) ||
             (gmmu::kInstanceBlockSize > (memSize - channel.getInstanceBlockPhysAddr())))
         {
