@@ -691,8 +691,7 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
             {
                 break;
             }
-
-            if (secOp == GAM_PUSHBUFFER_SEC_OP_IMMEDIATE)
+            else if (secOp == GAM_PUSHBUFFER_SEC_OP_IMMEDIATE)
             {
                 const std::uint32_t data = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
                 result                   = executeMethod(channelId, pState, address << 2, data);
@@ -703,9 +702,9 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
                 }
                 continue;
             }
-
-            if ((secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENTING) || (secOp == GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING) ||
-                (secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE))
+            else if ((secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENTING) ||
+                     (secOp == GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING) ||
+                     (secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE))
             {
                 if ((secOp != GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING) && (count > 0U) &&
                     ((address + (count - 1U)) > 0xFFFU))
@@ -727,11 +726,13 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
                 pbState.remainingCount  = count;
                 continue;
             }
-
-            result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to process push-buffer segment, result=%d", result);
-            channel.setPushbufferDecodeState(pbState);
-            return result;
+            else
+            {
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to process push-buffer segment, result=%d", result);
+                channel.setPushbufferDecodeState(pbState);
+                return result;
+            }
         }
 
         result = executeMethod(channelId, pState, pbState.methodDwordAddr << 2, word);
