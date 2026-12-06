@@ -8,6 +8,7 @@
 #include "gam_assert.h"
 #include "gam_log.h"
 
+#include <cstring>
 #include <new>
 
 namespace gam
@@ -15,11 +16,22 @@ namespace gam
 namespace memory
 {
 
+namespace
+{
+
+// PCIe memory requests must not cross a 4 KiB address boundary.
+constexpr std::uint64_t kSystemMemoryRequestBoundary = 4096U;
+
+} // namespace
+
 // =====================================================================================================================
 PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
     : m_pDeviceMemory(pDeviceMemory)
+    , m_systemMemoryInterface()
+    , m_systemMemoryConnected(false)
 {
     GAM_ASSERT(pDeviceMemory != nullptr);
+    std::memset(&m_systemMemoryInterface, 0, sizeof(m_systemMemoryInterface));
 }
 
 // =====================================================================================================================
@@ -99,7 +111,120 @@ void PhysicalMemory::resetDeviceMemory()
 // =====================================================================================================================
 void PhysicalMemory::setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface)
 {
-    m_systemMemory.setInterface(pInterface);
+    if (pInterface == nullptr)
+    {
+        std::memset(&m_systemMemoryInterface, 0, sizeof(m_systemMemoryInterface));
+        m_systemMemoryConnected = false;
+        return;
+    }
+
+    m_systemMemoryInterface = *pInterface;
+    m_systemMemoryConnected = true;
+}
+
+// =====================================================================================================================
+std::uint32_t PhysicalMemory::getSystemMemoryAccessFlags(Aperture aperture)
+{
+    GAM_ASSERT(isSystemMemoryAperture(aperture));
+    if (aperture == Aperture::SystemMemoryNoncoherent)
+    {
+        return GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT;
+    }
+
+    return 0U;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::readSystemMemory(std::uint64_t busAddr, void* pDst, std::size_t size, Aperture aperture) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pDst != nullptr);
+    GAM_ASSERT(size > 0U);
+    GAM_ASSERT(isSystemMemoryAperture(aperture));
+
+    if (!m_systemMemoryConnected)
+    {
+        result = GAM_ERROR_NOT_MAPPED;
+        GAM_LOG_ERROR("failed to read system memory, result=%d", result);
+        return result;
+    }
+
+    GAM_ASSERT(m_systemMemoryInterface.read != nullptr);
+
+    const std::uint32_t accessFlags = getSystemMemoryAccessFlags(aperture);
+    std::uint8_t*       pBytes      = static_cast<std::uint8_t*>(pDst);
+    std::uint64_t       addr        = busAddr;
+    std::size_t         remaining   = size;
+    while (remaining > 0U)
+    {
+        const std::uint64_t pageOffset = addr & (kSystemMemoryRequestBoundary - 1U);
+        const std::uint64_t room       = kSystemMemoryRequestBoundary - pageOffset;
+        const std::size_t   chunkSize =
+            (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
+
+        result = m_systemMemoryInterface.read(m_systemMemoryInterface.userData, addr, pBytes, chunkSize, accessFlags);
+        if (result != GAM_SUCCESS)
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to read system memory, result=%d", result);
+            return result;
+        }
+
+        addr += chunkSize;
+        pBytes += chunkSize;
+        remaining -= chunkSize;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::writeSystemMemory(std::uint64_t busAddr,
+                                            const void*   pSrc,
+                                            std::size_t   size,
+                                            Aperture      aperture)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pSrc != nullptr);
+    GAM_ASSERT(size > 0U);
+    GAM_ASSERT(isSystemMemoryAperture(aperture));
+
+    if (!m_systemMemoryConnected)
+    {
+        result = GAM_ERROR_NOT_MAPPED;
+        GAM_LOG_ERROR("failed to write system memory, result=%d", result);
+        return result;
+    }
+
+    GAM_ASSERT(m_systemMemoryInterface.write != nullptr);
+
+    const std::uint32_t accessFlags = getSystemMemoryAccessFlags(aperture);
+    const std::uint8_t* pBytes      = static_cast<const std::uint8_t*>(pSrc);
+    std::uint64_t       addr        = busAddr;
+    std::size_t         remaining   = size;
+    while (remaining > 0U)
+    {
+        const std::uint64_t pageOffset = addr & (kSystemMemoryRequestBoundary - 1U);
+        const std::uint64_t room       = kSystemMemoryRequestBoundary - pageOffset;
+        const std::size_t   chunkSize =
+            (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
+
+        result = m_systemMemoryInterface.write(m_systemMemoryInterface.userData, addr, pBytes, chunkSize, accessFlags);
+        if (result != GAM_SUCCESS)
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to write system memory, result=%d", result);
+            return result;
+        }
+
+        addr += chunkSize;
+        pBytes += chunkSize;
+        remaining -= chunkSize;
+    }
+
+    return result;
 }
 
 // =====================================================================================================================
@@ -122,7 +247,7 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
         return result;
     }
 
-    result = m_systemMemory.read(physAddr, pDst, size, aperture);
+    result = readSystemMemory(physAddr, pDst, size, aperture);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
@@ -152,7 +277,7 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
         return result;
     }
 
-    result = m_systemMemory.write(physAddr, pSrc, size, aperture);
+    result = writeSystemMemory(physAddr, pSrc, size, aperture);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write physical memory, result=%d", result);

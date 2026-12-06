@@ -54,11 +54,12 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/memory/` — internal physical-memory types: `gam::memory::PhysicalMemory`,
-  `gam::memory::DeviceMemory`, `gam::memory::SystemMemory`, and `gam::memory::Aperture`.
+  `gam::memory::DeviceMemory`, and `gam::memory::Aperture`.
   - Each GPU owns one `PhysicalMemory` object. It owns the device-memory store (flat
-    physical address space `[0, size)`, with physical address 0 valid) and the
-    system-memory bus port. `DeviceMemory` and `SystemMemory` are implementation details of
-    that object, not a second access path from `Gpu`, `Gmmu`, `CmdProcessor`, or MMIO.
+    physical address space `[0, size)`, with physical address 0 valid) and holds the
+    system-memory bus port (interface storage, 4 KiB request split, and callback dispatch).
+    `DeviceMemory` is the owned backing store for device memory, not a second access path
+    from `Gpu`, `Gmmu`, `CmdProcessor`, or MMIO.
   - When the system-memory port is connected through `gamGpuSetSystemMemoryInterface`,
     reads and writes with a system-memory aperture go through the embedder callbacks.
   - Built as the static library `libmemory.a`.
@@ -284,7 +285,7 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
   `GamCmdProcessorCreateTest`, and `GamGpuRegistryCmdProcessorTest`.
 - Runlist register coverage lives in `GamRunlistTest`.
 - System-memory bus coverage lives in `GamSystemMemoryInterfaceTest`,
-  `GamSystemMemoryTest`, `GamRunlistSystemMemoryTest`, and
+  `GamPhysicalMemoryBusTest`, `GamRunlistSystemMemoryTest`, and
   `GamHostWindowSystemMemoryTest`.
 - Register-space coverage lives in `GamRegisterFileTest`, `GamRegisterTest`,
   `GamRegisterInitTest`, and `GamGpuRegistryRegisterFileTest`.
@@ -369,10 +370,10 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE`.
 
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest free slot,
-  builds its GPC, TPC, and SM tree from process settings, creates physical memory (device store and system-memory bus port) from the process
-  `DeviceMemorySize` setting, creates a GMMU, creates a command processor, creates a
-  register file, and writes its handle. This is the only way to register a
-  GPU.
+  builds its GPC, TPC, and SM tree from process settings, creates physical memory (device
+  store and system-memory bus port) from the process `DeviceMemorySize` setting, creates a
+  GMMU, creates a command processor, creates a register file, and writes its handle. This is
+  the only way to register a GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
     written, no GPU is registered, and no handle is consumed.
@@ -382,9 +383,10 @@ The workflow:
     count may be 0.
 
 - `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its register
-  file, its command processor, its GMMU, its physical memory, and its GPC, TPC, and SM tree. The handle becomes invalid. Handle value 0, a
-  handle that was never issued, or a handle that was already destroyed returns
-  `GAM_ERROR_INVALID_HANDLE`. This does not deinitialize the library.
+  file, its command processor, its GMMU, its physical memory, and its GPC, TPC, and SM
+  tree. The handle becomes invalid. Handle value 0, a handle that was never issued, or a
+  handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This does not
+  deinitialize the library.
 
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first restores every register to
   its reset value, then resets the command processor, which unbinds every channel and

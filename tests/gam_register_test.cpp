@@ -16,7 +16,6 @@
 #include "gam_reg_runlist.h"
 #include "gam_register_file.h"
 #include "gam_settings.h"
-#include "gam_system_memory.h"
 
 #include <opengam.h>
 #include <opengam_registers.h>

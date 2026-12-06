@@ -114,7 +114,7 @@ add_executable(gamUnittests
     tests/gam_instance_block_test.cpp
     tests/gam_gpfifo_test.cpp
     tests/gam_system_memory_interface_test.cpp
-    tests/gam_system_memory_test.cpp
+    tests/gam_physical_memory_bus_test.cpp
     tests/gam_runlist_system_memory_test.cpp
     tests/gam_host_window_system_memory_test.cpp
 )

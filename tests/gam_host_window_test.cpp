@@ -12,7 +12,6 @@
 #include "gam_physical_memory.h"
 #include "gam_register_file.h"
 #include "gam_settings.h"
-#include "gam_system_memory.h"
 #include "gam_test_instance_block.h"
 #include "gam_test_page_allocator.h"
 #include "gam_test_page_table_builder.h"

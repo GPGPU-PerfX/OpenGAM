@@ -9,7 +9,6 @@
 #include "gam_field.h"
 #include "gam_physical_memory.h"
 #include "gam_settings.h"
-#include "gam_system_memory.h"
 
 #include <opengam.h>
 

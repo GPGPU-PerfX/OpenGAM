@@ -9,7 +9,8 @@
  *
  * A `gam::memory::PhysicalMemory` owns one GPU's device-memory store and system-memory bus port and is the only access
  * path for physical reads and writes. Device-memory out-of-range errors match the device-memory object. System-memory
- * failures return `GAM_ERROR_NOT_MAPPED`. `resetDeviceMemory` clears only the device backing; the system-memory
+ * requests are split at 4 KiB bus-address boundaries and invoke the embedder callbacks; a missing port or a callback
+ * failure returns `GAM_ERROR_NOT_MAPPED`. `resetDeviceMemory` clears only the device backing; the system-memory
  * interface is kept until the object is destroyed.
  */
 
@@ -18,7 +19,6 @@
 
 #include "gam_aperture.h"
 #include "gam_device_memory.h"
-#include "gam_system_memory.h"
 
 #include <opengam.h>
 
@@ -71,11 +71,23 @@ private:
     // Construct physical memory that owns pDeviceMemory and a disconnected system-memory port.
     explicit PhysicalMemory(DeviceMemory* pDeviceMemory);
 
+    // Return the access flags for a system-memory aperture.
+    static std::uint32_t getSystemMemoryAccessFlags(Aperture aperture);
+
+    // Copy size bytes from a system-memory bus address into pDst through the connected interface.
+    GAMresult readSystemMemory(std::uint64_t busAddr, void* pDst, std::size_t size, Aperture aperture) const;
+
+    // Copy size bytes from pSrc to a system-memory bus address through the connected interface.
+    GAMresult writeSystemMemory(std::uint64_t busAddr, const void* pSrc, std::size_t size, Aperture aperture);
+
     // Owned device-memory store.
     DeviceMemory* m_pDeviceMemory;
 
-    // Owned system-memory bus port.
-    SystemMemory m_systemMemory;
+    // Connected system-memory interface when m_systemMemoryConnected is true.
+    GAMsystemMemoryInterface m_systemMemoryInterface;
+
+    // True when m_systemMemoryInterface holds a connected embedder port.
+    bool m_systemMemoryConnected;
 };
 
 } // namespace memory

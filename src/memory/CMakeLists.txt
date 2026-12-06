@@ -9,7 +9,6 @@ add_library(memory STATIC
     gam_aperture.cpp
     gam_device_memory.cpp
     gam_physical_memory.cpp
-    gam_system_memory.cpp
 )
 
 set_target_properties(memory PROPERTIES
