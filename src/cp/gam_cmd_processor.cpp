@@ -119,7 +119,7 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
 
     if ((entryCount != 0U) && (runlistAperture == memory::Aperture::DeviceMemory))
     {
-        const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
+        const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemorySize();
         if ((runlistPhysAddr > memSize) || (runlistBytes > (memSize - runlistPhysAddr)))
         {
             result = GAM_ERROR_INVALID_VALUE;
@@ -419,7 +419,7 @@ GAMresult CmdProcessor::readChannelWord(std::uint32_t channelId, std::uint64_t v
         return result;
     }
 
-    result = m_pGmmu->getDeviceMemory()->read(physAddr, pValue, sizeof(*pValue));
+    result = m_pPhysicalMemory->read(memory::Aperture::DeviceMemory, physAddr, pValue, sizeof(*pValue));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read channel word, result=%d", result);
@@ -447,7 +447,7 @@ GAMresult CmdProcessor::writeChannelBytes(std::uint32_t channelId,
         return result;
     }
 
-    result = m_pGmmu->getDeviceMemory()->write(physAddr, pSrc, size);
+    result = m_pPhysicalMemory->write(memory::Aperture::DeviceMemory, physAddr, pSrc, size);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write channel bytes, result=%d", result);
@@ -472,7 +472,7 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         return result;
     }
 
-    const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
+    const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemorySize();
     if (channel.getUserdAperture() == memory::Aperture::DeviceMemory)
     {
         if ((channel.getUserdPhysAddr() > memSize) || (kUserdSize > (memSize - channel.getUserdPhysAddr())))

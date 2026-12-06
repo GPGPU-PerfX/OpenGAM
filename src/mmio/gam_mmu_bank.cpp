@@ -53,10 +53,9 @@ std::uint64_t MmuBank::getStagedVirtAddr() const
 bool MmuBank::isPageInDeviceMemory(std::uint64_t physAddr) const
 {
     GAM_ASSERT(m_pGmmu != nullptr);
-    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+    GAM_ASSERT(m_pGmmu->getPhysicalMemory() != nullptr);
 
-    const std::uint64_t memSize = m_pGmmu->getDeviceMemory()->getSize();
-    return (physAddr <= memSize) && (gmmu::kPageSize <= (memSize - physAddr));
+    return m_pGmmu->getPhysicalMemory()->containsDeviceMemoryPage(physAddr);
 }
 
 // =====================================================================================================================

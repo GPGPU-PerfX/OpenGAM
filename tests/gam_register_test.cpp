@@ -85,11 +85,10 @@ class GamRegisterFileTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+        ASSERT_EQ(gam::memory::PhysicalMemory::create(&m_pPhysicalMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
-        m_pPhysicalMemory = new gam::memory::PhysicalMemory(m_pDeviceMemory, &m_systemMemory);
         ASSERT_NE(m_pPhysicalMemory, nullptr);
-        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::mmio::RegisterFile::create(
                       &m_pRegisterFile, kTestChipIdentity, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor),
@@ -107,12 +106,8 @@ protected:
         m_pGmmu = nullptr;
         delete m_pPhysicalMemory;
         m_pPhysicalMemory = nullptr;
-        delete m_pDeviceMemory;
-        m_pDeviceMemory = nullptr;
     }
 
-    gam::memory::DeviceMemory*   m_pDeviceMemory = nullptr;
-    gam::memory::SystemMemory    m_systemMemory;
     gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
     gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;

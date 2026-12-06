@@ -7,12 +7,14 @@
 
 #include "gam_test_page_allocator.h"
 
+#include "gam_aperture.h"
 #include "gam_device_memory.h"
 #include "gam_global_manager.h"
 #include "gam_gmmu.h"
 #include "gam_gpu.h"
 #include "gam_gpu_registry.h"
 #include "gam_page_table.h"
+#include "gam_physical_memory.h"
 #include "gam_settings.h"
 
 #include <cstdint>
@@ -47,7 +49,7 @@ void expectGpuGmmu(const gam::core::Gpu* pGpu)
 {
     ASSERT_NE(pGpu, nullptr);
     ASSERT_NE(pGpu->getGmmu(), nullptr);
-    EXPECT_EQ(pGpu->getGmmu()->getDeviceMemory(), pGpu->getDeviceMemory());
+    EXPECT_EQ(pGpu->getGmmu()->getPhysicalMemory(), pGpu->getPhysicalMemory());
 }
 
 // Translate virtAddr from the device-memory page directory at rootPhysAddr.
@@ -270,10 +272,10 @@ class GamGmmuWalkTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+        ASSERT_EQ(gam::memory::PhysicalMemory::create(&m_pPhysicalMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
-        ASSERT_NE(m_pDeviceMemory, nullptr);
-        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
+        ASSERT_NE(m_pPhysicalMemory, nullptr);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_NE(m_pGmmu, nullptr);
         ASSERT_EQ(m_pageAllocator.allocate(1, &m_root), GAM_SUCCESS);
     }
@@ -282,12 +284,12 @@ protected:
     {
         delete m_pGmmu;
         m_pGmmu = nullptr;
-        delete m_pDeviceMemory;
-        m_pDeviceMemory = nullptr;
+        delete m_pPhysicalMemory;
+        m_pPhysicalMemory = nullptr;
     }
 
-    gam::memory::DeviceMemory*          m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*                    m_pGmmu         = nullptr;
+    gam::memory::PhysicalMemory*        m_pPhysicalMemory = nullptr;
+    gam::gmmu::Gmmu*                    m_pGmmu           = nullptr;
     tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
 
     // Page directory allocated for each test.
@@ -304,7 +306,7 @@ TEST_F(GamGmmuWalkTest, EmptyPageDirectoryFailsTranslate)
 TEST_F(GamGmmuWalkTest, PageDirectoryOutsideDeviceMemoryFailsTranslate)
 {
     std::uint64_t physAddr = 0;
-    EXPECT_EQ(translate(m_pGmmu, m_pDeviceMemory->getSize(), 0, &physAddr), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(translate(m_pGmmu, m_pPhysicalMemory->getDeviceMemorySize(), 0, &physAddr), GAM_ERROR_NOT_MAPPED);
 }
 
 TEST_F(GamGmmuWalkTest, TranslateReturnsLeafPhysAddrPlusPageOffset)
@@ -387,12 +389,12 @@ TEST_F(GamGmmuWalkTest, RejectsInvalidTableAccess)
     EXPECT_EQ(m_pGmmu->writeTableEntry(rootPhysAddr + 1, gam::gmmu::makePageTableEntry(rootPhysAddr)),
               GAM_ERROR_INVALID_VALUE);
     ASSERT_EQ(m_pGmmu->writeTableEntry(rootPhysAddr + gam::gmmu::kPageSize, 0), GAM_SUCCESS);
-    EXPECT_EQ(m_pGmmu->writeTableEntry(m_pDeviceMemory->getSize(), 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->writeTableEntry(m_pPhysicalMemory->getDeviceMemorySize(), 0), GAM_ERROR_INVALID_VALUE);
 
     std::uint64_t entry = 1;
     EXPECT_EQ(m_pGmmu->readTableEntry(rootPhysAddr + 1, &entry), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(m_pGmmu->readTableEntry(rootPhysAddr, nullptr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pGmmu->readTableEntry(m_pDeviceMemory->getSize(), &entry), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pGmmu->readTableEntry(m_pPhysicalMemory->getDeviceMemorySize(), &entry), GAM_ERROR_INVALID_VALUE);
 }
 
 TEST_F(GamGmmuWalkTest, ResetLeavesDeviceMemoryContents)
@@ -412,10 +414,10 @@ class GamGmmuTlbTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+        ASSERT_EQ(gam::memory::PhysicalMemory::create(&m_pPhysicalMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
-        ASSERT_NE(m_pDeviceMemory, nullptr);
-        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
+        ASSERT_NE(m_pPhysicalMemory, nullptr);
+        ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_NE(m_pGmmu, nullptr);
         ASSERT_EQ(m_pageAllocator.allocate(1, &m_root), GAM_SUCCESS);
     }
@@ -424,12 +426,12 @@ protected:
     {
         delete m_pGmmu;
         m_pGmmu = nullptr;
-        delete m_pDeviceMemory;
-        m_pDeviceMemory = nullptr;
+        delete m_pPhysicalMemory;
+        m_pPhysicalMemory = nullptr;
     }
 
-    gam::memory::DeviceMemory*          m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*                    m_pGmmu         = nullptr;
+    gam::memory::PhysicalMemory*        m_pPhysicalMemory = nullptr;
+    gam::gmmu::Gmmu*                    m_pGmmu           = nullptr;
     tests::helper::GamTestPageAllocator m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
 
     // Page directory allocated for each test.
@@ -551,7 +553,8 @@ TEST_F(GamGmmuTlbTest, DeviceMemoryWriteDoesNotInvalidateTlb)
     std::uint64_t entryPhysAddr = 0;
     ASSERT_EQ(leafEntryPhysAddr(m_pGmmu, m_root, page, &entryPhysAddr), GAM_SUCCESS);
     const std::uint64_t newEntry = gam::gmmu::makePageTableEntry(4 * page);
-    ASSERT_EQ(m_pDeviceMemory->write(entryPhysAddr, &newEntry, sizeof(newEntry)), GAM_SUCCESS);
+    ASSERT_EQ(m_pPhysicalMemory->write(gam::memory::Aperture::DeviceMemory, entryPhysAddr, &newEntry, sizeof(newEntry)),
+              GAM_SUCCESS);
 
     ASSERT_EQ(translate(m_pGmmu, m_root, page + 16, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, (2 * page) + 16);
@@ -638,36 +641,36 @@ TEST_F(GamGmmuTlbTest, SwitchingPageDirectoriesDoesNotDropTheOldPageDirectory)
 
 TEST(GamGmmuCreateTest, RejectsNullOutPointerAndSecondCreateOnGpu)
 {
-    gam::memory::DeviceMemory* pDeviceMemory = nullptr;
-    ASSERT_EQ(gam::memory::DeviceMemory::create(&pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+    gam::memory::PhysicalMemory* pPhysicalMemory = nullptr;
+    ASSERT_EQ(gam::memory::PhysicalMemory::create(&pPhysicalMemory, gam::util::settings::kMinDeviceMemorySize),
               GAM_SUCCESS);
-    ASSERT_NE(pDeviceMemory, nullptr);
+    ASSERT_NE(pPhysicalMemory, nullptr);
 
     gam::gmmu::Gmmu* pRejected = reinterpret_cast<gam::gmmu::Gmmu*>(0x1);
-    EXPECT_EQ(gam::gmmu::Gmmu::create(nullptr, pDeviceMemory), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::gmmu::Gmmu::create(nullptr, pPhysicalMemory), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gam::gmmu::Gmmu::create(&pRejected, nullptr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::gmmu::Gmmu*>(0x1));
 
     gam::gmmu::Gmmu* pGmmu = nullptr;
-    ASSERT_EQ(gam::gmmu::Gmmu::create(&pGmmu, pDeviceMemory), GAM_SUCCESS);
+    ASSERT_EQ(gam::gmmu::Gmmu::create(&pGmmu, pPhysicalMemory), GAM_SUCCESS);
     ASSERT_NE(pGmmu, nullptr);
-    EXPECT_EQ(pGmmu->getDeviceMemory(), pDeviceMemory);
+    EXPECT_EQ(pGmmu->getPhysicalMemory(), pPhysicalMemory);
     pGmmu->reset();
-    EXPECT_EQ(pGmmu->getDeviceMemory(), pDeviceMemory);
+    EXPECT_EQ(pGmmu->getPhysicalMemory(), pPhysicalMemory);
 
     delete pGmmu;
-    delete pDeviceMemory;
+    delete pPhysicalMemory;
 
     gam::core::Gpu gpu(0,
                        static_cast<GAMgpu>(1),
                        gam::core::kSoftwarePciVendorId,
                        gam::core::kSoftwarePciDeviceId,
                        gam::core::kSoftwarePciClassCode);
-    EXPECT_EQ(gpu.getDeviceMemory(), nullptr);
+    EXPECT_EQ(gpu.getPhysicalMemory(), nullptr);
     EXPECT_EQ(gpu.getGmmu(), nullptr);
     EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_ILLEGAL_STATE);
     ASSERT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
-    ASSERT_NE(gpu.getDeviceMemory(), nullptr);
+    ASSERT_NE(gpu.getPhysicalMemory(), nullptr);
     EXPECT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_ERROR_INVALID_VALUE);
     ASSERT_EQ(gpu.createGmmu(), GAM_SUCCESS);
     expectGpuGmmu(&gpu);

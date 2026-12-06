@@ -5,11 +5,12 @@
 
 /**
  * @file gam_system_memory.h
- * @brief Internal system-memory bus port owned by one GPU.
+ * @brief Internal system-memory bus port owned by PhysicalMemory.
  *
  * A `gam::memory::SystemMemory` holds the copy of the embedder's system-memory interface for one GPU. Reads and writes
  * split requests at 4 KiB bus-address boundaries and invoke the callbacks synchronously. The object has no lock of its
- * own; the owning GPU's mutex protects it. A missing port or a callback failure returns `GAM_ERROR_NOT_MAPPED`.
+ * own; the owning GPU's mutex protects the PhysicalMemory that owns this port. A missing port or a callback failure
+ * returns `GAM_ERROR_NOT_MAPPED`.
  */
 
 #ifndef OPENGAM_MEMORY_GAM_SYSTEM_MEMORY_H

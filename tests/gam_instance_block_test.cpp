@@ -4,6 +4,7 @@
  */
 
 #include "gam_instance_block.h"
+#include "gam_aperture.h"
 #include "gam_device_memory.h"
 #include "gam_field.h"
 #include "gam_physical_memory.h"
@@ -32,19 +33,15 @@ class GamInstanceBlockTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
+        ASSERT_EQ(gam::memory::PhysicalMemory::create(&m_pPhysicalMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
-        m_pPhysicalMemory = new gam::memory::PhysicalMemory(m_pDeviceMemory, &m_systemMemory);
         ASSERT_NE(m_pPhysicalMemory, nullptr);
-        ASSERT_NE(m_pDeviceMemory, nullptr);
     }
 
     void TearDown() override
     {
         delete m_pPhysicalMemory;
         m_pPhysicalMemory = nullptr;
-        delete m_pDeviceMemory;
-        m_pDeviceMemory = nullptr;
     }
 
     // Return a page directory base low word with the given aperture, USE_VER2_PT_FORMAT value, and address.
@@ -68,7 +65,8 @@ protected:
 
     void writeWord(std::uint64_t physAddr, std::uint32_t value)
     {
-        ASSERT_EQ(m_pDeviceMemory->write(physAddr, &value, sizeof(value)), GAM_SUCCESS);
+        ASSERT_EQ(m_pPhysicalMemory->write(gam::memory::Aperture::DeviceMemory, physAddr, &value, sizeof(value)),
+                  GAM_SUCCESS);
     }
 
     void writeBase(std::uint64_t instBlockPhysAddr, std::uint32_t lo, std::uint32_t hi)
@@ -82,7 +80,8 @@ protected:
     {
         std::uint8_t page[gam::gmmu::kInstanceBlockSize];
         std::memset(page, byte, sizeof(page));
-        ASSERT_EQ(m_pDeviceMemory->write(instBlockPhysAddr, page, sizeof(page)), GAM_SUCCESS);
+        ASSERT_EQ(m_pPhysicalMemory->write(gam::memory::Aperture::DeviceMemory, instBlockPhysAddr, page, sizeof(page)),
+                  GAM_SUCCESS);
     }
 
     GAMresult read(std::uint64_t instBlockPhysAddr, std::uint64_t* pPageDirectoryBase)
@@ -106,9 +105,7 @@ protected:
         EXPECT_EQ(pageDirectoryBase, expectedBase) << pCase;
     }
 
-    gam::memory::SystemMemory    m_systemMemory;
     gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
-    gam::memory::DeviceMemory*   m_pDeviceMemory   = nullptr;
 };
 
 TEST_F(GamInstanceBlockTest, PageDirectoryBaseIsAtWord128AndWord129)
@@ -206,7 +203,7 @@ TEST_F(GamInstanceBlockTest, RejectsEveryApertureOtherThanDeviceMemory)
 
 TEST_F(GamInstanceBlockTest, RejectsAnInstanceBlockOutsideDeviceMemory)
 {
-    const std::uint64_t memSize = m_pDeviceMemory->getSize();
+    const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemorySize();
 
     // The last 4 KiB of device memory is the last valid instance block.
     writeBase(memSize - gam::gmmu::kInstanceBlockSize, makeValidLo(kPageDirectory), 0U);
@@ -219,7 +216,7 @@ TEST_F(GamInstanceBlockTest, RejectsAnInstanceBlockOutsideDeviceMemory)
 
 TEST_F(GamInstanceBlockTest, RejectsAPageDirectoryOutsideDeviceMemory)
 {
-    const std::uint64_t memSize = m_pDeviceMemory->getSize();
+    const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemorySize();
 
     // The last 4 KiB of device memory is the last valid page directory.
     writeBase(kInstBlock, makeValidLo(memSize - gam::gmmu::kPageSize), 0U);

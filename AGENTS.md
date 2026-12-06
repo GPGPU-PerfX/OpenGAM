@@ -53,13 +53,14 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-- `src/memory/` — internal physical-memory types: `gam::memory::DeviceMemory`,
-  `gam::memory::SystemMemory`, `gam::memory::PhysicalMemory`, and `gam::memory::Aperture`.
-  - Each GPU owns one device-memory object, a flat physical address space `[0, size)`.
-    Physical address 0 is valid.
-  - Each GPU also owns one system-memory bus port. When connected through
-    `gamGpuSetSystemMemoryInterface`, reads and writes with a system-memory aperture go
-    through the embedder callbacks. `PhysicalMemory` is a non-owning dispatcher over both.
+- `src/memory/` — internal physical-memory types: `gam::memory::PhysicalMemory`,
+  `gam::memory::DeviceMemory`, `gam::memory::SystemMemory`, and `gam::memory::Aperture`.
+  - Each GPU owns one `PhysicalMemory` object. It owns the device-memory store (flat
+    physical address space `[0, size)`, with physical address 0 valid) and the
+    system-memory bus port. `DeviceMemory` and `SystemMemory` are implementation details of
+    that object, not a second access path from `Gpu`, `Gmmu`, `CmdProcessor`, or MMIO.
+  - When the system-memory port is connected through `gamGpuSetSystemMemoryInterface`,
+    reads and writes with a system-memory aperture go through the embedder callbacks.
   - Built as the static library `libmemory.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -67,7 +68,7 @@ This file is the working guide for changes in this repository:
 - `src/gmmu/` — internal GPU Memory Management Unit types, including
   `gam::gmmu::Gmmu` and `gam::gmmu::Tlb`.
   - The GMMU is a page-table walker. It keeps no page-table root of its own and holds a
-    non-owning pointer to the GPU's device memory. The walker reads page-table entries
+    non-owning pointer to the GPU's PhysicalMemory. The walker reads page-table entries
     from that memory by physical address. A walk that meets a clear valid bit or a table
     entry outside device memory returns `GAM_ERROR_NOT_MAPPED`.
   - `walkFromPageDirectoryBase` walks from a given page directory base without the
@@ -120,7 +121,7 @@ This file is the working guide for changes in this repository:
   - Each bank has a handwritten layout header (`gam_reg_mc.h`, `gam_reg_bus.h`,
     `gam_reg_mmu.h`, `gam_reg_runlist.h`) that derives its bank-relative offsets from
     `include/opengam_registers.h`.
-  - The register file holds non-owning pointers to the GPU's device memory, GMMU, and
+  - The register file holds non-owning pointers to the GPU's PhysicalMemory, GMMU, and
     command processor. The GMMU and the command processor must outlive the register
     file. The BUS bank reads instance blocks through the bound aperture when a host window binding
     is committed,
@@ -368,9 +369,9 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE`.
 
 - `gamGpuCreate(GAMgpu* gpu, int flags)` creates a software GPU at the lowest free slot,
-  builds its GPC, TPC, and SM tree from process settings, creates device memory from the
-  process `DeviceMemorySize` setting, creates a GMMU, creates a command processor,
-  creates a register file, and writes its handle. This is the only way to register a
+  builds its GPC, TPC, and SM tree from process settings, creates physical memory (device store and system-memory bus port) from the process
+  `DeviceMemorySize` setting, creates a GMMU, creates a command processor, creates a
+  register file, and writes its handle. This is the only way to register a
   GPU.
   - Requires a prior successful `gamInit`.
   - `flags` must be 0. A null `gpu` is rejected. On failure `*gpu` is not
@@ -381,8 +382,7 @@ The workflow:
     count may be 0.
 
 - `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its register
-  file, its command processor, its GMMU, its device memory, its system-memory bus
-  port, and its GPC, TPC, and SM tree. The handle becomes invalid. Handle value 0, a
+  file, its command processor, its GMMU, its physical memory, and its GPC, TPC, and SM tree. The handle becomes invalid. Handle value 0, a
   handle that was never issued, or a handle that was already destroyed returns
   `GAM_ERROR_INVALID_HANDLE`. This does not deinitialize the library.
 
@@ -390,7 +390,7 @@ The workflow:
   its reset value, then resets the command processor, which unbinds every channel and
   clears every pending doorbell, then clears the GMMU TLB, then resets device memory
   (releases touched pages), and then walks the GPC, TPC, and SM tree, calling `reset()`
-  on each node. It does not destroy or rebuild the tree, the device memory, the command
+  on each node. It does not destroy or rebuild the tree, the physical memory, the command
   processor, the GMMU, or the register file, it does not change the device-memory size or
   topology counts, and it does not clear the system-memory bus port. The object and handle
   remain valid. Handle value 0, a handle
@@ -613,7 +613,7 @@ The workflow:
   Channels are bound only through runlists submitted with the RUNLIST registers.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
-- `gamGpuCreate` also creates one device-memory object, one GMMU under the
+- `gamGpuCreate` also creates one physical-memory object, one GMMU under the
   GPU, one command processor, and one register file. The GMMU is a page-table walker
   that keeps no page-table root of its own; every walk starts from a page directory
   base read from an instance block. Each GMMU owns one shared TLB tagged by page-directory identity
@@ -667,13 +667,12 @@ The workflow:
 - The number of page-table pages is limited only by the GPU's device-memory
   capacity. That capacity is not declared in `include/opengam.h`.
 - `gamGpuDestroy` and `gamDeinit` destroy the register file, the tree, the
-  command processor, the GMMU, the device memory, and the system-memory bus port with the
-  GPU.
+  command processor, the GMMU, and the physical memory with the GPU.
 - `gamGpuReset` first calls `reset()` on the register file, then on the
   command processor, then on the GMMU, then on device memory, and then on each GPC, TPC, and SM. The
   command-processor reset unbinds every channel and clears every pending doorbell.
   The GMMU reset clears the TLB. The device-memory reset releases touched pages.
-  Reset does not destroy or rebuild the tree, the device memory, the command
+  Reset does not destroy or rebuild the tree, the physical memory, the command
   processor, the GMMU, or the register file, it does not change the device-memory size or
   topology counts, and it does not clear the system-memory bus port.
 - The register file is created after the command processor, because register
@@ -725,9 +724,8 @@ The workflow:
 
 ### Components
 
-- `Gmmu`, `Tlb`, `DeviceMemory`, `SystemMemory`, `PhysicalMemory`, `CmdProcessor`, and
-  `RegisterFile` and its banks take no locks. They rely on the caller and on the GPU that
-  owns them for serialization.
+- `Gmmu`, `Tlb`, `PhysicalMemory`, `CmdProcessor`, and `RegisterFile` and its banks take no
+  locks. They rely on the caller and on the GPU that owns them for serialization.
 - OpenGAM does not share one GPU across processes.
 
 When adding a new public function, do all of the following in the same change:

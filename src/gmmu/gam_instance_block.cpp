@@ -13,19 +13,6 @@ namespace gam
 namespace gmmu
 {
 
-namespace
-{
-
-// =====================================================================================================================
-// Return true when the 4 KiB range at physAddr lies entirely in pDeviceMemory.
-bool isPageInDeviceMemory(const memory::DeviceMemory* pDeviceMemory, std::uint64_t physAddr)
-{
-    const std::uint64_t memSize = pDeviceMemory->getSize();
-    return (physAddr <= memSize) && (kInstanceBlockSize <= (memSize - physAddr));
-}
-
-} // namespace
-
 // =====================================================================================================================
 GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMemory,
                                              memory::Aperture        instBlockAperture,
@@ -39,7 +26,7 @@ GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMe
     GAM_ASSERT(isPageAligned(instBlockPhysAddr));
 
     if ((instBlockAperture == memory::Aperture::DeviceMemory) &&
-        (!isPageInDeviceMemory(pPhysicalMemory->getDeviceMemory(), instBlockPhysAddr)))
+        (!pPhysicalMemory->containsDeviceMemoryPage(instBlockPhysAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
@@ -81,7 +68,7 @@ GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMe
     }
 
     const std::uint64_t pageDirectoryBase = getInstanceBlockPageDirectoryBase(pageDirectoryBaseLo, pageDirectoryBaseHi);
-    if (!isPageInDeviceMemory(pPhysicalMemory->getDeviceMemory(), pageDirectoryBase))
+    if (!pPhysicalMemory->containsDeviceMemoryPage(pageDirectoryBase))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);

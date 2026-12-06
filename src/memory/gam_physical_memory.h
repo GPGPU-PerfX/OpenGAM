@@ -5,11 +5,12 @@
 
 /**
  * @file gam_physical_memory.h
- * @brief Non-owning physical-memory dispatcher by aperture.
+ * @brief Owned physical-memory facade for one GPU.
  *
- * A `gam::memory::PhysicalMemory` holds non-owning pointers to one GPU's device memory and system-memory bus port and
- * routes reads and writes by aperture. Device-memory out-of-range errors match the device-memory object. System-memory
- * failures return `GAM_ERROR_NOT_MAPPED`.
+ * A `gam::memory::PhysicalMemory` owns one GPU's device-memory store and system-memory bus port and is the only access
+ * path for physical reads and writes. Device-memory out-of-range errors match the device-memory object. System-memory
+ * failures return `GAM_ERROR_NOT_MAPPED`. `resetDeviceMemory` clears only the device backing; the system-memory
+ * interface is kept until the object is destroyed.
  */
 
 #ifndef OPENGAM_MEMORY_GAM_PHYSICAL_MEMORY_H
@@ -32,8 +33,12 @@ namespace memory
 class PhysicalMemory
 {
 public:
-    // Construct a dispatcher for pDeviceMemory and pSystemMemory. Both must outlive this object.
-    PhysicalMemory(DeviceMemory* pDeviceMemory, SystemMemory* pSystemMemory);
+    // Create physical memory with a device-memory store of size bytes and a disconnected system-memory port, and write
+    // the object to *ppPhysicalMemory.
+    static GAMresult create(PhysicalMemory** ppPhysicalMemory, std::uint64_t size);
+
+    // Destroy the owned device-memory store. The system-memory port is dropped with this object.
+    ~PhysicalMemory();
 
     // Not copyable.
     PhysicalMemory(const PhysicalMemory&) = delete;
@@ -41,17 +46,20 @@ public:
     // Not assignable.
     PhysicalMemory& operator=(const PhysicalMemory&) = delete;
 
-    // Return the device memory routed for device-memory apertures.
-    const DeviceMemory* getDeviceMemory() const;
+    // Return the size of the device-memory address space in bytes.
+    std::uint64_t getDeviceMemorySize() const;
 
-    // Return the mutable device memory routed for device-memory apertures.
-    DeviceMemory* getDeviceMemory();
+    // Return true when [physAddr, physAddr + size) lies entirely in device memory.
+    bool containsDeviceMemoryRange(std::uint64_t physAddr, std::size_t size) const;
 
-    // Return the system-memory bus port routed for system-memory apertures.
-    const SystemMemory* getSystemMemory() const;
+    // Return true when the 4 KiB page at physAddr lies entirely in device memory.
+    bool containsDeviceMemoryPage(std::uint64_t physAddr) const;
 
-    // Return the mutable system-memory bus port routed for system-memory apertures.
-    SystemMemory* getSystemMemory();
+    // Release touched device-memory backing pages. The object, size, and system-memory interface remain valid.
+    void resetDeviceMemory();
+
+    // Replace the connected system-memory interface with a copy of *pInterface, or disconnect when pInterface is null.
+    void setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface);
 
     // Copy size bytes from physical address physAddr in aperture into pDst.
     GAMresult read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size) const;
@@ -60,11 +68,14 @@ public:
     GAMresult write(Aperture aperture, std::uint64_t physAddr, const void* pSrc, std::size_t size);
 
 private:
-    // Non-owning device memory.
+    // Construct physical memory that owns pDeviceMemory and a disconnected system-memory port.
+    explicit PhysicalMemory(DeviceMemory* pDeviceMemory);
+
+    // Owned device-memory store.
     DeviceMemory* m_pDeviceMemory;
 
-    // Non-owning system-memory bus port.
-    SystemMemory* m_pSystemMemory;
+    // Owned system-memory bus port.
+    SystemMemory m_systemMemory;
 };
 
 } // namespace memory
