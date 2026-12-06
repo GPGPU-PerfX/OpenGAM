@@ -312,15 +312,9 @@ GAMresult Gpu::setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterfa
 {
     GAMresult result = GAM_SUCCESS;
 
-    const int lockResult = pthread_mutex_lock(&m_mutex);
-    GAM_ASSERT(lockResult == 0);
-    (void)lockResult;
-
+    pthread_mutex_lock(&m_mutex);
     result = setSystemMemoryInterfaceLocked(pInterface);
-
-    const int unlockResult = pthread_mutex_unlock(&m_mutex);
-    GAM_ASSERT(unlockResult == 0);
-    (void)unlockResult;
+    pthread_mutex_unlock(&m_mutex);
 
     return result;
 }
