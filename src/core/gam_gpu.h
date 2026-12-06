@@ -9,7 +9,8 @@
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
  * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one device-memory
- * object, one GMMU, one command processor with its channels, and one register file. Host virtual accesses go through
+ * object, one system-memory bus port, one physical-memory dispatcher, one GMMU, one command processor with its
+ * channels, and one register file. Host virtual accesses go through
  * the host window: they translate from the page directory base committed in the register file's BUS bank with the
  * GMMU walk that uses no TLB. Channels are bound by runlists submitted through the register file's RUNLIST bank. It
  * does not execute work.
@@ -26,7 +27,9 @@
 #include "gam_device_memory.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
+#include "gam_physical_memory.h"
 #include "gam_register_file.h"
+#include "gam_system_memory.h"
 
 #include <opengam.h>
 
@@ -103,6 +106,21 @@ public:
     // Return the mutable device memory owned by this GPU, or null if none has been created.
     memory::DeviceMemory* getDeviceMemory();
 
+    // Return the system-memory bus port owned by this GPU.
+    const memory::SystemMemory* getSystemMemory() const;
+
+    // Return the mutable system-memory bus port owned by this GPU.
+    memory::SystemMemory* getSystemMemory();
+
+    // Return the physical-memory dispatcher owned by this GPU, or null if none has been created.
+    const memory::PhysicalMemory* getPhysicalMemory() const;
+
+    // Return the mutable physical-memory dispatcher owned by this GPU, or null if none has been created.
+    memory::PhysicalMemory* getPhysicalMemory();
+
+    // Connect or disconnect the system-memory bus. Takes m_mutex once. A null pInterface disconnects.
+    GAMresult setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface);
+
     // Create the GMMU bound to this GPU's device memory. On failure, leave this GPU with no GMMU.
     GAMresult createGmmu();
 
@@ -153,7 +171,8 @@ public:
     GAMresult writeMemory(std::uint64_t virtAddr, const void* pSrc, std::size_t size);
 
     // Reset the register file, the command processor, GMMU translation state, and device memory, then walk owned
-    // GPCs. The object, handle, topology, device memory, command processor, GMMU, and register file remain valid.
+    // GPCs. The object, handle, topology, device memory, system-memory port, command processor, GMMU, and register
+    // file remain valid.
     // Takes m_mutex once.
     void reset();
 
@@ -161,8 +180,11 @@ private:
     // Destroy owned GPCs and release the GPC array.
     void destroyTopology();
 
-    // Destroy the owned device memory.
+    // Destroy the owned device memory and physical-memory dispatcher.
     void destroyDeviceMemory();
+
+    // Connect or disconnect the system-memory bus. Caller holds m_mutex.
+    GAMresult setSystemMemoryInterfaceLocked(const GAMsystemMemoryInterface* pInterface);
 
     // Destroy the owned GMMU.
     void destroyGmmu();
@@ -236,6 +258,12 @@ private:
 
     // Owned device memory, or null when this GPU has no device memory.
     memory::DeviceMemory* m_pDeviceMemory;
+
+    // Owned system-memory bus port. Always present for the lifetime of the GPU.
+    memory::SystemMemory m_systemMemory;
+
+    // Owned physical-memory dispatcher, or null when this GPU has no device memory.
+    memory::PhysicalMemory* m_pPhysicalMemory;
 
     // Owned GMMU, or null when this GPU has no GMMU.
     gmmu::Gmmu* m_pGmmu;

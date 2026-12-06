@@ -7,12 +7,12 @@
  * @file gam_runlist.h
  * @brief OpenGAM runlist entry format.
  *
- * A runlist is an array of 16-byte entries in device memory that starts at a 4 KiB aligned address. Software writes it
- * with the device-memory write interface and submits it with the runlist registers. Each entry is either a timeslice
- * group (TSG) header or a channel entry, selected by the type field of word 0. A TSG header is followed by exactly
- * `TSG_LENGTH` channel entries, which form that TSG; a channel entry outside a TSG is rejected. Fields use the same
- * byte offset and `high:low` notation as registers, and are read with the `gam_field.h` helpers. This header is
- * internal and is not installed.
+ * A runlist is an array of 16-byte entries that starts at a 4 KiB aligned address in device memory or system memory.
+ * Software writes it with the device-memory write interface and submits it with the runlist registers. Each entry is
+ * either a timeslice group (TSG) header or a channel entry, selected by the type field of word 0. A TSG header is
+ * followed by exactly `TSG_LENGTH` channel entries, which form that TSG; a channel entry outside a TSG is rejected.
+ * Fields use the same byte offset and `high:low` notation as registers, and are read with the `gam_field.h` helpers.
+ * This header is internal and is not installed.
  *
  *     Channel entry:
  *     0x00  GAM_RUNLIST_ENTRY_WORD_0  TYPE 0:0 (0), RUNQUEUE_SELECTOR 1:1, INST_APERTURE 5:4, USERD_APERTURE 7:6,
@@ -27,8 +27,9 @@
  *     0x08  GAM_RUNLIST_ENTRY_WORD_2  ID 11:0 (TSG ID)
  *     0x0C  GAM_RUNLIST_ENTRY_WORD_3  reserved
  *
- * The run-queue selector and timeslice fields are reserved and ignored. The USERD aperture and pointer are stored on
- * bind and checked when the channel is serviced. Bits without a field are reserved and ignored.
+ * The run-queue selector and timeslice fields are reserved and ignored. The instance-block and USERD apertures and
+ * pointers are stored on bind. USERD is checked when the channel is serviced. Bits without a field are reserved and
+ * ignored.
  *
  * @todo Honor the timeslice fields when channels are scheduled.
  */
@@ -53,14 +54,32 @@
 /** Channel entry: aperture that holds the instance block. */
 #define GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE 5 : 4
 
-/** The instance block is in device memory. This is the only accepted aperture. */
+/** The instance block is in device memory. */
 #define GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY 0U
+
+/** Hardware alias that is treated as device memory for the instance block. */
+#define GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY_ALIAS 1U
+
+/** The instance block is in coherent system memory. */
+#define GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+
+/** The instance block is in non-coherent system memory. */
+#define GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
 /** Channel entry: aperture that holds the USERD block. */
 #define GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE 7 : 6
 
-/** The USERD block is in device memory. This is the only accepted aperture. */
+/** The USERD block is in device memory. */
 #define GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY 0U
+
+/** Hardware value 1 for the USERD aperture. It is rejected. */
+#define GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_REJECTED 1U
+
+/** The USERD block is in coherent system memory. */
+#define GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+
+/** The USERD block is in non-coherent system memory. */
+#define GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
 /** Channel entry: bits 31:8 of the USERD physical address. */
 #define GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR 31 : 8

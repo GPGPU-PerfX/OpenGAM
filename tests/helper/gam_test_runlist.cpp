@@ -39,6 +39,22 @@ void GamTestRunlist::makeChannelEntry(std::uint32_t  channelId,
                                       std::uint64_t  userdPhysAddr,
                                       std::uint32_t* pWords)
 {
+    makeChannelEntry(channelId,
+                     GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY,
+                     instBlockPhysAddr,
+                     GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY,
+                     userdPhysAddr,
+                     pWords);
+}
+
+// =====================================================================================================================
+void GamTestRunlist::makeChannelEntry(std::uint32_t  channelId,
+                                      std::uint32_t  instAperture,
+                                      std::uint64_t  instBlockPhysAddr,
+                                      std::uint32_t  userdAperture,
+                                      std::uint64_t  userdPhysAddr,
+                                      std::uint32_t* pWords)
+{
     for (std::uint32_t i = 0; i < kTestRunlistEntryWordCount; ++i)
     {
         pWords[i] = 0;
@@ -46,11 +62,9 @@ void GamTestRunlist::makeChannelEntry(std::uint32_t  channelId,
 
     std::uint32_t word0 = 0;
     word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, word0, GAM_RUNLIST_ENTRY_WORD_0_TYPE_CHANNEL);
+    word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, word0, instAperture);
+    word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE, word0, userdAperture);
     word0               = GAM_FIELD_SET(
-        GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, word0, GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY);
-    word0 = GAM_FIELD_SET(
-        GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE, word0, GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY);
-    word0 = GAM_FIELD_SET(
         GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR, word0, static_cast<std::uint32_t>((userdPhysAddr >> 8) & 0xFFFFFFU));
 
     std::uint32_t word2 = 0;

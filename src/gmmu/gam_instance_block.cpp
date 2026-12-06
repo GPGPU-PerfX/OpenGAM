@@ -27,17 +27,19 @@ bool isPageInDeviceMemory(const memory::DeviceMemory* pDeviceMemory, std::uint64
 } // namespace
 
 // =====================================================================================================================
-GAMresult readInstanceBlockPageDirectoryBase(const memory::DeviceMemory* pDeviceMemory,
-                                             std::uint64_t               instBlockPhysAddr,
-                                             std::uint64_t*              pPageDirectoryBase)
+GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMemory,
+                                             memory::Aperture        instBlockAperture,
+                                             std::uint64_t           instBlockPhysAddr,
+                                             std::uint64_t*          pPageDirectoryBase)
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(pDeviceMemory != nullptr);
+    GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pPageDirectoryBase != nullptr);
     GAM_ASSERT(isPageAligned(instBlockPhysAddr));
 
-    if (!isPageInDeviceMemory(pDeviceMemory, instBlockPhysAddr))
+    if ((instBlockAperture == memory::Aperture::DeviceMemory) &&
+        (!isPageInDeviceMemory(pPhysicalMemory->getDeviceMemory(), instBlockPhysAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
@@ -45,19 +47,25 @@ GAMresult readInstanceBlockPageDirectoryBase(const memory::DeviceMemory* pDevice
     }
 
     std::uint32_t pageDirectoryBaseLo = 0;
-    result                            = pDeviceMemory->read(
-        instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_LO, &pageDirectoryBaseLo, sizeof(pageDirectoryBaseLo));
+    result                            = pPhysicalMemory->read(instBlockAperture,
+                                   instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_LO,
+                                   &pageDirectoryBaseLo,
+                                   sizeof(pageDirectoryBaseLo));
     if (result != GAM_SUCCESS)
     {
+        result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
         return result;
     }
 
     std::uint32_t pageDirectoryBaseHi = 0;
-    result                            = pDeviceMemory->read(
-        instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_HI, &pageDirectoryBaseHi, sizeof(pageDirectoryBaseHi));
+    result                            = pPhysicalMemory->read(instBlockAperture,
+                                   instBlockPhysAddr + GAM_INST_PAGE_DIRECTORY_BASE_HI,
+                                   &pageDirectoryBaseHi,
+                                   sizeof(pageDirectoryBaseHi));
     if (result != GAM_SUCCESS)
     {
+        result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
         return result;
     }
@@ -73,7 +81,7 @@ GAMresult readInstanceBlockPageDirectoryBase(const memory::DeviceMemory* pDevice
     }
 
     const std::uint64_t pageDirectoryBase = getInstanceBlockPageDirectoryBase(pageDirectoryBaseLo, pageDirectoryBaseHi);
-    if (!isPageInDeviceMemory(pDeviceMemory, pageDirectoryBase))
+    if (!isPageInDeviceMemory(pPhysicalMemory->getDeviceMemory(), pageDirectoryBase))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);

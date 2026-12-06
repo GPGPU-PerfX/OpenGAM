@@ -5,6 +5,8 @@
 
 #include "gam_runlist_bank.h"
 
+#include "gam_aperture.h"
+
 #include "gam_assert.h"
 #include "gam_field.h"
 #include "gam_log.h"
@@ -116,18 +118,25 @@ GAMresult RunlistBank::submitRunlist(std::uint32_t value)
 
     const std::uint32_t length = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_LENGTH, value);
     const std::uint32_t offset = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_OFFSET, value);
-    if ((GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE, m_submitBaseLo) !=
-         GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_DEVICE_MEMORY) ||
-        (offset != 0U))
+    if (offset != 0U)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
         return result;
     }
 
+    memory::Aperture aperture = memory::Aperture::DeviceMemory;
+    result                    = memory::decodeRunlistSubmitBaseAperture(
+        GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE, m_submitBaseLo), &aperture);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+        return result;
+    }
+
     const std::uint64_t ptrLo = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, m_submitBaseLo);
     const std::uint64_t ptrHi = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_HI_PTR, m_submitBaseHi);
-    result                    = m_pCmdProcessor->submitRunlist((ptrHi << 32) | (ptrLo << gmmu::kPageShift), length);
+    result = m_pCmdProcessor->submitRunlist(aperture, (ptrHi << 32) | (ptrLo << gmmu::kPageShift), length);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to submit runlist, result=%d", result);

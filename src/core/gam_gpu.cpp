@@ -32,6 +32,7 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_smCountPerTpc(0)
     , m_pGpcs(nullptr)
     , m_pDeviceMemory(nullptr)
+    , m_pPhysicalMemory(nullptr)
     , m_pGmmu(nullptr)
     , m_pCmdProcessor(nullptr)
     , m_pRegisterFile(nullptr)
@@ -238,13 +239,29 @@ GAMresult Gpu::createDeviceMemory(std::uint64_t size)
         return result;
     }
 
-    m_pDeviceMemory = pDeviceMemory;
+    memory::PhysicalMemory* pPhysicalMemory = new (std::nothrow) memory::PhysicalMemory(pDeviceMemory, &m_systemMemory);
+    if (pPhysicalMemory == nullptr)
+    {
+        delete pDeviceMemory;
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create gpu device memory, result=%d", result);
+        return result;
+    }
+
+    m_pDeviceMemory   = pDeviceMemory;
+    m_pPhysicalMemory = pPhysicalMemory;
     return result;
 }
 
 // =====================================================================================================================
 void Gpu::destroyDeviceMemory()
 {
+    if (m_pPhysicalMemory != nullptr)
+    {
+        delete m_pPhysicalMemory;
+        m_pPhysicalMemory = nullptr;
+    }
+
     if (m_pDeviceMemory == nullptr)
     {
         return;
@@ -264,6 +281,57 @@ const memory::DeviceMemory* Gpu::getDeviceMemory() const
 memory::DeviceMemory* Gpu::getDeviceMemory()
 {
     return const_cast<memory::DeviceMemory*>(static_cast<const Gpu*>(this)->getDeviceMemory());
+}
+
+// =====================================================================================================================
+const memory::SystemMemory* Gpu::getSystemMemory() const
+{
+    return &m_systemMemory;
+}
+
+// =====================================================================================================================
+memory::SystemMemory* Gpu::getSystemMemory()
+{
+    return const_cast<memory::SystemMemory*>(static_cast<const Gpu*>(this)->getSystemMemory());
+}
+
+// =====================================================================================================================
+const memory::PhysicalMemory* Gpu::getPhysicalMemory() const
+{
+    return m_pPhysicalMemory;
+}
+
+// =====================================================================================================================
+memory::PhysicalMemory* Gpu::getPhysicalMemory()
+{
+    return const_cast<memory::PhysicalMemory*>(static_cast<const Gpu*>(this)->getPhysicalMemory());
+}
+
+// =====================================================================================================================
+GAMresult Gpu::setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    const int lockResult = pthread_mutex_lock(&m_mutex);
+    GAM_ASSERT(lockResult == 0);
+    (void)lockResult;
+
+    result = setSystemMemoryInterfaceLocked(pInterface);
+
+    const int unlockResult = pthread_mutex_unlock(&m_mutex);
+    GAM_ASSERT(unlockResult == 0);
+    (void)unlockResult;
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::setSystemMemoryInterfaceLocked(const GAMsystemMemoryInterface* pInterface)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    m_systemMemory.setInterface(pInterface);
+    return result;
 }
 
 // =====================================================================================================================
@@ -314,7 +382,7 @@ GAMresult Gpu::createCmdProcessor()
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((m_pCmdProcessor != nullptr) || (m_pGmmu == nullptr))
+    if ((m_pCmdProcessor != nullptr) || (m_pGmmu == nullptr) || (m_pPhysicalMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
@@ -322,7 +390,7 @@ GAMresult Gpu::createCmdProcessor()
     }
 
     cp::CmdProcessor* pCmdProcessor = nullptr;
-    result                          = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu);
+    result                          = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu, m_pPhysicalMemory);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
@@ -369,7 +437,7 @@ GAMresult Gpu::createRegisterFile()
         return result;
     }
 
-    if ((m_pDeviceMemory == nullptr) || (m_pGmmu == nullptr) || (m_pCmdProcessor == nullptr))
+    if ((m_pPhysicalMemory == nullptr) || (m_pGmmu == nullptr) || (m_pCmdProcessor == nullptr))
     {
         result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -378,7 +446,7 @@ GAMresult Gpu::createRegisterFile()
 
     mmio::RegisterFile* pRegisterFile = nullptr;
     result =
-        mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pDeviceMemory, m_pGmmu, m_pCmdProcessor);
+        mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);

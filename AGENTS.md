@@ -53,9 +53,13 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-- `src/memory/` — internal device physical memory type `gam::memory::DeviceMemory`.
-  - Each GPU owns one device-memory object, a flat physical address space
-    `[0, size)`. Physical address 0 is valid.
+- `src/memory/` — internal physical-memory types: `gam::memory::DeviceMemory`,
+  `gam::memory::SystemMemory`, `gam::memory::PhysicalMemory`, and `gam::memory::Aperture`.
+  - Each GPU owns one device-memory object, a flat physical address space `[0, size)`.
+    Physical address 0 is valid.
+  - Each GPU also owns one system-memory bus port. When connected through
+    `gamGpuSetSystemMemoryInterface`, reads and writes with a system-memory aperture go
+    through the embedder callbacks. `PhysicalMemory` is a non-owning dispatcher over both.
   - Built as the static library `libmemory.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -70,7 +74,9 @@ This file is the working guide for changes in this repository:
     TLB. `translateFromPageDirectoryBase` looks up the TLB first and walks on a miss.
     The host window and channels use that translate path.
   - `gam_instance_block.h` defines the 4 KiB instance-block format (the hardware
-    layout, with the channel host state in bytes 0x000 to 0x1FF and the page directory base at byte 0x200) and
+    layout,
+    with the channel host state in bytes 0x000 to 0x1FF
+    and the page directory base at byte 0x200) and
     `gam_page_table.h` the page-table format. Both are internal and are not
     installed. `readInstanceBlockPageDirectoryBase` reads and checks the page
     directory base of an instance block; the BUS bank and the command processor
@@ -116,8 +122,9 @@ This file is the working guide for changes in this repository:
     `include/opengam_registers.h`.
   - The register file holds non-owning pointers to the GPU's device memory, GMMU, and
     command processor. The GMMU and the command processor must outlive the register
-    file. The BUS bank reads instance blocks from device memory when a host window
-    binding is committed, and holds the committed window mode and page directory base.
+    file. The BUS bank reads instance blocks through the bound aperture when a host window binding
+    is committed,
+    and holds the committed window mode and page directory base.
     The MMU bank programs TLB invalidates on the GMMU. The RUNLIST bank submits
     runlists and doorbells to the command processor.
   - Built as the static library `libmmio.a`.
@@ -275,6 +282,9 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Command-processor coverage lives in `GamCmdProcessorTest`,
   `GamCmdProcessorCreateTest`, and `GamGpuRegistryCmdProcessorTest`.
 - Runlist register coverage lives in `GamRunlistTest`.
+- System-memory bus coverage lives in `GamSystemMemoryInterfaceTest`,
+  `GamSystemMemoryTest`, `GamRunlistSystemMemoryTest`, and
+  `GamHostWindowSystemMemoryTest`.
 - Register-space coverage lives in `GamRegisterFileTest`, `GamRegisterTest`,
   `GamRegisterInitTest`, and `GamGpuRegistryRegisterFileTest`.
 - Host window coverage lives in `GamBusBankHostWindowTest`, `GamHostWindowTest`,
@@ -328,7 +338,7 @@ The workflow:
   `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`,
   `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`,
   `gamGpuWritePhysicalMemory`, `gamGpuReadRegister`, `gamGpuWriteRegister`,
-  `gamGpuReadMemory`, and `gamGpuWriteMemory`.
+  `gamGpuReadMemory`, `gamGpuWriteMemory`, and `gamGpuSetSystemMemoryInterface`.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.
   It does not register a GPU.
@@ -371,18 +381,19 @@ The workflow:
     count may be 0.
 
 - `gamGpuDestroy(GAMgpu gpu)` unregisters and destroys that GPU, its register
-  file, its command processor, its GMMU, its device memory, and its GPC, TPC, and SM tree. The
-  handle becomes invalid. Handle value 0, a handle that was never issued, or
-  a handle that was already destroyed returns `GAM_ERROR_INVALID_HANDLE`. This
-  does not deinitialize the library.
+  file, its command processor, its GMMU, its device memory, its system-memory bus
+  port, and its GPC, TPC, and SM tree. The handle becomes invalid. Handle value 0, a
+  handle that was never issued, or a handle that was already destroyed returns
+  `GAM_ERROR_INVALID_HANDLE`. This does not deinitialize the library.
 
 - `gamGpuReset(GAMgpu gpu)` resets that GPU's state. It first restores every register to
   its reset value, then resets the command processor, which unbinds every channel and
   clears every pending doorbell, then clears the GMMU TLB, then resets device memory
   (releases touched pages), and then walks the GPC, TPC, and SM tree, calling `reset()`
   on each node. It does not destroy or rebuild the tree, the device memory, the command
-  processor, the GMMU, or the register file, and it does not change the device-memory
-  size or topology counts. The object and handle remain valid. Handle value 0, a handle
+  processor, the GMMU, or the register file, it does not change the device-memory size or
+  topology counts, and it does not clear the system-memory bus port. The object and handle
+  remain valid. Handle value 0, a handle
   that was never issued, or a handle that was already destroyed returns
   `GAM_ERROR_INVALID_HANDLE`. Translation state, including TLB contents, is internal and
   is cleared by reset. Channel bindings, pending doorbells, and device-memory contents
@@ -469,11 +480,15 @@ The workflow:
     registers only stage values. Writing `SUBMIT` is the trigger: it decodes the whole
     runlist of 16-byte TSG headers and channel entries, then binds every listed channel
     to its instance block and unbinds every other channel, in the same call, so
-    `SUBMIT_INFO.PENDING` always reads 0. LENGTH 0 unbinds every channel. Only a
-    device-memory aperture and OFFSET 0 are accepted. A rejected submit returns
-    `GAM_ERROR_INVALID_VALUE`, changes no binding, and keeps the last submitted `SUBMIT`
-    value and the staged base. A submit does not read instance blocks; a channel reads
-    its page directory base from its instance block each time it translates. A doorbell
+    `SUBMIT_INFO.PENDING` always reads 0. LENGTH 0 unbinds every channel. The submit-base
+    aperture accepts 0 (device memory), 2 (coherent system memory), and 3 (non-coherent
+    system memory). OFFSET must be 0. Channel-entry instance-block apertures 0 and 1 are
+    device memory (value 1 is a hardware alias), and 2 and 3 are system memory. Channel-entry
+    USERD apertures accept 0, 2, and 3; value 1 is rejected. Page-directory apertures other
+    than device memory remain rejected. A rejected submit returns `GAM_ERROR_INVALID_VALUE`,
+    changes no binding, and keeps the last submitted `SUBMIT` value and the staged base. A
+    submit does not read instance blocks; a channel reads its page directory base from its
+    instance block each time it translates. A doorbell
     write marks the channel pending, even when it is unbound; CHANNEL_ID above 31 or a
     nonzero FUNCTION_ID is rejected. Pending survives submits and is cleared only by
     reset.
@@ -486,30 +501,32 @@ The workflow:
 
 - `gamGpuCreate`, `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetAttribute`,
   `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, `gamGpuReadRegister`,
-  `gamGpuWriteRegister`, `gamGpuReadMemory`, and `gamGpuWriteMemory` return
-  `GAM_ERROR_NOT_INITIALIZED` or `GAM_ERROR_DEINITIALIZED` under the same conditions as
-  `gamGpuGetCount` and `gamGpuGet`. An invalid handle, including handle value 0, a handle that
-  was never issued, or a handle that was already destroyed, returns
-  `GAM_ERROR_INVALID_HANDLE`.
+  `gamGpuWriteRegister`, `gamGpuReadMemory`, `gamGpuWriteMemory`, and
+  `gamGpuSetSystemMemoryInterface` return `GAM_ERROR_NOT_INITIALIZED` or
+  `GAM_ERROR_DEINITIALIZED` under the same conditions as `gamGpuGetCount` and `gamGpuGet`. An
+  invalid handle, including handle value 0, a handle that was never issued, or a handle that
+  was already destroyed, returns `GAM_ERROR_INVALID_HANDLE`.
 
 - The host window is bound with the BUS bank bind registers.
   - `BIND_LO` fields are `PENDING` (0:0, read-only, always 0 after a write returns),
-    `MODE` (1:1, 0 physical, 1 virtual), `APERTURE` (3:2, only 0 = device memory), and
-    `PTR` (31:12, instance block address bits 31:12). `BIND_HI` holds address bits 63:32.
+    `MODE` (1:1, 0 physical, 1 virtual), `APERTURE` (3:2, 0 = device memory, 2 = coherent
+    system memory, 3 = non-coherent system memory), and `PTR` (31:12, instance block address
+    bits 31:12). `BIND_HI` holds address bits 63:32.
   - A write to `BIND_LO` only stages it. A write to `BIND_HI` commits the staged
     `BIND_LO` with the written `BIND_HI` inside the same call.
   - A physical-mode commit always succeeds and does not read the instance block. Physical
     mode is the reset state; it is not a second physical access path.
-  - A virtual-mode commit reads the 4 KiB, 4 KiB aligned instance block from device
-    memory. The instance block uses the hardware layout: its page directory base is at
-    word 128. The word at byte 0x200 holds the page directory aperture (1:0, only 0 =
-    device memory), `USE_VER2_PT_FORMAT` (10:10, must be 1), and page directory bits
-    31:12; the word at byte 0x204 holds page directory bits 63:32. `USE_VER2_PT_FORMAT`
-    selects OpenGAM's own four-level, 48-bit format of 4 KiB pages. All other bytes are
-    reserved and ignored, including the channel host state in bytes 0x000 to 0x1FF, the
-    volatile bit (2), the fault-replay bits (4 and 5), the big-page-size bit (11), and the
-    subcontext page directory bases from byte 0x298. An all-zero instance block does not
-    set `USE_VER2_PT_FORMAT`, so it is rejected.
+  - A virtual-mode commit reads the 4 KiB, 4 KiB aligned instance block from the aperture
+    named by `BIND_LO`. System-memory instance blocks require a connected system-memory
+    bus. The instance block uses the hardware layout: its page directory base is at word
+    128. The word at byte 0x200 holds the page directory aperture (1:0, only 0 = device
+    memory), `USE_VER2_PT_FORMAT` (10:10, must be 1), and page directory bits 31:12; the
+    word at byte 0x204 holds page directory bits 63:32. `USE_VER2_PT_FORMAT` selects
+    OpenGAM's own four-level, 48-bit format of 4 KiB pages. All other bytes are reserved
+    and ignored, including the channel host state in bytes 0x000 to 0x1FF, the volatile bit
+    (2), the fault-replay bits (4 and 5), the big-page-size bit (11), and the subcontext
+    page directory bases from byte 0x298. An all-zero instance block does not set
+    `USE_VER2_PT_FORMAT`, so it is rejected.
   - A rejected aperture, an instance block without `USE_VER2_PT_FORMAT`, or an instance
     block or page directory that does not lie entirely in device memory, fails the commit
     with `GAM_ERROR_INVALID_VALUE`.
@@ -534,6 +551,29 @@ The workflow:
     translation.
   - A zero `size` succeeds without translating when the pointer is non-null, `virtAddr` is
     below `2^48`, and the window is in virtual mode.
+
+- `gamGpuSetSystemMemoryInterface(GAMgpu gpu, const GAMsystemMemoryInterface*
+  systemMemoryInterface, uint32_t flags)` connects or disconnects the system-memory bus of
+  one registered GPU.
+  - `flags` must be 0. Any other value returns `GAM_ERROR_INVALID_VALUE` and leaves the
+    existing port unchanged.
+  - A non-null `systemMemoryInterface` is copied by value. Both `read` and `write` must be
+    non-null; otherwise the call returns `GAM_ERROR_INVALID_VALUE` and leaves the existing
+    port unchanged. `userData` is returned to the callbacks unchanged.
+  - A null `systemMemoryInterface` disconnects the port.
+  - There is no interface that registers host memory regions. Mapping bus addresses to host
+    memory belongs to the embedder.
+  - OpenGAM calls the callbacks from the thread that entered the library, while holding the
+    per-GPU lock. Each request has `size` greater than 0, does not cross a 4 KiB bus-address
+    boundary, and passes `accessFlags` of 0 or `GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT`.
+  - Callbacks must not call any OpenGAM function. Any non-`GAM_SUCCESS` return is a bus
+    failure. A data-path access with no connected port, or with a failing callback, returns
+    `GAM_ERROR_NOT_MAPPED`. Submit and bind paths that need the bus and fail return
+    `GAM_ERROR_INVALID_VALUE`.
+  - `gamGpuReset` keeps the port. `gamGpuDestroy` drops it.
+  - `GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT` (bit 0) is the only defined access flag. Coherent
+    and non-coherent accesses behave the same inside OpenGAM except for the flag passed to
+    the callback.
 
 - `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
@@ -627,14 +667,15 @@ The workflow:
 - The number of page-table pages is limited only by the GPU's device-memory
   capacity. That capacity is not declared in `include/opengam.h`.
 - `gamGpuDestroy` and `gamDeinit` destroy the register file, the tree, the
-  command processor, the GMMU, and the device memory with the GPU.
+  command processor, the GMMU, the device memory, and the system-memory bus port with the
+  GPU.
 - `gamGpuReset` first calls `reset()` on the register file, then on the
   command processor, then on the GMMU, then on device memory, and then on each GPC, TPC, and SM. The
   command-processor reset unbinds every channel and clears every pending doorbell.
   The GMMU reset clears the TLB. The device-memory reset releases touched pages.
   Reset does not destroy or rebuild the tree, the device memory, the command
-  processor, the GMMU, or the register file, and it does not change the
-  device-memory size or topology counts.
+  processor, the GMMU, or the register file, it does not change the device-memory size or
+  topology counts, and it does not clear the system-memory bus port.
 - The register file is created after the command processor, because register
   banks control the other units, and is reset before them. Its reset returns the host
   window to physical mode before device memory is cleared.
@@ -647,10 +688,11 @@ The workflow:
   `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
   access to the GPU registry, including the handle lookup used by
   `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`,
-  `gamGpuReadRegister`, `gamGpuWriteRegister`, `gamGpuReadMemory`, and
-  `gamGpuWriteMemory`.
+  `gamGpuReadRegister`, `gamGpuWriteRegister`, `gamGpuReadMemory`, `gamGpuWriteMemory`, and
+  `gamGpuSetSystemMemoryInterface`.
 - The logger has its own mutex. Log callbacks must not log, because the logger
-  holds its mutex around the callback.
+  holds its mutex around the callback. System-memory callbacks must not call any OpenGAM
+  function, because the per-GPU mutex is already held.
 
 ### GPU lifetime
 
@@ -665,8 +707,10 @@ The workflow:
 - Each GPU has a non-recursive mutex, taken once at the GPU boundary on each
   of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`,
   `gamGpuReadRegister`, `gamGpuWriteRegister`, `gamGpuReadMemory`, `gamGpuWriteMemory`,
-  and `gamGpuReset`. Components take no locks of their own. A host window commit and its
-  instance-block read complete inside one `writeRegisterLocked` critical section.
+  `gamGpuSetSystemMemoryInterface`, and `gamGpuReset`. Components take no locks of their
+  own. A host window commit and its instance-block read complete inside one
+  `writeRegisterLocked` critical section. System-memory bus callbacks run under that same
+  per-GPU lock.
 - Internal paths that already hold the GPU mutex use the `Locked` suffix, never
   `Held`. `*Locked` paths must not take the same mutex again.
 - Lock order is the `GlobalManager` mutex, then the per-GPU mutex, then the
@@ -681,9 +725,9 @@ The workflow:
 
 ### Components
 
-- `Gmmu`, `Tlb`, `DeviceMemory`, `CmdProcessor`, and `RegisterFile` and its
-  banks take no locks. They rely on
-  the caller and on the GPU that owns them for serialization.
+- `Gmmu`, `Tlb`, `DeviceMemory`, `SystemMemory`, `PhysicalMemory`, `CmdProcessor`, and
+  `RegisterFile` and its banks take no locks. They rely on the caller and on the GPU that
+  owns them for serialization.
 - OpenGAM does not share one GPU across processes.
 
 When adding a new public function, do all of the following in the same change:

@@ -18,12 +18,11 @@
  *
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
  * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory,
- * ::gamGpuWritePhysicalMemory, ::gamGpuReadRegister, ::gamGpuWriteRegister, ::gamGpuReadMemory, and
- * ::gamGpuWriteMemory. Register offsets and fields are declared in `opengam_registers.h`, which this header does not
- * include. Additional functions will be added to this
- * header without changing the meaning of existing symbols, result codes, or version encoding. New public functions must
- * also be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in
- * `opengam_typedefs.h`.
+ * ::gamGpuWritePhysicalMemory, ::gamGpuReadRegister, ::gamGpuWriteRegister, ::gamGpuReadMemory,
+ * ::gamGpuWriteMemory, and ::gamGpuSetSystemMemoryInterface. Register offsets and fields are declared in
+ * `opengam_registers.h`, which this header does not include. Additional functions will be added to this header without
+ * changing the meaning of existing symbols, result codes, or version encoding. New public functions must also be added
+ * to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -607,6 +606,100 @@ GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, uint64_t virtAddr, void* dst, size
  * ::GAM_ERROR_DEINITIALIZED
  */
 GAMresult GAMAPI gamGpuWriteMemory(GAMgpu gpu, uint64_t virtAddr, const void* src, size_t size);
+
+/**
+ * @def GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT
+ * @brief Attribute bit of one system-memory request that selected non-coherent system memory.
+ *
+ * OpenGAM sets this bit in the `accessFlags` argument of a system-memory callback when the aperture that selected the
+ * request is non-coherent system memory. Coherent system-memory requests pass `accessFlags` 0.
+ */
+#define GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT 0x1U
+
+/**
+ * @brief Reads bytes from a system-memory bus address.
+ *
+ * Copies \p size bytes at bus address \p busAddr into \p dst. Return ::GAM_SUCCESS only when every byte was read.
+ * OpenGAM calls this from the thread that entered the library, while holding the per-GPU lock. \p size is greater than
+ * 0, the request does not cross a 4 KiB bus-address boundary, and \p accessFlags is 0 or
+ * ::GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT. The callback must not call any OpenGAM function.
+ *
+ * @param userData Value from ::GAMsystemMemoryInterface::userData.
+ * @param busAddr Starting system-memory bus address.
+ * @param dst Destination buffer. Must be non-null.
+ * @param size Number of bytes to read. Greater than 0 and within one 4 KiB bus-address page.
+ * @param accessFlags 0 or ::GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT.
+ *
+ * @return
+ * ::GAM_SUCCESS on a complete read; any other ::GAMresult is treated as a bus failure.
+ */
+typedef GAMresult(
+    GAMAPI* GAMsystemMemoryReadFn)(void* userData, uint64_t busAddr, void* dst, size_t size, uint32_t accessFlags);
+
+/**
+ * @brief Writes bytes to a system-memory bus address.
+ *
+ * Copies \p size bytes from \p src to bus address \p busAddr. Return ::GAM_SUCCESS only when every byte was written.
+ * The calling-thread, lock, size, boundary, accessFlags, and re-entrancy rules are the same as for
+ * ::GAMsystemMemoryReadFn.
+ *
+ * @param userData Value from ::GAMsystemMemoryInterface::userData.
+ * @param busAddr Starting system-memory bus address.
+ * @param src Source buffer. Must be non-null.
+ * @param size Number of bytes to write. Greater than 0 and within one 4 KiB bus-address page.
+ * @param accessFlags 0 or ::GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT.
+ *
+ * @return
+ * ::GAM_SUCCESS on a complete write; any other ::GAMresult is treated as a bus failure.
+ */
+typedef GAMresult(GAMAPI* GAMsystemMemoryWriteFn)(void*       userData,
+                                                  uint64_t    busAddr,
+                                                  const void* src,
+                                                  size_t      size,
+                                                  uint32_t    accessFlags);
+
+/**
+ * @brief Embedder callbacks for the system-memory bus of one GPU.
+ *
+ * OpenGAM copies the structure by value. \p userData is passed back unchanged. There is no interface that registers
+ * host memory regions: mapping bus addresses to host memory belongs to the embedder.
+ */
+typedef struct GAMsystemMemoryInterface
+{
+    /** Reads system memory. Must be non-null when the structure is used to connect a port. */
+    GAMsystemMemoryReadFn read;
+
+    /** Writes system memory. Must be non-null when the structure is used to connect a port. */
+    GAMsystemMemoryWriteFn write;
+
+    /** Opaque embedder pointer returned to the callbacks. */
+    void* userData;
+} GAMsystemMemoryInterface;
+
+/**
+ * @brief Connects or disconnects the system-memory bus of a registered GPU.
+ *
+ * When \p systemMemoryInterface is non-null, OpenGAM copies the structure and uses it for later system-memory accesses
+ * on \p gpu. When \p systemMemoryInterface is null, the bus is disconnected. \p flags must be 0.
+ *
+ * A null \p read or \p write in a non-null structure, a non-zero \p flags, an invalid handle, or a missing prior
+ * ::gamInit returns ::GAM_ERROR_INVALID_VALUE and does not change any already connected port. ::gamGpuReset keeps the
+ * port; ::gamGpuDestroy drops it.
+ *
+ * @param gpu Handle of the GPU whose system-memory bus to configure.
+ * @param systemMemoryInterface Interface to connect, or null to disconnect.
+ * @param flags Must be 0.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu                          gpu,
+                                                const GAMsystemMemoryInterface* systemMemoryInterface,
+                                                int                             flags);
 
 /** @} */
 

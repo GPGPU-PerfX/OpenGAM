@@ -8,8 +8,10 @@
 #include "gam_field.h"
 #include "gam_gmmu.h"
 #include "gam_instance_block.h"
+#include "gam_physical_memory.h"
 #include "gam_register_file.h"
 #include "gam_settings.h"
+#include "gam_system_memory.h"
 #include "gam_test_instance_block.h"
 #include "gam_test_page_allocator.h"
 #include "gam_test_page_table_builder.h"
@@ -61,10 +63,12 @@ protected:
     {
         ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
+        m_pPhysicalMemory = new gam::memory::PhysicalMemory(m_pDeviceMemory, &m_systemMemory);
+        ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu), GAM_SUCCESS);
+        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::mmio::RegisterFile::create(
-                      &m_pRegisterFile, {0x01, 0x00, 0x01, 0x00}, m_pDeviceMemory, m_pGmmu, m_pCmdProcessor),
+                      &m_pRegisterFile, {0x01, 0x00, 0x01, 0x00}, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor),
                   GAM_SUCCESS);
     }
 
@@ -76,6 +80,8 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pGmmu;
         m_pGmmu = nullptr;
+        delete m_pPhysicalMemory;
+        m_pPhysicalMemory = nullptr;
         delete m_pDeviceMemory;
         m_pDeviceMemory = nullptr;
     }
@@ -104,10 +110,12 @@ protected:
                                       GamTestInstanceBlock::makeBindHi(instBlockPhysAddr));
     }
 
-    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
-    gam::mmio::RegisterFile*   m_pRegisterFile = nullptr;
+    gam::memory::DeviceMemory*   m_pDeviceMemory = nullptr;
+    gam::memory::SystemMemory    m_systemMemory;
+    gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
+    gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
+    gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
+    gam::mmio::RegisterFile*     m_pRegisterFile   = nullptr;
 };
 
 TEST_F(GamBusBankHostWindowTest, ResetStateIsPhysicalMode)

@@ -5,6 +5,7 @@
 
 #include "gam_cmd_processor.h"
 
+#include "gam_aperture.h"
 #include "gam_assert.h"
 #include "gam_field.h"
 #include "gam_gpfifo.h"
@@ -36,30 +37,34 @@ std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
 } // namespace
 
 // =====================================================================================================================
-CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu)
+CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory)
     : m_pGmmu(pGmmu)
+    , m_pPhysicalMemory(pPhysicalMemory)
     , m_channels()
     , m_submitOrder()
     , m_submitOrderCount(0)
 {
+    GAM_ASSERT(pPhysicalMemory != nullptr);
 }
 
 // =====================================================================================================================
 CmdProcessor::~CmdProcessor() {}
 
 // =====================================================================================================================
-GAMresult CmdProcessor::create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu)
+GAMresult CmdProcessor::create(CmdProcessor**          ppCmdProcessor,
+                               gmmu::Gmmu*             pGmmu,
+                               memory::PhysicalMemory* pPhysicalMemory)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr))
+    if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create command processor, result=%d", result);
         return result;
     }
 
-    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu);
+    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory);
     if (pCmdProcessor == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -72,16 +77,20 @@ GAMresult CmdProcessor::create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu)
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::readRunlistEntry(std::uint64_t entryPhysAddr, std::uint32_t* pWords) const
+GAMresult CmdProcessor::readRunlistEntry(memory::Aperture aperture,
+                                         std::uint64_t    entryPhysAddr,
+                                         std::uint32_t*   pWords) const
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pWords != nullptr);
-    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
 
-    result = m_pGmmu->getDeviceMemory()->read(entryPhysAddr, pWords, kRunlistEntrySize);
+    result = m_pPhysicalMemory->read(aperture, entryPhysAddr, pWords, kRunlistEntrySize);
     if (result != GAM_SUCCESS)
     {
+        // Submit paths report bus failures as invalid values.
+        result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read runlist entry, result=%d", result);
         return result;
     }
@@ -90,37 +99,50 @@ GAMresult CmdProcessor::readRunlistEntry(std::uint64_t entryPhysAddr, std::uint3
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32_t entryCount)
+GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
+                                      std::uint64_t    runlistPhysAddr,
+                                      std::uint32_t    entryCount)
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(gmmu::isPageAligned(runlistPhysAddr));
 
     // An empty runlist reads no entry and unbinds every channel.
-    const std::uint64_t memSize      = m_pGmmu->getDeviceMemory()->getSize();
     const std::uint64_t runlistBytes = static_cast<std::uint64_t>(entryCount) * kRunlistEntrySize;
-    if ((entryCount > kMaxRunlistEntryCount) ||
-        ((entryCount != 0U) && ((runlistPhysAddr > memSize) || (runlistBytes > (memSize - runlistPhysAddr)))))
+    if (entryCount > kMaxRunlistEntryCount)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
         return result;
     }
 
+    if ((entryCount != 0U) && (runlistAperture == memory::Aperture::DeviceMemory))
+    {
+        const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
+        if ((runlistPhysAddr > memSize) || (runlistBytes > (memSize - runlistPhysAddr)))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+            return result;
+        }
+    }
+
     // Decode the whole runlist before any channel changes, so a rejected runlist leaves every binding unchanged.
-    bool          listed[kMaxChannelCount]             = {};
-    std::uint64_t instBlockPhysAddrs[kMaxChannelCount] = {};
-    std::uint64_t userdPhysAddrs[kMaxChannelCount]     = {};
-    std::uint32_t userdApertures[kMaxChannelCount]     = {};
-    std::uint32_t submitOrder[kMaxChannelCount]        = {};
-    std::uint32_t submitOrderCount                     = 0;
-    bool          tsgListed[kMaxTsgCount]              = {};
-    std::uint32_t tsgRemaining                         = 0;
+    bool             listed[kMaxChannelCount]             = {};
+    std::uint64_t    instBlockPhysAddrs[kMaxChannelCount] = {};
+    std::uint64_t    userdPhysAddrs[kMaxChannelCount]     = {};
+    memory::Aperture instBlockApertures[kMaxChannelCount] = {};
+    memory::Aperture userdApertures[kMaxChannelCount]     = {};
+    std::uint32_t    submitOrder[kMaxChannelCount]        = {};
+    std::uint32_t    submitOrderCount                     = 0;
+    bool             tsgListed[kMaxTsgCount]              = {};
+    std::uint32_t    tsgRemaining                         = 0;
     for (std::uint32_t i = 0; i < entryCount; ++i)
     {
         std::uint32_t words[kRunlistEntryWordCount] = {};
-        result = readRunlistEntry(runlistPhysAddr + (static_cast<std::uint64_t>(i) * kRunlistEntrySize), words);
+        result                                      = readRunlistEntry(
+            runlistAperture, runlistPhysAddr + (static_cast<std::uint64_t>(i) * kRunlistEntrySize), words);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
@@ -150,11 +172,27 @@ GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32
         else
         {
             // A channel entry must belong to a TSG, and each channel ID appears once.
-            if ((tsgRemaining == 0U) || (id >= kMaxChannelCount) || listed[id] ||
-                (GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, word0) !=
-                 GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_DEVICE_MEMORY))
+            if ((tsgRemaining == 0U) || (id >= kMaxChannelCount) || listed[id])
             {
                 result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+                return result;
+            }
+
+            memory::Aperture instAperture = memory::Aperture::DeviceMemory;
+            result                        = memory::decodeRunlistInstanceBlockAperture(
+                GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, word0), &instAperture);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
+                return result;
+            }
+
+            memory::Aperture userdAperture = memory::Aperture::DeviceMemory;
+            result = memory::decodeRunlistUserdAperture(GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE, word0),
+                                                        &userdAperture);
+            if (result != GAM_SUCCESS)
+            {
                 GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
                 return result;
             }
@@ -164,9 +202,10 @@ GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32
             const std::uint64_t userdPtrLo = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR, word0);
             const std::uint64_t userdPtrHi = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_USERD_PTR, word1);
             listed[id]                     = true;
+            instBlockApertures[id]         = instAperture;
             instBlockPhysAddrs[id]         = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
+            userdApertures[id]             = userdAperture;
             userdPhysAddrs[id]             = (userdPtrHi << 32) | (userdPtrLo << GAM_RUNLIST_ENTRY_USERD_PTR_SHIFT);
-            userdApertures[id]             = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE, word0);
             submitOrder[submitOrderCount]  = id;
             ++submitOrderCount;
             --tsgRemaining;
@@ -185,8 +224,10 @@ GAMresult CmdProcessor::submitRunlist(std::uint64_t runlistPhysAddr, std::uint32
     {
         if (listed[channelId])
         {
-            m_channels[channelId].bind(
-                instBlockPhysAddrs[channelId], userdPhysAddrs[channelId], userdApertures[channelId]);
+            m_channels[channelId].bind(instBlockApertures[channelId],
+                                       instBlockPhysAddrs[channelId],
+                                       userdApertures[channelId],
+                                       userdPhysAddrs[channelId]);
         }
         else
         {
@@ -336,7 +377,7 @@ GAMresult CmdProcessor::translate(std::uint32_t channelId, std::uint64_t virtAdd
 
     std::uint64_t pageDirectoryBase = 0;
     result                          = gmmu::readInstanceBlockPageDirectoryBase(
-        m_pGmmu->getDeviceMemory(), channel.getInstanceBlockPhysAddr(), &pageDirectoryBase);
+        m_pPhysicalMemory, channel.getInstanceBlockAperture(), channel.getInstanceBlockPhysAddr(), &pageDirectoryBase);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
@@ -422,63 +463,65 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pState != nullptr);
-    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
 
-    if ((channel.getUserdAperture() != GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY) ||
-        (!isUserdAligned(channel.getUserdPhysAddr())))
+    if (!isUserdAligned(channel.getUserdPhysAddr()))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
 
-    const std::uint64_t memSize = m_pGmmu->getDeviceMemory()->getSize();
-    if ((channel.getUserdPhysAddr() > memSize) || (kUserdSize > (memSize - channel.getUserdPhysAddr())))
+    if (channel.getUserdAperture() == memory::Aperture::DeviceMemory)
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
-        return result;
+        const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
+        if ((channel.getUserdPhysAddr() > memSize) || (kUserdSize > (memSize - channel.getUserdPhysAddr())))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+            return result;
+        }
     }
 
-    const std::uint64_t inst          = channel.getInstanceBlockPhysAddr();
-    std::uint32_t       gpfifoBaseLo  = 0;
-    std::uint32_t       gpfifoBaseHi  = 0;
-    std::uint32_t       gpfifoGet     = 0;
-    std::uint32_t       semaAddrHi    = 0;
-    std::uint32_t       semaAddrLo    = 0;
-    std::uint32_t       semaPayloadLo = 0;
-    std::uint32_t       semaPayloadHi = 0;
-    std::uint32_t       gpfifoPut     = 0;
+    if (channel.getInstanceBlockAperture() == memory::Aperture::DeviceMemory)
+    {
+        const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemory()->getSize();
+        if ((channel.getInstanceBlockPhysAddr() > memSize) ||
+            (gmmu::kInstanceBlockSize > (memSize - channel.getInstanceBlockPhysAddr())))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+            return result;
+        }
+    }
 
-    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo));
+    const std::uint64_t    inst          = channel.getInstanceBlockPhysAddr();
+    const memory::Aperture instAperture  = channel.getInstanceBlockAperture();
+    const memory::Aperture userdAperture = channel.getUserdAperture();
+    std::uint32_t          gpfifoBaseLo  = 0;
+    std::uint32_t          gpfifoBaseHi  = 0;
+    std::uint32_t          gpfifoGet     = 0;
+    std::uint32_t          semaAddrHi    = 0;
+    std::uint32_t          semaAddrLo    = 0;
+    std::uint32_t          semaPayloadLo = 0;
+    std::uint32_t          semaPayloadHi = 0;
+    std::uint32_t          gpfifoPut     = 0;
+
+    result = m_pPhysicalMemory->read(instAperture, inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
 
-    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi));
+    result = m_pPhysicalMemory->read(instAperture, inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
 
-    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
-        return result;
-    }
-
-    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
-        return result;
-    }
-
-    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
+    result = m_pPhysicalMemory->read(instAperture, inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
@@ -486,7 +529,7 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
     }
 
     result =
-        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
+        m_pPhysicalMemory->read(instAperture, inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
@@ -494,15 +537,31 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
     }
 
     result =
-        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
+        m_pPhysicalMemory->read(instAperture, inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
 
-    result = m_pGmmu->getDeviceMemory()->read(
-        channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
+    result = m_pPhysicalMemory->read(
+        instAperture, inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(
+        instAperture, inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(
+        userdAperture, channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
@@ -527,43 +586,31 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
 
-    const std::uint64_t inst          = channel.getInstanceBlockPhysAddr();
-    const std::uint32_t gpfifoGet     = state.gpfifoGet;
-    const std::uint32_t gpfifoPut     = state.gpfifoPut;
-    std::uint32_t       semaAddrLo    = 0;
-    std::uint32_t       semaAddrHi    = 0;
-    const std::uint32_t semaPayloadLo = static_cast<std::uint32_t>(state.semaphorePayload);
-    const std::uint32_t semaPayloadHi = static_cast<std::uint32_t>(state.semaphorePayload >> 32);
+    const std::uint64_t    inst          = channel.getInstanceBlockPhysAddr();
+    const memory::Aperture instAperture  = channel.getInstanceBlockAperture();
+    const memory::Aperture userdAperture = channel.getUserdAperture();
+    const std::uint32_t    gpfifoGet     = state.gpfifoGet;
+    const std::uint32_t    gpfifoPut     = state.gpfifoPut;
+    std::uint32_t          semaAddrLo    = 0;
+    std::uint32_t          semaAddrHi    = 0;
+    const std::uint32_t    semaPayloadLo = static_cast<std::uint32_t>(state.semaphorePayload);
+    const std::uint32_t    semaPayloadHi = static_cast<std::uint32_t>(state.semaphorePayload >> 32);
 
     semaAddrLo = GAM_FIELD_SET(
         GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, 0U, static_cast<std::uint32_t>(state.semaphoreVirtAddr >> 2));
     semaAddrHi = GAM_FIELD_SET(
         GAM_INST_SEMAPHORE_ADDRESS_HI_OFFSET, 0U, static_cast<std::uint32_t>(state.semaphoreVirtAddr >> 32));
 
-    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
+    result = m_pPhysicalMemory->write(instAperture, inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
 
-    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
-        return result;
-    }
-
-    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
-        return result;
-    }
-
-    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
+    result = m_pPhysicalMemory->write(instAperture, inst + GAM_INST_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
@@ -571,7 +618,7 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
     }
 
     result =
-        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
+        m_pPhysicalMemory->write(instAperture, inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
@@ -579,15 +626,31 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
     }
 
     result =
-        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
+        m_pPhysicalMemory->write(instAperture, inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
 
-    result = m_pGmmu->getDeviceMemory()->write(
-        channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
+    result = m_pPhysicalMemory->write(
+        instAperture, inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->write(
+        instAperture, inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->write(
+        userdAperture, channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);

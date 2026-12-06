@@ -7,8 +7,9 @@
  * @file gam_instance_block.h
  * @brief OpenGAM instance-block format.
  *
- * An instance block is a 4 KiB, 4 KiB aligned structure in device memory that describes one virtual address space.
- * Software writes it with the device-memory write interface. The host window bind registers point at one instance
+ * An instance block is a 4 KiB, 4 KiB aligned structure in device memory or system memory that describes one virtual
+ * address space. Software writes a device-memory instance block with the device-memory write interface, or a
+ * system-memory instance block through the system-memory bus. The host window bind registers point at one instance
  * block, and each channel entry of a submitted runlist points at one. Fields use the byte offset and `high:low`
  * notation of the register definitions, and are read with the `gam_field.h` helpers. This header is internal and is not
  * installed.
@@ -47,9 +48,9 @@
 #ifndef OPENGAM_GMMU_GAM_INSTANCE_BLOCK_H
 #define OPENGAM_GMMU_GAM_INSTANCE_BLOCK_H
 
-#include "gam_device_memory.h"
 #include "gam_field.h"
 #include "gam_page_table.h"
+#include "gam_physical_memory.h"
 
 #include <opengam.h>
 
@@ -158,13 +159,15 @@ inline std::uint64_t getInstanceBlockPageDirectoryBase(std::uint32_t pageDirecto
     return (addrHi << 32) | (addrLo << kInstanceBlockShift);
 }
 
-// Read the page directory base words of the instance block at instBlockPhysAddr in pDeviceMemory, check them, and write
-// the page directory physical address to *pPageDirectoryBase. Return GAM_ERROR_INVALID_VALUE when the instance block or
-// its 4 KiB page directory does not lie entirely in device memory, or when the instance block names an aperture other
+// Read the page directory base words of the instance block at instBlockPhysAddr in instBlockAperture through
+// pPhysicalMemory, check them, and write the page directory physical address to *pPageDirectoryBase. The page directory
+// itself must still lie in device memory. Return GAM_ERROR_INVALID_VALUE when the instance block cannot be read, when
+// the page directory is not entirely in device memory, or when the instance block names a page-directory aperture other
 // than device memory or does not set USE_VER2_PT_FORMAT.
-GAMresult readInstanceBlockPageDirectoryBase(const memory::DeviceMemory* pDeviceMemory,
-                                             std::uint64_t               instBlockPhysAddr,
-                                             std::uint64_t*              pPageDirectoryBase);
+GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMemory,
+                                             memory::Aperture        instBlockAperture,
+                                             std::uint64_t           instBlockPhysAddr,
+                                             std::uint64_t*          pPageDirectoryBase);
 
 } // namespace gmmu
 } // namespace gam

@@ -395,3 +395,43 @@ extern "C" GAMresult GAMAPI gamGpuWriteMemory(GAMgpu gpu, uint64_t virtAddr, con
 
     return result;
 }
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu                          gpu,
+                                                           const GAMsystemMemoryInterface* systemMemoryInterface,
+                                                           int                             flags)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (flags != 0)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to set system memory interface, result=%d", result);
+        return result;
+    }
+
+    if ((systemMemoryInterface != nullptr) &&
+        ((systemMemoryInterface->read == nullptr) || (systemMemoryInterface->write == nullptr)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to set system memory interface, result=%d", result);
+        return result;
+    }
+
+    gam::core::Gpu* pGpu = nullptr;
+    result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set system memory interface, result=%d", result);
+        return result;
+    }
+
+    result = pGpu->setSystemMemoryInterface(systemMemoryInterface);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set system memory interface, result=%d", result);
+        return result;
+    }
+
+    return result;
+}

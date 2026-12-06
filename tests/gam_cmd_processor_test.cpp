@@ -17,8 +17,10 @@
 #include "gam_gpu_registry.h"
 #include "gam_instance_block.h"
 #include "gam_page_table.h"
+#include "gam_physical_memory.h"
 #include "gam_runlist.h"
 #include "gam_settings.h"
+#include "gam_system_memory.h"
 
 #include <cstdint>
 #include <cstring>
@@ -36,8 +38,10 @@ protected:
     {
         ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
+        m_pPhysicalMemory = new gam::memory::PhysicalMemory(m_pDeviceMemory, &m_systemMemory);
+        ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pDeviceMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu), GAM_SUCCESS);
+        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(m_pageAllocator.allocate(1, &m_runlist), GAM_SUCCESS);
     }
 
@@ -47,6 +51,8 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pGmmu;
         m_pGmmu = nullptr;
+        delete m_pPhysicalMemory;
+        m_pPhysicalMemory = nullptr;
         delete m_pDeviceMemory;
         m_pDeviceMemory = nullptr;
     }
@@ -128,10 +134,12 @@ protected:
         EXPECT_EQ(pChannel->getInstanceBlockPhysAddr(), instBlockPhysAddr) << "channel=" << channelId;
     }
 
-    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
-    gam::gmmu::Gmmu*           m_pGmmu         = nullptr;
-    gam::cp::CmdProcessor*     m_pCmdProcessor = nullptr;
-    GamTestPageAllocator       m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
+    gam::memory::DeviceMemory*   m_pDeviceMemory = nullptr;
+    gam::memory::SystemMemory    m_systemMemory;
+    gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
+    gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
+    gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
+    GamTestPageAllocator         m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
 
     // Runlist page allocated for each test.
     std::uint64_t m_runlist = 0;
@@ -157,7 +165,7 @@ TEST_F(GamCmdProcessorTest, SubmitBindsEveryChannelOfEveryTsg)
     writeTsg(3, 0, 1);
     writeChannel(4, 0, instC);
 
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 5), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 5), GAM_SUCCESS);
     expectBound(3, instA);
     expectBound(31, instB);
     expectBound(0, instC);
@@ -172,14 +180,14 @@ TEST_F(GamCmdProcessorTest, SubmitReplacesThePreviousRunlist)
     writeTsg(0, 0, 2);
     writeChannel(1, 1, instA);
     writeChannel(2, 2, instA);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 3), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 3), GAM_SUCCESS);
     expectBound(1, instA);
     expectBound(2, instA);
 
     // Channel 1 moves to another instance block and channel 2 leaves the runlist.
     writeTsg(0, 4, 1);
     writeChannel(1, 1, instB);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(1, instB);
     expectUnbound(2);
 }
@@ -189,11 +197,12 @@ TEST_F(GamCmdProcessorTest, EmptyRunlistUnbindsEveryChannelWithoutReadingMemory)
     const std::uint64_t inst = allocatePage();
     writeTsg(0, 0, 1);
     writeChannel(1, 5, inst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(5, inst);
 
     // An empty runlist reads no entry, so its base does not have to lie in device memory.
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_pDeviceMemory->getSize(), 0), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_pDeviceMemory->getSize(), 0),
+              GAM_SUCCESS);
     expectUnbound(5);
 }
 
@@ -203,11 +212,13 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
     const std::uint64_t otherInst = allocatePage();
     writeTsg(0, 0, 1);
     writeChannel(1, 9, inst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(9, inst);
 
     const auto expectRejected = [&](const char* pName, std::uint32_t entryCount) {
-        EXPECT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, entryCount), GAM_ERROR_INVALID_VALUE) << pName;
+        EXPECT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, entryCount),
+                  GAM_ERROR_INVALID_VALUE)
+            << pName;
         expectBound(9, inst);
         expectUnbound(10);
     };
@@ -260,13 +271,14 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
     writeChannel(1, 10, otherInst);
     expectRejected("tsg id above 31", 2);
 
-    // An instance block aperture other than device memory.
+    // A USERD aperture of 1 is rejected. Instance-block aperture is a 2-bit field, so every encoding is valid under the
+    // runlist instance-block aperture rules (0 and 1 are device memory; 2 and 3 are system memory).
     std::uint32_t words[kTestRunlistEntryWordCount] = {};
     writeTsg(0, 1, 1);
     GamTestRunlist::makeChannelEntry(10, otherInst, 0, words);
-    words[0] = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE, words[0], 2U);
+    words[0] = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE, words[0], 1U);
     writeEntry(1, words);
-    expectRejected("instance block aperture", 2);
+    expectRejected("userd aperture", 2);
 
     // More entries than the largest runlist.
     writeTsg(0, 1, 1);
@@ -274,7 +286,8 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
     expectRejected("too many entries", gam::cp::kMaxRunlistEntryCount + 1U);
 
     // A runlist that does not lie in device memory.
-    EXPECT_EQ(m_pCmdProcessor->submitRunlist(m_pDeviceMemory->getSize(), 2), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_pDeviceMemory->getSize(), 2),
+              GAM_ERROR_INVALID_VALUE);
     expectBound(9, inst);
 }
 
@@ -294,7 +307,7 @@ TEST_F(GamCmdProcessorTest, IgnoredEntryFieldsDoNotAffectBinding)
     writeEntry(0, tsg);
     writeEntry(1, chan);
 
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(6, inst);
 }
 
@@ -304,7 +317,7 @@ TEST_F(GamCmdProcessorTest, SubmitDoesNotReadInstanceBlocksAndTranslateDoes)
     const std::uint64_t badInst = m_pDeviceMemory->getSize();
     writeTsg(0, 0, 1);
     writeChannel(1, 4, badInst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(4, badInst);
 
     std::uint64_t physAddr = 0;
@@ -313,7 +326,7 @@ TEST_F(GamCmdProcessorTest, SubmitDoesNotReadInstanceBlocksAndTranslateDoes)
     // An instance block in device memory whose page directory base has not been written is rejected at translate.
     const std::uint64_t emptyInst = allocatePage();
     writeChannel(1, 4, emptyInst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
 
     // A page directory base that names an aperture other than device memory is rejected at translate.
@@ -343,7 +356,7 @@ TEST_F(GamCmdProcessorTest, TranslateWalksThePageDirectoryOfTheBoundInstanceBloc
     writeTsg(0, 0, 2);
     writeChannel(1, 1, instA);
     writeChannel(2, 2, instB);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 3), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 3), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(1, virtAddr + 0x123U, &physAddr), GAM_SUCCESS);
@@ -366,7 +379,7 @@ TEST_F(GamCmdProcessorTest, TranslateReadsTheHardwareInstanceBlockLayoutOnly)
     const std::uint64_t inst     = allocatePage();
     writeTsg(0, 0, 1);
     writeChannel(1, 3, inst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
 
     // A page directory base written at the first two words of the instance block is not read.
     std::uint32_t lo = 0;
@@ -404,7 +417,7 @@ TEST_F(GamCmdProcessorTest, TranslateFailsForAnUnboundChannelAndAnOutOfRangeVa)
     writeInstanceBlock(inst, root);
     writeTsg(0, 0, 1);
     writeChannel(1, 8, inst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0x5A5AU;
     EXPECT_EQ(m_pCmdProcessor->translate(7, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
@@ -425,7 +438,7 @@ TEST_F(GamCmdProcessorTest, TranslateKeepsStaleTlbEntriesUntilInvalidate)
     writeInstanceBlock(inst, root);
     writeTsg(0, 0, 1);
     writeChannel(1, 3, inst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
     ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
@@ -444,7 +457,7 @@ TEST_F(GamCmdProcessorTest, TranslateKeepsStaleTlbEntriesUntilInvalidate)
     }
 
     ASSERT_EQ(m_pGmmu->writeTableEntry(leafEntry, gam::gmmu::makePageTableEntry(newLeaf)), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leaf);
 
@@ -464,17 +477,17 @@ TEST_F(GamCmdProcessorTest, PendingSurvivesSubmitsAndResetClearsIt)
 
     writeTsg(0, 0, 1);
     writeChannel(1, 12, inst);
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 0), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 0), GAM_SUCCESS);
     expectUnbound(12);
     EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
     m_pCmdProcessor->notifyChannelPending(12);
     EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
-    ASSERT_EQ(m_pCmdProcessor->submitRunlist(m_runlist, 2), GAM_SUCCESS);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     m_pCmdProcessor->reset();
     expectUnbound(12);
     EXPECT_FALSE(m_pCmdProcessor->getChannel(12)->isPending());
@@ -482,10 +495,10 @@ TEST_F(GamCmdProcessorTest, PendingSurvivesSubmitsAndResetClearsIt)
 
 TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateOnGpu)
 {
-    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, nullptr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, nullptr, nullptr), GAM_ERROR_INVALID_VALUE);
 
     gam::cp::CmdProcessor* pRejected = reinterpret_cast<gam::cp::CmdProcessor*>(0x1);
-    EXPECT_EQ(gam::cp::CmdProcessor::create(&pRejected, nullptr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::cp::CmdProcessor::create(&pRejected, nullptr, nullptr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::cp::CmdProcessor*>(0x1));
 
     gam::memory::DeviceMemory* pDeviceMemory = nullptr;
@@ -497,12 +510,17 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     ASSERT_EQ(gam::gmmu::Gmmu::create(&pGmmu, pDeviceMemory), GAM_SUCCESS);
     ASSERT_NE(pGmmu, nullptr);
 
-    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, nullptr), GAM_ERROR_INVALID_VALUE);
+
+    gam::memory::SystemMemory    systemMemory;
+    gam::memory::PhysicalMemory* pPhysicalMemory = new gam::memory::PhysicalMemory(pDeviceMemory, &systemMemory);
+    ASSERT_NE(pPhysicalMemory, nullptr);
 
     gam::cp::CmdProcessor* pCmdProcessor = nullptr;
-    ASSERT_EQ(gam::cp::CmdProcessor::create(&pCmdProcessor, pGmmu), GAM_SUCCESS);
+    ASSERT_EQ(gam::cp::CmdProcessor::create(&pCmdProcessor, pGmmu, pPhysicalMemory), GAM_SUCCESS);
     ASSERT_NE(pCmdProcessor, nullptr);
     delete pCmdProcessor;
+    delete pPhysicalMemory;
     delete pGmmu;
     delete pDeviceMemory;
 

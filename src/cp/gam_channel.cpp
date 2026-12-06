@@ -16,9 +16,10 @@ namespace cp
 // =====================================================================================================================
 Channel::Channel()
     : m_bound(false)
+    , m_instBlockAperture(memory::Aperture::DeviceMemory)
     , m_instBlockPhysAddr(0)
+    , m_userdAperture(memory::Aperture::DeviceMemory)
     , m_userdPhysAddr(0)
-    , m_userdAperture(0)
     , m_pending(false)
     , m_faulted(false)
     , m_pbState()
@@ -47,7 +48,14 @@ std::uint64_t Channel::getUserdPhysAddr() const
 }
 
 // =====================================================================================================================
-std::uint32_t Channel::getUserdAperture() const
+memory::Aperture Channel::getInstanceBlockAperture() const
+{
+    GAM_ASSERT(m_bound);
+    return m_instBlockAperture;
+}
+
+// =====================================================================================================================
+memory::Aperture Channel::getUserdAperture() const
 {
     GAM_ASSERT(m_bound);
     return m_userdAperture;
@@ -72,22 +80,27 @@ const PushbufferDecodeState& Channel::getPushbufferDecodeState() const
 }
 
 // =====================================================================================================================
-void Channel::bind(std::uint64_t instBlockPhysAddr, std::uint64_t userdPhysAddr, std::uint32_t userdAperture)
+void Channel::bind(memory::Aperture instBlockAperture,
+                   std::uint64_t    instBlockPhysAddr,
+                   memory::Aperture userdAperture,
+                   std::uint64_t    userdPhysAddr)
 {
     GAM_ASSERT(gmmu::isPageAligned(instBlockPhysAddr));
     m_bound             = true;
+    m_instBlockAperture = instBlockAperture;
     m_instBlockPhysAddr = instBlockPhysAddr;
-    m_userdPhysAddr     = userdPhysAddr;
     m_userdAperture     = userdAperture;
+    m_userdPhysAddr     = userdPhysAddr;
 }
 
 // =====================================================================================================================
 void Channel::unbind()
 {
     m_bound             = false;
+    m_instBlockAperture = memory::Aperture::DeviceMemory;
     m_instBlockPhysAddr = 0;
+    m_userdAperture     = memory::Aperture::DeviceMemory;
     m_userdPhysAddr     = 0;
-    m_userdAperture     = 0;
     m_faulted           = false;
     clearPushbufferDecodeState();
 }

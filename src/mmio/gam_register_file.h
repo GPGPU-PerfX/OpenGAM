@@ -89,14 +89,14 @@ class RegisterFile
 {
 public:
     // Create a register file with every register at its reset value and write the object to *ppRegisterFile.
-    // pDeviceMemory holds instance blocks read by the BUS bank and must outlive the register file.
+    // pPhysicalMemory reads instance blocks read by the BUS bank and must outlive the register file.
     // pGmmu is used by the MMU bank to invalidate the TLB and must outlive the register file.
     // pCmdProcessor receives runlist submits and doorbells from the RUNLIST bank and must outlive the register file.
-    static GAMresult create(RegisterFile**              ppRegisterFile,
-                            const ChipIdentity&         chipIdentity,
-                            const memory::DeviceMemory* pDeviceMemory,
-                            gmmu::Gmmu*                 pGmmu,
-                            cp::CmdProcessor*           pCmdProcessor);
+    static GAMresult create(RegisterFile**          ppRegisterFile,
+                            const ChipIdentity&     chipIdentity,
+                            memory::PhysicalMemory* pPhysicalMemory,
+                            gmmu::Gmmu*             pGmmu,
+                            cp::CmdProcessor*       pCmdProcessor);
 
     // Not copyable.
     RegisterFile(const RegisterFile&) = delete;
@@ -118,11 +118,11 @@ public:
 
 private:
     // Construct a register file whose chip identification bank reports chipIdentity, whose BUS bank reads instance
-    // blocks from pDeviceMemory, whose MMU bank invalidates pGmmu, and whose RUNLIST bank drives pCmdProcessor.
-    RegisterFile(const ChipIdentity&         chipIdentity,
-                 const memory::DeviceMemory* pDeviceMemory,
-                 gmmu::Gmmu*                 pGmmu,
-                 cp::CmdProcessor*           pCmdProcessor);
+    // blocks through pPhysicalMemory, whose MMU bank invalidates pGmmu, and whose RUNLIST bank drives pCmdProcessor.
+    RegisterFile(const ChipIdentity&     chipIdentity,
+                 memory::PhysicalMemory* pPhysicalMemory,
+                 gmmu::Gmmu*             pGmmu,
+                 cp::CmdProcessor*       pCmdProcessor);
 
     // Return the bank entry whose range holds offset, or null when no bank holds it.
     static const BankEntry* findBank(std::uint32_t offset);

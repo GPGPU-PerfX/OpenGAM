@@ -6,7 +6,9 @@
 #include "gam_instance_block.h"
 #include "gam_device_memory.h"
 #include "gam_field.h"
+#include "gam_physical_memory.h"
 #include "gam_settings.h"
+#include "gam_system_memory.h"
 
 #include <opengam.h>
 
@@ -32,11 +34,15 @@ protected:
     {
         ASSERT_EQ(gam::memory::DeviceMemory::create(&m_pDeviceMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
+        m_pPhysicalMemory = new gam::memory::PhysicalMemory(m_pDeviceMemory, &m_systemMemory);
+        ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_NE(m_pDeviceMemory, nullptr);
     }
 
     void TearDown() override
     {
+        delete m_pPhysicalMemory;
+        m_pPhysicalMemory = nullptr;
         delete m_pDeviceMemory;
         m_pDeviceMemory = nullptr;
     }
@@ -81,7 +87,8 @@ protected:
 
     GAMresult read(std::uint64_t instBlockPhysAddr, std::uint64_t* pPageDirectoryBase)
     {
-        return gam::gmmu::readInstanceBlockPageDirectoryBase(m_pDeviceMemory, instBlockPhysAddr, pPageDirectoryBase);
+        return gam::gmmu::readInstanceBlockPageDirectoryBase(
+            m_pPhysicalMemory, gam::memory::Aperture::DeviceMemory, instBlockPhysAddr, pPageDirectoryBase);
     }
 
     // Expect the read to fail with GAM_ERROR_INVALID_VALUE and to leave the output unchanged.
@@ -99,7 +106,9 @@ protected:
         EXPECT_EQ(pageDirectoryBase, expectedBase) << pCase;
     }
 
-    gam::memory::DeviceMemory* m_pDeviceMemory = nullptr;
+    gam::memory::SystemMemory    m_systemMemory;
+    gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
+    gam::memory::DeviceMemory*   m_pDeviceMemory   = nullptr;
 };
 
 TEST_F(GamInstanceBlockTest, PageDirectoryBaseIsAtWord128AndWord129)

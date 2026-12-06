@@ -11,9 +11,9 @@
  *
  * A write to `GAM_REG_BUS_HOST_WINDOW_BIND_LO` stages the low word. A write to `GAM_REG_BUS_HOST_WINDOW_BIND_HI`
  * commits a binding of the staged low word and the written high word inside the same call. A virtual-mode commit reads
- * the instance block from device memory, checks it, and copies its page directory base into the committed window
- * state. A failed commit leaves the high word and the committed window state unchanged. The bank holds a non-owning
- * pointer to the GPU's device memory and does not write it.
+ * the instance block from device memory or system memory, checks it, and copies its page directory base into the
+ * committed window state. A failed commit leaves the high word and the committed window state unchanged. The bank holds
+ * a non-owning pointer to the GPU's physical-memory dispatcher and does not own it.
  *
  * Each scratch register is read-write, is not interpreted by the GPU, and resets to 0.
  */
@@ -21,7 +21,7 @@
 #ifndef OPENGAM_MMIO_GAM_BUS_BANK_H
 #define OPENGAM_MMIO_GAM_BUS_BANK_H
 
-#include "gam_device_memory.h"
+#include "gam_physical_memory.h"
 #include "gam_reg_bus.h"
 
 #include <opengam.h>
@@ -46,9 +46,9 @@ enum class HostWindowMode : std::uint32_t
 class BusBank
 {
 public:
-    // Construct the bank with every register at its reset value. pDeviceMemory holds instance blocks and must outlive
-    // the bank.
-    explicit BusBank(const memory::DeviceMemory* pDeviceMemory);
+    // Construct the bank with every register at its reset value. pPhysicalMemory is used to read instance blocks and
+    // must outlive the bank.
+    explicit BusBank(memory::PhysicalMemory* pPhysicalMemory);
 
     // Not copyable.
     BusBank(const BusBank&) = delete;
@@ -81,8 +81,8 @@ private:
     // Commit the binding made of the staged low word and bindHi. On failure no register or window state changes.
     GAMresult commitHostWindowBind(std::uint32_t bindHi);
 
-    // Non-owning pointer to the device memory that holds instance blocks.
-    const memory::DeviceMemory* m_pDeviceMemory;
+    // Non-owning pointer to the physical-memory dispatcher used to read instance blocks.
+    memory::PhysicalMemory* m_pPhysicalMemory;
 
     // Value of GAM_REG_BUS_HOST_WINDOW_BIND_LO, including a low word staged but not yet committed.
     std::uint32_t m_hostWindowBindLo;

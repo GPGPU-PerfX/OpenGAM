@@ -1,12 +1,15 @@
 # Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
 # SPDX-License-Identifier: Apache-2.0
 #
-# Internal device physical memory type (namespace gam::memory). Linked
+# Internal physical memory types (namespace gam::memory). Linked
 # into libopengam and gamUnittests. Not installed and not part of the
 # public C ABI.
 
 add_library(memory STATIC
+    gam_aperture.cpp
     gam_device_memory.cpp
+    gam_physical_memory.cpp
+    gam_system_memory.cpp
 )
 
 set_target_properties(memory PROPERTIES
