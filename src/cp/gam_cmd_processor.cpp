@@ -831,7 +831,7 @@ GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, Channel
     const std::uint32_t timestamp   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP, data);
 
     if ((operation != GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE) ||
-        (timestamp != GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DIS))
+        (timestamp != GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DISABLED))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
