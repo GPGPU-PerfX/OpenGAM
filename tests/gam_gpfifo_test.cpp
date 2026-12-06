@@ -174,7 +174,7 @@ protected:
 
         m_gpfifoPage = mapFreshPage(m_root, kGpfifoVirtBase);
         m_pbPage     = mapFreshPage(m_root, kPushbufferVirtBase);
-        m_semPage    = mapFreshPage(m_root, kSemaphoreVirtBase);
+        m_semaPage   = mapFreshPage(m_root, kSemaphoreVirtBase);
 
         std::uint32_t gpfifoBaseLo = 0;
         std::uint32_t gpfifoBaseHi = 0;
@@ -241,7 +241,7 @@ protected:
     std::uint64_t           m_root       = 0;
     std::uint64_t           m_gpfifoPage = 0;
     std::uint64_t           m_pbPage     = 0;
-    std::uint64_t           m_semPage    = 0;
+    std::uint64_t           m_semaPage   = 0;
 };
 
 TEST_F(GamGpfifoTest, EmptyDoorbellClearsPending)
@@ -276,7 +276,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease32WritesPayloadAndAdvancesGet)
     EXPECT_EQ(readInstGet(), 1U);
 
     std::uint32_t seen = 0;
-    ASSERT_EQ(readPhys(m_semPage, &seen, sizeof(seen)), GAM_SUCCESS);
+    ASSERT_EQ(readPhys(m_semaPage, &seen, sizeof(seen)), GAM_SUCCESS);
     EXPECT_EQ(seen, payload);
 }
 
@@ -318,7 +318,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease64WritesEightBytes)
 
     ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 3), GAM_SUCCESS);
     std::uint64_t seen = 0;
-    ASSERT_EQ(readPhys(m_semPage, &seen, sizeof(seen)), GAM_SUCCESS);
+    ASSERT_EQ(readPhys(m_semaPage, &seen, sizeof(seen)), GAM_SUCCESS);
     EXPECT_EQ(seen, payload);
 }
 
@@ -447,7 +447,7 @@ TEST_F(GamGpfifoTest, SubmitServicesAlreadyPendingWork)
     // Prepare channel 12 with same pages... simpler: just ring channel 11 with work.
     ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 11), GAM_SUCCESS);
     std::uint32_t seen = 0;
-    ASSERT_EQ(readPhys(m_semPage, &seen, sizeof(seen)), GAM_SUCCESS);
+    ASSERT_EQ(readPhys(m_semaPage, &seen, sizeof(seen)), GAM_SUCCESS);
     EXPECT_EQ(seen, payload);
 }
 

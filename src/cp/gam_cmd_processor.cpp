@@ -440,15 +440,15 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         return result;
     }
 
-    const std::uint64_t inst         = channel.getInstanceBlockPhysAddr();
-    std::uint32_t       gpfifoBaseLo = 0;
-    std::uint32_t       gpfifoBaseHi = 0;
-    std::uint32_t       gpfifoGet    = 0;
-    std::uint32_t       semAddrHi    = 0;
-    std::uint32_t       semAddrLo    = 0;
-    std::uint32_t       semPayloadLo = 0;
-    std::uint32_t       semPayloadHi = 0;
-    std::uint32_t       gpfifoPut    = 0;
+    const std::uint64_t inst          = channel.getInstanceBlockPhysAddr();
+    std::uint32_t       gpfifoBaseLo  = 0;
+    std::uint32_t       gpfifoBaseHi  = 0;
+    std::uint32_t       gpfifoGet     = 0;
+    std::uint32_t       semaAddrHi    = 0;
+    std::uint32_t       semaAddrLo    = 0;
+    std::uint32_t       semaPayloadLo = 0;
+    std::uint32_t       semaPayloadHi = 0;
+    std::uint32_t       gpfifoPut     = 0;
 
     result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo));
     if (result != GAM_SUCCESS)
@@ -468,27 +468,27 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
-    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semAddrHi, sizeof(semAddrHi));
+    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
-    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semAddrLo, sizeof(semAddrLo));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
-        return result;
-    }
-    result =
-        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semPayloadLo, sizeof(semPayloadLo));
+    result = m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
         return result;
     }
     result =
-        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semPayloadHi, sizeof(semPayloadHi));
+        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+    result =
+        m_pGmmu->getDeviceMemory()->read(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
@@ -508,10 +508,10 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
     pState->gpfifoGet      = gpfifoGet;
     pState->gpfifoPut      = gpfifoPut;
     pState->semaphoreVirtAddr =
-        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_SEMAPHORE_ADDRESS_HI_OFFSET, semAddrHi)) << 32) |
-        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, semAddrLo)) << 2);
+        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_SEMAPHORE_ADDRESS_HI_OFFSET, semaAddrHi)) << 32) |
+        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, semaAddrLo)) << 2);
     pState->semaphorePayload =
-        (static_cast<std::uint64_t>(semPayloadHi) << 32) | static_cast<std::uint64_t>(semPayloadLo);
+        (static_cast<std::uint64_t>(semaPayloadHi) << 32) | static_cast<std::uint64_t>(semaPayloadLo);
     return result;
 }
 
@@ -522,17 +522,17 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
 
     GAM_ASSERT(m_pGmmu->getDeviceMemory() != nullptr);
 
-    const std::uint64_t inst         = channel.getInstanceBlockPhysAddr();
-    const std::uint32_t gpfifoGet    = state.gpfifoGet;
-    const std::uint32_t gpfifoPut    = state.gpfifoPut;
-    std::uint32_t       semAddrLo    = 0;
-    std::uint32_t       semAddrHi    = 0;
-    const std::uint32_t semPayloadLo = static_cast<std::uint32_t>(state.semaphorePayload);
-    const std::uint32_t semPayloadHi = static_cast<std::uint32_t>(state.semaphorePayload >> 32);
+    const std::uint64_t inst          = channel.getInstanceBlockPhysAddr();
+    const std::uint32_t gpfifoGet     = state.gpfifoGet;
+    const std::uint32_t gpfifoPut     = state.gpfifoPut;
+    std::uint32_t       semaAddrLo    = 0;
+    std::uint32_t       semaAddrHi    = 0;
+    const std::uint32_t semaPayloadLo = static_cast<std::uint32_t>(state.semaphorePayload);
+    const std::uint32_t semaPayloadHi = static_cast<std::uint32_t>(state.semaphorePayload >> 32);
 
-    semAddrLo = GAM_FIELD_SET(
+    semaAddrLo = GAM_FIELD_SET(
         GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, 0U, static_cast<std::uint32_t>(state.semaphoreVirtAddr >> 2));
-    semAddrHi = GAM_FIELD_SET(
+    semaAddrHi = GAM_FIELD_SET(
         GAM_INST_SEMAPHORE_ADDRESS_HI_OFFSET, 0U, static_cast<std::uint32_t>(state.semaphoreVirtAddr >> 32));
 
     result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_GPFIFO_GET, &gpfifoGet, sizeof(gpfifoGet));
@@ -547,27 +547,27 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
-    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semAddrLo, sizeof(semAddrLo));
+    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_LO, &semaAddrLo, sizeof(semaAddrLo));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
-    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semAddrHi, sizeof(semAddrHi));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
-        return result;
-    }
-    result =
-        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semPayloadLo, sizeof(semPayloadLo));
+    result = m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_ADDRESS_HI, &semaAddrHi, sizeof(semaAddrHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
         return result;
     }
     result =
-        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semPayloadHi, sizeof(semPayloadHi));
+        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_LO, &semaPayloadLo, sizeof(semaPayloadLo));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+    result =
+        m_pGmmu->getDeviceMemory()->write(inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
