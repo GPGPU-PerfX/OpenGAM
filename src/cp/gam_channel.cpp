@@ -121,7 +121,7 @@ void Channel::setPushbufferDecodeState(const PushbufferDecodeState& state)
 void Channel::clearPushbufferDecodeState()
 {
     m_pbState.active          = false;
-    m_pbState.secOp           = 0;
+    m_pbState.secondaryOp     = 0;
     m_pbState.methodDwordAddr = 0;
     m_pbState.remainingCount  = 0;
 }

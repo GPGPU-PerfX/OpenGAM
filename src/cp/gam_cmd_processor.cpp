@@ -683,15 +683,15 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
                 continue;
             }
 
-            const std::uint32_t secOp   = GAM_FIELD_GET(GAM_PUSHBUFFER_SEC_OP, word);
-            const std::uint32_t address = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_ADDRESS, word);
-            const std::uint32_t count   = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_COUNT, word);
+            const std::uint32_t secondaryOp = GAM_FIELD_GET(GAM_PUSHBUFFER_SECONDARY_OP, word);
+            const std::uint32_t address     = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_ADDRESS, word);
+            const std::uint32_t count       = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_COUNT, word);
 
-            if (secOp == GAM_PUSHBUFFER_SEC_OP_END_SEGMENT)
+            if (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_END_SEGMENT)
             {
                 break;
             }
-            else if (secOp == GAM_PUSHBUFFER_SEC_OP_IMMEDIATE)
+            else if (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE)
             {
                 const std::uint32_t data = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
                 result                   = executeMethod(channelId, pState, address << 2, data);
@@ -702,11 +702,11 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
                 }
                 continue;
             }
-            else if ((secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENTING) ||
-                     (secOp == GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING) ||
-                     (secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE))
+            else if ((secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING) ||
+                     (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING) ||
+                     (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_INCREMENT_ONCE))
             {
-                if ((secOp != GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING) && (count > 0U) &&
+                if ((secondaryOp != GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING) && (count > 0U) &&
                     ((address + (count - 1U)) > 0xFFFU))
                 {
                     result = GAM_ERROR_INVALID_VALUE;
@@ -721,7 +721,7 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
                 }
 
                 pbState.active          = true;
-                pbState.secOp           = secOp;
+                pbState.secondaryOp     = secondaryOp;
                 pbState.methodDwordAddr = address;
                 pbState.remainingCount  = count;
                 continue;
@@ -743,11 +743,11 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
         }
 
         --pbState.remainingCount;
-        if (pbState.secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENTING)
+        if (pbState.secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING)
         {
             pbState.methodDwordAddr = (pbState.methodDwordAddr + 1U) & 0xFFFU;
         }
-        else if (pbState.secOp == GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE)
+        else if (pbState.secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_INCREMENT_ONCE)
         {
             // The second and later methods reuse the first address plus one.
             pbState.methodDwordAddr = (pbState.methodDwordAddr + 1U) & 0xFFFU;
@@ -757,7 +757,7 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
             {
                 // Subsequent words must not increment again. Encode this by switching to NON_INCREMENTING semantics
                 // while keeping the bumped address.
-                pbState.secOp = GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING;
+                pbState.secondaryOp = GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING;
             }
         }
 

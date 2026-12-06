@@ -32,7 +32,7 @@
 #define GAM_PUSHBUFFER_METHOD_SUBCHANNEL 15 : 13
 
 /** Tertiary opcode used when the secondary opcode is 0. */
-#define GAM_PUSHBUFFER_TERT_OP 17 : 16
+#define GAM_PUSHBUFFER_TERTIARY_OP 17 : 16
 
 /** Method count, or immediate data for an immediate header. */
 #define GAM_PUSHBUFFER_METHOD_COUNT 28 : 16
@@ -41,25 +41,25 @@
 #define GAM_PUSHBUFFER_IMMEDIATE_DATA 28 : 16
 
 /** Secondary opcode of a push-buffer instruction. */
-#define GAM_PUSHBUFFER_SEC_OP 31 : 29
+#define GAM_PUSHBUFFER_SECONDARY_OP 31 : 29
 
 /** Secondary opcode: tertiary group (subdevice-mask controls). */
-#define GAM_PUSHBUFFER_SEC_OP_TERT 0U
+#define GAM_PUSHBUFFER_SECONDARY_OP_TERTIARY 0U
 
 /** Secondary opcode: incrementing method header. */
-#define GAM_PUSHBUFFER_SEC_OP_INCREMENTING 1U
+#define GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING 1U
 
 /** Secondary opcode: non-incrementing method header. */
-#define GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING 3U
+#define GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING 3U
 
 /** Secondary opcode: immediate-data method header. */
-#define GAM_PUSHBUFFER_SEC_OP_IMMEDIATE 4U
+#define GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE 4U
 
 /** Secondary opcode: increment-once method header. */
-#define GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE 5U
+#define GAM_PUSHBUFFER_SECONDARY_OP_INCREMENT_ONCE 5U
 
 /** Secondary opcode: end of push-buffer segment. */
-#define GAM_PUSHBUFFER_SEC_OP_END_SEGMENT 7U
+#define GAM_PUSHBUFFER_SECONDARY_OP_END_SEGMENT 7U
 
 /** Host methods use a byte address strictly less than this value. */
 #define GAM_HOST_METHOD_RANGE 0x00000100U

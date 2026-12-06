@@ -46,7 +46,7 @@ std::uint32_t makeIncrHeader(std::uint32_t methodByteAddr, std::uint32_t count)
     std::uint32_t header = 0;
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SEC_OP, header, GAM_PUSHBUFFER_SEC_OP_INCREMENTING);
+    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING);
     return header;
 }
 
@@ -55,7 +55,7 @@ std::uint32_t makeNonIncrHeader(std::uint32_t methodByteAddr, std::uint32_t coun
     std::uint32_t header = 0;
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SEC_OP, header, GAM_PUSHBUFFER_SEC_OP_NON_INCREMENTING);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING);
     return header;
 }
 
@@ -64,7 +64,7 @@ std::uint32_t makeImmedHeader(std::uint32_t methodByteAddr, std::uint32_t data)
     std::uint32_t header = 0;
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_IMMEDIATE_DATA, header, data);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SEC_OP, header, GAM_PUSHBUFFER_SEC_OP_IMMEDIATE);
+    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE);
     return header;
 }
 
@@ -73,13 +73,13 @@ std::uint32_t makeOneIncrHeader(std::uint32_t methodByteAddr, std::uint32_t coun
     std::uint32_t header = 0;
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
     header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SEC_OP, header, GAM_PUSHBUFFER_SEC_OP_INCREMENT_ONCE);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENT_ONCE);
     return header;
 }
 
 std::uint32_t makeEndSegment()
 {
-    return GAM_FIELD_SET(GAM_PUSHBUFFER_SEC_OP, 0U, GAM_PUSHBUFFER_SEC_OP_END_SEGMENT);
+    return GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, 0U, GAM_PUSHBUFFER_SECONDARY_OP_END_SEGMENT);
 }
 
 std::uint32_t makeGpfifoWord0(std::uint64_t pbVirtAddr)

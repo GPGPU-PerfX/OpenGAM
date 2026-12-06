@@ -33,7 +33,7 @@ struct PushbufferDecodeState
     bool active;
 
     // Secondary opcode of the open method header.
-    std::uint32_t secOp;
+    std::uint32_t secondaryOp;
 
     // Current method dword address.
     std::uint32_t methodDwordAddr;
