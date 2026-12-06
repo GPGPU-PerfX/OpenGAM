@@ -793,30 +793,24 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
     case GAM_HOST_METHOD_NOP:
     case GAM_HOST_METHOD_WFI:
         return result;
-
     case GAM_HOST_METHOD_SEM_ADDR_LO:
         pState->semaphoreVirtAddr = ((pState->semaphoreVirtAddr >> 32) << 32) |
                                     (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEM_ADDR_LO_OFFSET, data)) << 2);
         return result;
-
     case GAM_HOST_METHOD_SEM_ADDR_HI:
         pState->semaphoreVirtAddr =
             (pState->semaphoreVirtAddr & 0xFFFFFFFFULL) |
             (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_SEM_ADDR_HI_OFFSET, data)) << 32);
         return result;
-
     case GAM_HOST_METHOD_SEM_PAYLOAD_LO:
         pState->semaphorePayload = (pState->semaphorePayload & ~0xFFFFFFFFULL) | static_cast<std::uint64_t>(data);
         return result;
-
     case GAM_HOST_METHOD_SEM_PAYLOAD_HI:
         pState->semaphorePayload =
             (pState->semaphorePayload & 0xFFFFFFFFULL) | (static_cast<std::uint64_t>(data) << 32);
         return result;
-
     case GAM_HOST_METHOD_SEM_EXECUTE:
         return executeSemaphoreRelease(channelId, pState, data);
-
     default:
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute method, result=%d", result);
