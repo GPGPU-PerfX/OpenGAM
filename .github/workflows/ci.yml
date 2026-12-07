@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Build and test OpenGAM on Ubuntu and macOS with the developer entry
-# points, build.sh and run_tests.sh.
+# points, build.sh and run_tests.sh. Also check first-party C/C++ formatting.
 
 name: CI
 
@@ -20,6 +20,22 @@ permissions:
   contents: read
 
 jobs:
+  clang-format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-format 18.1.8
+        run: python3 -m pip install --user clang-format==18.1.8
+
+      - name: Check first-party C/C++ formatting
+        run: |
+          export PATH="${HOME}/.local/bin:${PATH}"
+          clang-format --version
+          ./scripts/check-clang-format.sh
+
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}

@@ -192,7 +192,10 @@ This file is the working guide for changes in this repository:
 - `run_tests.sh` — runs `build/gamUnittests` against the existing `build/` tree.
 - `scripts/pre-commit.sh` — optional Git hook that formats staged first-party C/C++
   files with the repository `.clang-format`.
-- `.github/workflows/ci.yml` — GitHub Actions builds and tests on Ubuntu 24.04 and macos-latest.
+- `scripts/check-clang-format.sh` — check-only formatter used by CI; does not rewrite
+  files.
+- `.github/workflows/ci.yml` — GitHub Actions builds and tests on Ubuntu 24.04 and
+  macos-latest, plus a clang-format check on first-party C/C++.
 
 - `doc/` — project documentation, including the branch and release policy in
   `doc/branch-and-release.md`.
@@ -852,6 +855,9 @@ location and which step failed.
 
 A pre-commit hook in `scripts/pre-commit.sh` formats staged first-party C/C++ files
 with that style and re-stages them so the commit contains the formatted result.
+`scripts/check-clang-format.sh` is the check-only counterpart used by CI: it runs
+`clang-format --dry-run --Werror` on every tracked first-party C/C++ file and does not
+rewrite anything. Files under `third_party/` are skipped in both scripts.
 
 Install it once with:
 
