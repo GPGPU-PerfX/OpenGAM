@@ -4,6 +4,8 @@
  */
 
 #include "gam_tlb.h"
+
+#include "gam_aperture.h"
 #include "gam_page_table.h"
 
 #include <cstdint>
@@ -18,7 +20,8 @@ std::uint64_t pageVirtAddr(std::uint64_t pageNumber)
     return pageNumber * gam::gmmu::kPageSize;
 }
 
-constexpr std::uint32_t kDeviceAperture = 0;
+constexpr gam::memory::Aperture kDeviceAperture = gam::memory::Aperture::DeviceMemory;
+constexpr gam::memory::Aperture kLeafAperture   = gam::memory::Aperture::DeviceMemory;
 
 std::uint64_t pageDirectoryPhysAddr(int pdb)
 {
@@ -27,12 +30,13 @@ std::uint64_t pageDirectoryPhysAddr(int pdb)
 
 bool lookup(const gam::gmmu::Tlb& tlb, int pdb, std::uint64_t virtAddrPage, std::uint64_t* pPhysAddrPage)
 {
-    return tlb.lookup(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, pPhysAddrPage);
+    gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+    return tlb.lookup(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, pPhysAddrPage, &leafAperture);
 }
 
 void fill(gam::gmmu::Tlb& tlb, int pdb, std::uint64_t virtAddrPage, std::uint64_t physAddrPage)
 {
-    tlb.fill(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, physAddrPage);
+    tlb.fill(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, physAddrPage, kLeafAperture);
 }
 
 void invalidatePageDirectory(gam::gmmu::Tlb& tlb, int pdb)
@@ -284,4 +288,27 @@ TEST(GamTlbTest, LowestIndexInvalidWayIsFilledBeforeFifoEviction)
     EXPECT_EQ(physAddrPage, pageVirtAddr(66));
     ASSERT_TRUE(lookup(tlb, 0, pageVirtAddr(24), &physAddrPage));
     EXPECT_EQ(physAddrPage, pageVirtAddr(67));
+}
+
+TEST(GamTlbTest, SystemMemoryCoherentAndNoncoherentShareTlbIdentity)
+{
+    gam::gmmu::Tlb tlb;
+
+    const std::uint64_t pdb = pageDirectoryPhysAddr(1);
+    const std::uint64_t va  = pageVirtAddr(3);
+    tlb.fill(
+        gam::memory::Aperture::SystemMemoryCoherent, pdb, va, pageVirtAddr(9), gam::memory::Aperture::DeviceMemory);
+
+    std::uint64_t         physAddrPage = 0;
+    gam::memory::Aperture leaf         = gam::memory::Aperture::Peer;
+    ASSERT_TRUE(tlb.lookup(gam::memory::getPageDirectoryTlbAperture(gam::memory::Aperture::SystemMemoryNoncoherent),
+                           pdb,
+                           va,
+                           &physAddrPage,
+                           &leaf));
+    EXPECT_EQ(physAddrPage, pageVirtAddr(9));
+    EXPECT_EQ(leaf, gam::memory::Aperture::DeviceMemory);
+
+    // Peer stays a distinct tag and must not match the shared system-memory identity.
+    EXPECT_FALSE(tlb.lookup(gam::memory::Aperture::Peer, pdb, va, &physAddrPage, &leaf));
 }

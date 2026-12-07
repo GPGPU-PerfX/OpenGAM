@@ -9,6 +9,7 @@
 #include "gam_test_page_table_builder.h"
 #include "gam_test_runlist.h"
 
+#include "gam_aperture.h"
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
 #include "gam_global_manager.h"
@@ -30,6 +31,15 @@ using tests::helper::kTestRunlistEntryWordCount;
 
 namespace
 {
+
+GAMresult translateWithLeaf(gam::cp::CmdProcessor* pCmdProcessor,
+                            std::uint32_t          channelId,
+                            std::uint64_t          virtAddr,
+                            std::uint64_t*         pPhysAddr)
+{
+    gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+    return pCmdProcessor->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
+}
 
 constexpr char          kTestDeviceMemorySizeEnv[] = "268435456";
 constexpr std::uint64_t kTestDeviceMemorySize      = 256ULL * 1024ULL * 1024ULL;
@@ -110,7 +120,8 @@ protected:
 
     GAMresult translate(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
     {
-        return getCmdProcessor()->translate(channelId, virtAddr, pPhysAddr);
+        gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+        return getCmdProcessor()->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
     }
 
     GAMgpu                  m_gpu = 0;

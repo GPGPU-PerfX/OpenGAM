@@ -13,6 +13,8 @@
 #include "gam_register_file.h"
 #include "gam_settings.h"
 #include "gam_test_instance_block.h"
+
+#include "gam_page_table.h"
 #include "gam_test_page_allocator.h"
 #include "gam_test_page_table_builder.h"
 
@@ -343,14 +345,15 @@ TEST_F(GamHostWindowTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommi
     EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0U), GAM_ERROR_INVALID_VALUE);
     expectCommittedBindingUnchanged("bind aperture");
 
-    // The instance block names a page-directory aperture other than device memory.
+    // The instance block names the invalid page-directory aperture (unbind).
     ASSERT_EQ(GamTestInstanceBlock::writeWords(m_gpu,
                                                badInstBlock,
-                                               GamTestInstanceBlock::makePageDirectoryBaseLo(root, 3U, 1U),
+                                               GamTestInstanceBlock::makePageDirectoryBaseLo(
+                                                   root, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_INVALID, 1U),
                                                GamTestInstanceBlock::makePageDirectoryBaseHi(root)),
               GAM_SUCCESS);
     EXPECT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, badInstBlock), GAM_ERROR_INVALID_VALUE);
-    expectCommittedBindingUnchanged("page directory aperture");
+    expectCommittedBindingUnchanged("invalid page directory aperture");
 
     // The page directory base is in the first two words of the instance block, where the hardware layout has host
     // state, and the words at byte 0x200 are zero.
@@ -496,7 +499,10 @@ TEST_F(GamHostWindowTest, ClearValidBitAtAnyLevelReturnsNotMapped)
         std::uint64_t entry     = 0;
         ASSERT_EQ(m_builder.getEntryPhysAddr(root, kTestVirtAddr, level, &entryAddr), GAM_SUCCESS);
         ASSERT_EQ(m_builder.readEntry(entryAddr, &entry), GAM_SUCCESS);
-        ASSERT_EQ(m_builder.writeEntry(entryAddr, entry & ~1ULL), GAM_SUCCESS);
+        // PDEs are invalidated by clearing the aperture field; PTEs by clearing the valid bit.
+        const std::uint64_t cleared = (level < 3) ? (entry & ~gam::gmmu::kPageTableEntryApertureMask)
+                                                  : (entry & ~gam::gmmu::kPageTableEntryValid);
+        ASSERT_EQ(m_builder.writeEntry(entryAddr, cleared), GAM_SUCCESS);
 
         // A prior successful access may have filled the TLB, so invalidate before expecting a walk.
         ASSERT_EQ(gamGpuWriteRegister(
@@ -530,7 +536,7 @@ TEST_F(GamHostWindowTest, TableEntryOutsideDeviceMemoryReturnsNotMapped)
 
     std::uint64_t pdeAddr = 0;
     ASSERT_EQ(m_builder.getEntryPhysAddr(root, kTestVirtAddr, 2, &pdeAddr), GAM_SUCCESS);
-    ASSERT_EQ(m_builder.writeEntry(pdeAddr, GamTestPageTableBuilder::makeEntry(kTestDeviceMemorySize)), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.writeEntry(pdeAddr, gam::gmmu::makePageDirectoryEntry(kTestDeviceMemorySize)), GAM_SUCCESS);
 
     std::uint8_t value = kSentinelByte;
     EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_NOT_MAPPED);

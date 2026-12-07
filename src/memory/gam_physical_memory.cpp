@@ -247,13 +247,21 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
         return result;
     }
 
-    result = readSystemMemory(physAddr, pDst, size, aperture);
-    if (result != GAM_SUCCESS)
+    if (isSystemMemoryAperture(aperture))
     {
-        GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+        result = readSystemMemory(physAddr, pDst, size, aperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+            return result;
+        }
+
         return result;
     }
 
+    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
     return result;
 }
 
@@ -277,13 +285,21 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
         return result;
     }
 
-    result = writeSystemMemory(physAddr, pSrc, size, aperture);
-    if (result != GAM_SUCCESS)
+    if (isSystemMemoryAperture(aperture))
     {
-        GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+        result = writeSystemMemory(physAddr, pSrc, size, aperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+            return result;
+        }
+
         return result;
     }
 
+    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
     return result;
 }
 

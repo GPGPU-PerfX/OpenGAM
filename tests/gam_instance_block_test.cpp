@@ -85,8 +85,12 @@ protected:
 
     GAMresult read(std::uint64_t instBlockPhysAddr, std::uint64_t* pPageDirectoryBase)
     {
-        return gam::gmmu::readInstanceBlockPageDirectoryBase(
-            m_pPhysicalMemory, gam::memory::Aperture::DeviceMemory, instBlockPhysAddr, pPageDirectoryBase);
+        gam::memory::Aperture pageDirectoryApertureForRead = gam::memory::Aperture::DeviceMemory;
+        return gam::gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
+                                                             gam::memory::Aperture::DeviceMemory,
+                                                             instBlockPhysAddr,
+                                                             &pageDirectoryApertureForRead,
+                                                             pPageDirectoryBase);
     }
 
     // Expect the read to fail with GAM_ERROR_INVALID_VALUE and to leave the output unchanged.
@@ -187,16 +191,21 @@ TEST_F(GamInstanceBlockTest, AcceptsReservedBitsOfThePageDirectoryBaseLowWord)
     expectAccepted(kInstBlock, kPageDirectory, "big page size 128 KiB");
 }
 
-TEST_F(GamInstanceBlockTest, RejectsEveryApertureOtherThanDeviceMemory)
+TEST_F(GamInstanceBlockTest, RejectsInvalidPageDirectoryApertureAndAcceptsSystemMemory)
 {
-    const std::uint32_t apertures[] = {GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_INVALID,
-                                       GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT,
-                                       GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT};
-    for (const std::uint32_t aperture : apertures)
+    writeBase(kInstBlock,
+              makeLo(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_INVALID,
+                     GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE,
+                     kPageDirectory),
+              0U);
+    expectRejected(kInstBlock, "invalid page directory aperture");
+
+    for (const std::uint32_t aperture : {GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT,
+                                         GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT})
     {
         writeBase(
             kInstBlock, makeLo(aperture, GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE, kPageDirectory), 0U);
-        expectRejected(kInstBlock, "aperture other than device memory");
+        expectAccepted(kInstBlock, kPageDirectory, "system memory page directory aperture");
     }
 }
 

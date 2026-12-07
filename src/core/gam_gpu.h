@@ -21,6 +21,7 @@
 #ifndef OPENGAM_CORE_GAM_GPU_H
 #define OPENGAM_CORE_GAM_GPU_H
 
+#include "gam_aperture.h"
 #include "gam_cmd_processor.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
@@ -195,12 +196,13 @@ private:
     // Write value to the 32-bit register at the register-space offset. Caller holds m_mutex.
     GAMresult writeRegisterLocked(std::uint32_t offset, std::uint32_t value);
 
-    // Translate every page of [virtAddr, virtAddr + size) from the committed host window page directory base and write
-    // the physical address of each page's part of the access to pPhysAddrs[0 .. pageCount - 1]. Caller holds m_mutex.
-    GAMresult translateRangeLocked(std::uint64_t  virtAddr,
-                                   std::size_t    size,
-                                   std::uint64_t* pPhysAddrs,
-                                   std::uint64_t  pageCount) const;
+    // Translate every page of [virtAddr, virtAddr + size) from the committed host window page directory and write the
+    // physical address and leaf aperture of each page's part of the access. Caller holds m_mutex.
+    GAMresult translateRangeLocked(std::uint64_t     virtAddr,
+                                   std::size_t       size,
+                                   std::uint64_t*    pPhysAddrs,
+                                   memory::Aperture* pLeafApertures,
+                                   std::uint64_t     pageCount) const;
 
     // Copy size bytes from virtual address virtAddr through the bound host window into pDst. Caller holds m_mutex.
     GAMresult readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t size) const;

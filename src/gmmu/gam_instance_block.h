@@ -31,10 +31,11 @@
  *     0x204  GAM_INST_PAGE_DIRECTORY_BASE_HI  ADDR 31:0 (page directory bits 63:32)
  *     0x208 .. 0xFFF  reserved and ignored
  *
- * An APERTURE of 0 is device memory, which is the only accepted aperture. The hardware values 1 (invalid, which
- * unbinds the instance block), 2, and 3 (system memory) are rejected. USE_VER2_PT_FORMAT must be 1:
- * the hardware accepts only this page-table format, and OpenGAM models it with its own four-level, 48-bit virtual
- * address layout of 4 KiB pages with 8-byte entries, not with the hardware page-table layout.
+ * An APERTURE of 0 is device memory. Value 1 invalidates / unbinds the instance block and is rejected. Values 2 and 3
+ * are coherent and non-coherent system memory and are accepted; the GMMU walks that root through the system-memory
+ * bus. Peer is not an instance-block page-directory encoding. USE_VER2_PT_FORMAT must be 1: the hardware accepts only
+ * this page-table format, and OpenGAM models it with its own four-level, 48-bit virtual address layout of 4 KiB pages
+ * with 8-byte entries, not with the hardware page-table layout.
  *
  * Bits 3 and 9:6 of GAM_INST_PAGE_DIRECTORY_BASE_LO are not defined. The volatile bit (bit 2), the two fault-replay
  * bits (bits 4 and 5), and the big-page-size bit (bit 11) are reserved and ignored: OpenGAM models no cache
@@ -101,16 +102,16 @@
 /** Aperture that holds the page directory. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE 1 : 0
 
-/** The page directory is in device memory. This is the only accepted aperture. */
+/** The page directory is in device memory. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY 0U
 
 /** Hardware value that unbinds the instance block. It is rejected. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_INVALID 1U
 
-/** Hardware value for coherent system memory. It is rejected. */
+/** The page directory is in coherent system memory. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
 
-/** Hardware value for non-coherent system memory. It is rejected. */
+/** The page directory is in non-coherent system memory. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
 /**
@@ -160,13 +161,14 @@ inline std::uint64_t getInstanceBlockPageDirectoryBase(std::uint32_t pageDirecto
 }
 
 // Read the page directory base words of the instance block at instBlockPhysAddr in instBlockAperture through
-// pPhysicalMemory, check them, and write the page directory physical address to *pPageDirectoryBase. The page directory
-// itself must still lie in device memory. Return GAM_ERROR_INVALID_VALUE when the instance block cannot be read, when
-// the page directory is not entirely in device memory, or when the instance block names a page-directory aperture other
-// than device memory or does not set USE_VER2_PT_FORMAT.
+// pPhysicalMemory, check them, and write the page-directory aperture and physical address. A device-memory page
+// directory must lie entirely in device memory. System-memory page directories are accepted; reachability is checked
+// when the GMMU walks. Return GAM_ERROR_INVALID_VALUE when the instance block cannot be read, when aperture 1 unbinds
+// the block, when a device-memory page directory is out of range, or when USE_VER2_PT_FORMAT is clear.
 GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMemory,
                                              memory::Aperture        instBlockAperture,
                                              std::uint64_t           instBlockPhysAddr,
+                                             memory::Aperture*       pPageDirectoryAperture,
                                              std::uint64_t*          pPageDirectoryBase);
 
 } // namespace gmmu

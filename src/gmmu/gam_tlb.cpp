@@ -34,20 +34,21 @@ int Tlb::setIndex(std::uint64_t virtAddrPage)
 }
 
 // =====================================================================================================================
-bool Tlb::matches(const TlbEntry& entry,
-                  std::uint32_t   pdbAperture,
-                  std::uint64_t   pdbPhysAddr,
-                  std::uint64_t   virtAddrPage)
+bool Tlb::matches(const TlbEntry&  entry,
+                  memory::Aperture pdbAperture,
+                  std::uint64_t    pdbPhysAddr,
+                  std::uint64_t    virtAddrPage)
 {
     return entry.valid && (entry.pdbAperture == pdbAperture) && (entry.pdbPhysAddr == pdbPhysAddr) &&
            (entry.virtAddrPage == virtAddrPage);
 }
 
 // =====================================================================================================================
-bool Tlb::lookup(std::uint32_t  pdbAperture,
-                 std::uint64_t  pdbPhysAddr,
-                 std::uint64_t  virtAddrPage,
-                 std::uint64_t* pPhysAddrPage) const
+bool Tlb::lookup(memory::Aperture  pdbAperture,
+                 std::uint64_t     pdbPhysAddr,
+                 std::uint64_t     virtAddrPage,
+                 std::uint64_t*    pPhysAddrPage,
+                 memory::Aperture* pLeafAperture) const
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
@@ -56,6 +57,7 @@ bool Tlb::lookup(std::uint32_t  pdbAperture,
         if (matches(entry, pdbAperture, pdbPhysAddr, virtAddrPage))
         {
             *pPhysAddrPage = entry.physAddrPage;
+            *pLeafAperture = entry.leafAperture;
             return true;
         }
     }
@@ -64,10 +66,11 @@ bool Tlb::lookup(std::uint32_t  pdbAperture,
 }
 
 // =====================================================================================================================
-void Tlb::fill(std::uint32_t pdbAperture,
-               std::uint64_t pdbPhysAddr,
-               std::uint64_t virtAddrPage,
-               std::uint64_t physAddrPage)
+void Tlb::fill(memory::Aperture pdbAperture,
+               std::uint64_t    pdbPhysAddr,
+               std::uint64_t    virtAddrPage,
+               std::uint64_t    physAddrPage,
+               memory::Aperture leafAperture)
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
@@ -76,6 +79,7 @@ void Tlb::fill(std::uint32_t pdbAperture,
         if (matches(entry, pdbAperture, pdbPhysAddr, virtAddrPage))
         {
             entry.physAddrPage = physAddrPage;
+            entry.leafAperture = leafAperture;
             return;
         }
     }
@@ -101,11 +105,12 @@ void Tlb::fill(std::uint32_t pdbAperture,
     entry.pdbPhysAddr  = pdbPhysAddr;
     entry.virtAddrPage = virtAddrPage;
     entry.physAddrPage = physAddrPage;
+    entry.leafAperture = leafAperture;
     m_nextWay[set]     = (m_nextWay[set] + 1) % kTlbWayCount;
 }
 
 // =====================================================================================================================
-void Tlb::invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr)
+void Tlb::invalidatePageDirectory(memory::Aperture pdbAperture, std::uint64_t pdbPhysAddr)
 {
     for (int set = 0; set < kTlbSetCount; ++set)
     {
@@ -121,7 +126,7 @@ void Tlb::invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pdbPh
 }
 
 // =====================================================================================================================
-void Tlb::invalidatePage(std::uint32_t pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage)
+void Tlb::invalidatePage(memory::Aperture pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage)
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)

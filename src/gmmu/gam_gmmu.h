@@ -8,13 +8,13 @@
  * @brief Internal representation of one GPU Memory Management Unit.
  *
  * A `gam::gmmu::Gmmu` is owned by a `gam::core::Gpu`. It is a page-table walker: it translates a virtual address by
- * walking OpenGAM page tables in the GPU's device memory from a page directory base. It holds a non-owning pointer to
- * the GPU's PhysicalMemory and, in S1, reads page-table entries only through the device-memory aperture. It owns one
- * internal shared TLB tagged by page-directory identity (aperture and page-directory physical address) plus virtual
- * page. The TLB is not coherent with device-memory page-table writes; after a page-table change, software must
- * invalidate, or a later translate may return a stale translation. It does not allocate general-purpose memory and does
- * not expose a public handle, a public map or unmap interface, a public TLB handle, public invalidate entry points,
- * page-fault interrupts, or a `gamMmu*` C ABI.
+ * walking OpenGAM page tables through `PhysicalMemory` from a page directory base. Each level is read with that level's
+ * own aperture from the PDE or from the page-directory root; child tables do not inherit the root aperture. It owns one
+ * internal shared TLB tagged by normalized page-directory identity (device memory versus system memory, plus the
+ * page-directory physical address) and virtual page. The TLB is not coherent with page-table writes; after a page-table
+ * change, software must invalidate, or a later translate may return a stale translation. It does not allocate
+ * general-purpose memory and does not expose a public handle, a public map or unmap interface, a public TLB handle,
+ * public invalidate entry points, page-fault interrupts, or a `gamMmu*` C ABI.
  *
  * The GMMU keeps no page-table root of its own. A page directory base comes from an instance block: the host window
  * uses the base committed by the host window bind registers, and a channel uses the base held by the instance block
@@ -25,6 +25,7 @@
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
 #define OPENGAM_GMMU_GAM_GMMU_H
 
+#include "gam_aperture.h"
 #include "gam_page_table.h"
 #include "gam_physical_memory.h"
 #include "gam_tlb.h"
@@ -38,13 +39,10 @@ namespace gam
 namespace gmmu
 {
 
-// Aperture value for a page directory in device memory. This matches the instance-block and MMU register encoding.
-inline constexpr std::uint32_t kPageDirectoryApertureDeviceMemory = 0U;
-
 class Gmmu
 {
 public:
-    // Create a GMMU that walks device memory through pPhysicalMemory, with an empty TLB, and write the object to
+    // Create a GMMU that walks physical memory through pPhysicalMemory, with an empty TLB, and write the object to
     // *ppGmmu.
     static GAMresult create(Gmmu** ppGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
@@ -64,38 +62,42 @@ public:
     memory::PhysicalMemory* getPhysicalMemory();
 
     // Translate virtAddr from the given page directory, using the TLB on a hit and walking on a miss, and write the
-    // physical address to *pPhysAddr. A walk that meets a clear valid bit or a table entry outside device memory
-    // returns GAM_ERROR_NOT_MAPPED.
-    GAMresult translateFromPageDirectoryBase(std::uint32_t  pdbAperture,
-                                             std::uint64_t  pageDirectoryBase,
-                                             std::uint64_t  virtAddr,
-                                             std::uint64_t* pPhysAddr) const;
+    // physical address and leaf aperture. A walk that meets an invalid PDE, a clear PTE valid bit, or a failed physical
+    // read returns GAM_ERROR_NOT_MAPPED. A peer PTE is decoded then rejected with GAM_ERROR_INVALID_VALUE until a peer
+    // path exists.
+    GAMresult translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
+                                             std::uint64_t     pageDirectoryBase,
+                                             std::uint64_t     virtAddr,
+                                             std::uint64_t*    pPhysAddr,
+                                             memory::Aperture* pLeafAperture) const;
 
-    // Invalidate every TLB entry for the given page-directory identity.
-    void invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase);
+    // Invalidate every TLB entry for the given page-directory identity. pdbAperture must already be normalized for the
+    // TLB (device memory, or the shared system-memory tag).
+    void invalidatePageDirectory(memory::Aperture pdbAperture, std::uint64_t pageDirectoryBase);
 
     // Invalidate the TLB entry for the 4 KiB page that contains virtAddr in the given page directory.
-    void invalidatePage(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase, std::uint64_t virtAddr);
+    void invalidatePage(memory::Aperture pdbAperture, std::uint64_t pageDirectoryBase, std::uint64_t virtAddr);
 
     // Invalidate the TLB entries for the 4 KiB page that contains virtAddr in every page directory.
     void invalidatePageAllPageDirectories(std::uint64_t virtAddr);
 
-    // Invalidate every TLB entry. This is a full TLB shootdown, not a GPU reset. Device memory is not changed.
+    // Invalidate every TLB entry. This is a full TLB shootdown, not a GPU reset. Physical memory is not changed.
     void invalidateAll();
 
-    // Write an 8-byte page-table entry at the 8-byte-aligned physical address physAddr in device memory. This does
-    // not invalidate the TLB; a later translate may return a stale translation until software invalidates.
-    GAMresult writeTableEntry(std::uint64_t physAddr, std::uint64_t entry);
+    // Write an 8-byte page-table entry at the 8-byte-aligned physical address physAddr in aperture. This does not
+    // invalidate the TLB; a later translate may return a stale translation until software invalidates.
+    GAMresult writeTableEntry(memory::Aperture aperture, std::uint64_t physAddr, std::uint64_t entry);
 
-    // Read the 8-byte page-table entry at the 8-byte-aligned physical address physAddr and write it to *pEntry.
-    GAMresult readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const;
+    // Read the 8-byte page-table entry at the 8-byte-aligned physical address physAddr in aperture into *pEntry.
+    GAMresult readTableEntry(memory::Aperture aperture, std::uint64_t physAddr, std::uint64_t* pEntry) const;
 
-    // Walk the page tables from the page-aligned page directory base pageDirectoryBase without the TLB, and write the
-    // leaf page physical address of virtAddr to *pPhysAddrPage. Return GAM_ERROR_NOT_MAPPED when the valid bit of a PDE
-    // or PTE is clear or a table entry lies outside device memory. The leaf page is not checked.
-    GAMresult walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
-                                        std::uint64_t  virtAddr,
-                                        std::uint64_t* pPhysAddrPage) const;
+    // Walk the page tables from the page-aligned page directory without the TLB, and write the leaf page physical
+    // address and aperture. Each level is read with that level's own aperture.
+    GAMresult walkFromPageDirectoryBase(memory::Aperture  pdbAperture,
+                                        std::uint64_t     pageDirectoryBase,
+                                        std::uint64_t     virtAddr,
+                                        std::uint64_t*    pPhysAddrPage,
+                                        memory::Aperture* pLeafAperture) const;
 
     // Clear the TLB. The GMMU and physical memory remain valid.
     void reset();

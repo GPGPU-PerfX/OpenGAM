@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "gam_aperture.h"
 #include "gam_field.h"
 #include "gam_test_instance_block.h"
 #include "gam_test_page_allocator.h"
@@ -35,6 +36,15 @@ using tests::helper::kTestRunlistEntryWordCount;
 
 namespace
 {
+
+GAMresult translateWithLeaf(gam::cp::CmdProcessor* pCmdProcessor,
+                            std::uint32_t          channelId,
+                            std::uint64_t          virtAddr,
+                            std::uint64_t*         pPhysAddr)
+{
+    gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+    return pCmdProcessor->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
+}
 
 constexpr char          kTestDeviceMemorySizeEnv[] = "268435456";
 constexpr std::uint64_t kTestDeviceMemorySize      = 256ULL * 1024ULL * 1024ULL;
@@ -151,10 +161,11 @@ TEST_F(GamRunlistSystemMemoryTest, BindsSystemMemoryInstanceAndUserdAndHonorsGap
     EXPECT_EQ(getChannel(5)->getInstanceBlockAperture(), gam::memory::Aperture::SystemMemoryCoherent);
     EXPECT_EQ(getChannel(5)->getUserdAperture(), gam::memory::Aperture::SystemMemoryNoncoherent);
 
-    std::uint64_t physAddr = 0;
-    EXPECT_EQ(
-        gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu)->getCmdProcessor()->translate(5, 0, &physAddr),
-        GAM_SUCCESS);
+    std::uint64_t         physAddr     = 0;
+    gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+    EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu)->getCmdProcessor()->translate(
+                  5, 0, &physAddr, &leafAperture),
+              GAM_SUCCESS);
     EXPECT_EQ(physAddr, m_leaf);
 
     std::uint64_t deviceInst = 0;
@@ -171,7 +182,7 @@ TEST_F(GamRunlistSystemMemoryTest, BindsSystemMemoryInstanceAndUserdAndHonorsGap
     EXPECT_EQ(getChannel(6)->getInstanceBlockAperture(), gam::memory::Aperture::DeviceMemory);
 }
 
-TEST_F(GamRunlistSystemMemoryTest, RejectsUserdOneAndPageDirectorySystemMemory)
+TEST_F(GamRunlistSystemMemoryTest, RejectsUserdOneAndUnmappedPageDirectorySystemMemory)
 {
     std::uint64_t deviceRunlist = 0;
     std::uint64_t deviceInst    = 0;
@@ -200,8 +211,9 @@ TEST_F(GamRunlistSystemMemoryTest, RejectsUserdOneAndPageDirectorySystemMemory)
                                      words);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, deviceRunlist, 1, words), GAM_SUCCESS);
     ASSERT_EQ(submitDeviceRunlist(deviceRunlist, 2), GAM_SUCCESS);
-    std::uint64_t physAddr = 0;
-    EXPECT_EQ(
-        gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu)->getCmdProcessor()->translate(8, 0, &physAddr),
-        GAM_ERROR_INVALID_VALUE);
+    std::uint64_t         physAddr     = 0;
+    gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+    EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu)->getCmdProcessor()->translate(
+                  8, 0, &physAddr, &leafAperture),
+              GAM_ERROR_NOT_MAPPED);
 }

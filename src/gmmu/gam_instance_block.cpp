@@ -17,11 +17,13 @@ namespace gmmu
 GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMemory,
                                              memory::Aperture        instBlockAperture,
                                              std::uint64_t           instBlockPhysAddr,
+                                             memory::Aperture*       pPageDirectoryAperture,
                                              std::uint64_t*          pPageDirectoryBase)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pPhysicalMemory != nullptr);
+    GAM_ASSERT(pPageDirectoryAperture != nullptr);
     GAM_ASSERT(pPageDirectoryBase != nullptr);
     GAM_ASSERT(isPageAligned(instBlockPhysAddr));
 
@@ -57,25 +59,34 @@ GAMresult readInstanceBlockPageDirectoryBase(memory::PhysicalMemory* pPhysicalMe
         return result;
     }
 
-    if ((GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, pageDirectoryBaseLo) !=
-         GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY) ||
-        (GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT, pageDirectoryBaseLo) !=
-         GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE))
+    if (GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT, pageDirectoryBaseLo) !=
+        GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE)
     {
         result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
+        return result;
+    }
+
+    memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
+    result                                 = memory::decodeInstanceBlockPageDirectoryAperture(
+        GAM_FIELD_GET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, pageDirectoryBaseLo), &pageDirectoryAperture);
+    if (result != GAM_SUCCESS)
+    {
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
         return result;
     }
 
     const std::uint64_t pageDirectoryBase = getInstanceBlockPageDirectoryBase(pageDirectoryBaseLo, pageDirectoryBaseHi);
-    if (!pPhysicalMemory->containsDeviceMemoryPage(pageDirectoryBase))
+    if ((pageDirectoryAperture == memory::Aperture::DeviceMemory) &&
+        (!pPhysicalMemory->containsDeviceMemoryPage(pageDirectoryBase)))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read instance block page directory base, result=%d", result);
         return result;
     }
 
-    *pPageDirectoryBase = pageDirectoryBase;
+    *pPageDirectoryAperture = pageDirectoryAperture;
+    *pPageDirectoryBase     = pageDirectoryBase;
     return result;
 }
 

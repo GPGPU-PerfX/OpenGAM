@@ -69,9 +69,10 @@ This file is the working guide for changes in this repository:
 - `src/gmmu/` — internal GPU Memory Management Unit types, including
   `gam::gmmu::Gmmu` and `gam::gmmu::Tlb`.
   - The GMMU is a page-table walker. It keeps no page-table root of its own and holds a
-    non-owning pointer to the GPU's PhysicalMemory. The walker reads page-table entries
-    from that memory by physical address. A walk that meets a clear valid bit or a table
-    entry outside device memory returns `GAM_ERROR_NOT_MAPPED`.
+    non-owning pointer to the GPU's PhysicalMemory. The walker reads each level through
+    that PhysicalMemory using the level's own aperture. An invalid PDE, a clear PTE valid
+    bit, or a failed physical read returns `GAM_ERROR_NOT_MAPPED`. A peer PTE is decoded
+    then rejected with `GAM_ERROR_INVALID_VALUE` until a peer path exists.
   - `walkFromPageDirectoryBase` walks from a given page directory base without the
     TLB. `translateFromPageDirectoryBase` looks up the TLB first and walks on a miss.
     The host window and channels use that translate path.
@@ -473,9 +474,11 @@ The workflow:
     virtual address; `ALL_PDB` (bit 2) skips the staged page directory; both bits
     together flush the entire TLB. When `ALL_VA` is 0, exactly one 4 KiB page is
     invalidated. `ACK` (bits 4:3) accepts only
-    `GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER` (0). Only a device-memory aperture is
-    accepted. A failed trigger returns `GAM_ERROR_INVALID_VALUE`, leaves the TLB
-    unchanged, and leaves the last committed control word unchanged.
+    `GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER` (0). The page-directory aperture field is bit 1
+    only (0 device memory, 1 system memory); bit 0 is reserved. Coherent and non-coherent
+    system-memory roots share one TLB identity. A failed trigger returns
+    `GAM_ERROR_INVALID_VALUE`, leaves the TLB unchanged, and leaves the last committed control
+    word unchanged.
   - The RUNLIST bank holds, in address order, `GAM_REG_RUNLIST_SUBMIT_BASE_LO`
     (`0x3000`, APERTURE 1:0, PTR 31:12 = runlist physical address >> 12),
     `GAM_REG_RUNLIST_SUBMIT_BASE_HI` (`0x3004`, address bits 63:32),
@@ -489,8 +492,9 @@ The workflow:
     aperture accepts 0 (device memory), 2 (coherent system memory), and 3 (non-coherent
     system memory). OFFSET must be 0. Channel-entry instance-block apertures 0 and 1 are
     device memory (value 1 is a hardware alias), and 2 and 3 are system memory. Channel-entry
-    USERD apertures accept 0, 2, and 3; value 1 is rejected. Page-directory apertures other
-    than device memory remain rejected. A rejected submit returns `GAM_ERROR_INVALID_VALUE`,
+    USERD apertures accept 0, 2, and 3; value 1 is rejected. Instance-block page-directory
+    apertures 0, 2, and 3 are accepted at translate time (1 unbinds). A rejected submit returns
+    `GAM_ERROR_INVALID_VALUE`,
     changes no binding, and keeps the last submitted `SUBMIT` value and the staged base. A
     submit does not read instance blocks; a channel reads its page directory base from its
     instance block each time it translates. A doorbell
@@ -524,16 +528,18 @@ The workflow:
   - A virtual-mode commit reads the 4 KiB, 4 KiB aligned instance block from the aperture
     named by `BIND_LO`. System-memory instance blocks require a connected system-memory
     bus. The instance block uses the hardware layout: its page directory base is at word
-    128. The word at byte 0x200 holds the page directory aperture (1:0, only 0 = device
-    memory), `USE_VER2_PT_FORMAT` (10:10, must be 1), and page directory bits 31:12; the
+    128. The word at byte 0x200 holds the page directory aperture (1:0; 0 = device memory, 1 =
+    invalid/unbind, 2/3 = system memory), `USE_VER2_PT_FORMAT` (10:10, must be 1), and page
+    directory bits 31:12; the
     word at byte 0x204 holds page directory bits 63:32. `USE_VER2_PT_FORMAT` selects
     OpenGAM's own four-level, 48-bit format of 4 KiB pages. All other bytes are reserved
     and ignored, including the channel host state in bytes 0x000 to 0x1FF, the volatile bit
     (2), the fault-replay bits (4 and 5), the big-page-size bit (11), and the subcontext
     page directory bases from byte 0x298. An all-zero instance block does not set
     `USE_VER2_PT_FORMAT`, so it is rejected.
-  - A rejected aperture, an instance block without `USE_VER2_PT_FORMAT`, or an instance
-    block or page directory that does not lie entirely in device memory, fails the commit
+  - A rejected bind aperture, page-directory aperture 1, an instance block without
+    `USE_VER2_PT_FORMAT`, or a device-memory instance block or device-memory page directory
+    that does not lie entirely in device memory, fails the commit
     with `GAM_ERROR_INVALID_VALUE`.
     `BIND_HI` and the committed binding do not change; the staged `BIND_LO` keeps its
     value.
@@ -654,21 +660,22 @@ The workflow:
   physical address may be read or written. Out-of-range accesses fail. OpenGAM
   does not allocate or free device-memory pages; software chooses physical
   addresses and writes page tables through the read and write interfaces.
-- The walker reads 8-byte, 8-byte-aligned entries from the GPU's device
-  memory by physical address. It checks range, alignment, and the entry valid
-  bit. A clear valid bit or an entry outside device memory returns
-  `GAM_ERROR_NOT_MAPPED`.
+- The walker reads 8-byte, 8-byte-aligned entries through PhysicalMemory using each
+  level's own aperture. A clear PDE aperture, a clear PTE valid bit, or a failed physical
+  read returns `GAM_ERROR_NOT_MAPPED`. A peer PTE returns `GAM_ERROR_INVALID_VALUE`.
 - OpenGAM uses a 48-bit virtual address and a 4-level, 4 KiB page table:
   - Level 0 (root): VA bits 47:39
   - Level 1: bits 38:30
   - Level 2: bits 29:21
   - Level 3 (leaf PTE): bits 20:12
   - Page offset: bits 11:0
-- Each PDE and PTE is a 64-bit OpenGAM entry:
-  - Bit 0 is the valid bit.
-  - Bits 11:1 are reserved and ignored by the walker.
-  - Bits 63:12 are the page-aligned physical address of the next table page
-    (PDE) or of the translated leaf page (PTE).
+- Each PDE is a 64-bit entry: bits 2:1 are the aperture (0 invalid, 1 device memory, 2
+  coherent system memory, 3 non-coherent system memory); bits 51:12 are the next table
+  page address. PDE validity is the aperture, not a separate valid bit.
+- Each PTE is a 64-bit entry: bit 0 is valid; bits 2:1 are the aperture (0 device memory, 1
+  peer, 2 coherent system memory, 3 non-coherent system memory); bits 51:12 are the leaf
+  page address; bits 63:61 are the peer ID when the aperture is peer and are ignored until
+  a peer path exists.
 - The number of page-table pages is limited only by the GPU's device-memory
   capacity. That capacity is not declared in `include/opengam.h`.
 - `gamGpuDestroy` and `gamDeinit` destroy the register file, the tree, the

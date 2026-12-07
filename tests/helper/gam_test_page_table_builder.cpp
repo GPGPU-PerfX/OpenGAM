@@ -31,6 +31,7 @@ std::uint64_t GamTestPageTableBuilder::getIndex(std::uint64_t virtAddr, int leve
 // =====================================================================================================================
 std::uint64_t GamTestPageTableBuilder::makeEntry(std::uint64_t physAddr)
 {
+    // Default helper builds a device-memory PTE. PDE writers use makePageDirectoryEntry.
     return gam::gmmu::makePageTableEntry(physAddr);
 }
 
@@ -69,7 +70,7 @@ GAMresult GamTestPageTableBuilder::mapPage(std::uint64_t rootPhysAddr,
             return result;
         }
 
-        if (!gam::gmmu::pageTableEntryIsValid(entry))
+        if (!gam::gmmu::pageDirectoryEntryIsValid(entry))
         {
             std::uint64_t nextPhysAddr = 0;
             result                     = m_pAllocator->allocate(1, &nextPhysAddr);
@@ -79,7 +80,7 @@ GAMresult GamTestPageTableBuilder::mapPage(std::uint64_t rootPhysAddr,
                 return result;
             }
 
-            entry  = makeEntry(nextPhysAddr);
+            entry  = gam::gmmu::makePageDirectoryEntry(nextPhysAddr);
             result = writeEntry(entryPhysAddr, entry);
             if (result != GAM_SUCCESS)
             {
@@ -122,7 +123,7 @@ GAMresult GamTestPageTableBuilder::getEntryPhysAddr(std::uint64_t  rootPhysAddr,
             return result;
         }
 
-        if (!gam::gmmu::pageTableEntryIsValid(entry))
+        if (!gam::gmmu::pageDirectoryEntryIsValid(entry))
         {
             result = GAM_ERROR_NOT_MAPPED;
             GAM_LOG_ERROR("failed to find test page-table entry, result=%d", result);

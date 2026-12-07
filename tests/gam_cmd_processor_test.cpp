@@ -119,7 +119,10 @@ protected:
                 tablePage + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level)) *
                              gam::gmmu::kPageTableEntrySize);
             const std::uint64_t next = (level == (gam::gmmu::kPageTableLevelCount - 1)) ? leafPhysAddr : allocatePage();
-            EXPECT_EQ(m_pGmmu->writeTableEntry(entryPhysAddr, gam::gmmu::makePageTableEntry(next)), GAM_SUCCESS);
+            const std::uint64_t entry = (level == (gam::gmmu::kPageTableLevelCount - 1))
+                                            ? gam::gmmu::makePageTableEntry(next)
+                                            : gam::gmmu::makePageDirectoryEntry(next);
+            EXPECT_EQ(m_pGmmu->writeTableEntry(gam::memory::Aperture::DeviceMemory, entryPhysAddr, entry), GAM_SUCCESS);
             tablePage = next;
         }
 
@@ -145,6 +148,12 @@ protected:
 
     // Runlist page allocated for each test.
     std::uint64_t m_runlist = 0;
+
+    GAMresult translateChannel(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
+    {
+        gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+        return m_pCmdProcessor->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
+    }
 };
 
 TEST_F(GamCmdProcessorTest, CreateStartsWithEveryChannelUnboundAndNotPending)
@@ -325,17 +334,28 @@ TEST_F(GamCmdProcessorTest, SubmitDoesNotReadInstanceBlocksAndTranslateDoes)
     expectBound(4, badInst);
 
     std::uint64_t physAddr = 0;
-    EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(translateChannel(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
 
     // An instance block in device memory whose page directory base has not been written is rejected at translate.
     const std::uint64_t emptyInst = allocatePage();
     writeChannel(1, 4, emptyInst);
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
-    EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(translateChannel(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
 
-    // A page directory base that names an aperture other than device memory is rejected at translate.
+    // An invalid page-directory aperture still fails at translate.
     std::uint32_t lo = 0;
-    lo               = GAM_FIELD_SET(
+    lo = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, lo, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_INVALID);
+    lo = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT,
+                       lo,
+                       GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT_TRUE);
+    ASSERT_EQ(m_pPhysicalMemory->write(
+                  gam::memory::Aperture::DeviceMemory, emptyInst + GAM_INST_PAGE_DIRECTORY_BASE_LO, &lo, sizeof(lo)),
+              GAM_SUCCESS);
+    EXPECT_EQ(translateChannel(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+
+    // A system-memory page directory with no system-memory interface fails the walk with NOT_MAPPED.
+    lo = 0;
+    lo = GAM_FIELD_SET(
         GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE, lo, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT);
     lo = GAM_FIELD_SET(GAM_INST_PAGE_DIRECTORY_BASE_LO_USE_VER2_PT_FORMAT,
                        lo,
@@ -343,7 +363,7 @@ TEST_F(GamCmdProcessorTest, SubmitDoesNotReadInstanceBlocksAndTranslateDoes)
     ASSERT_EQ(m_pPhysicalMemory->write(
                   gam::memory::Aperture::DeviceMemory, emptyInst + GAM_INST_PAGE_DIRECTORY_BASE_LO, &lo, sizeof(lo)),
               GAM_SUCCESS);
-    EXPECT_EQ(m_pCmdProcessor->translate(4, 0, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(translateChannel(4, 0, &physAddr), GAM_ERROR_NOT_MAPPED);
 }
 
 TEST_F(GamCmdProcessorTest, TranslateWalksThePageDirectoryOfTheBoundInstanceBlock)
@@ -365,15 +385,15 @@ TEST_F(GamCmdProcessorTest, TranslateWalksThePageDirectoryOfTheBoundInstanceBloc
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 3), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(1, virtAddr + 0x123U, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(translateChannel(1, virtAddr + 0x123U, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leafA + 0x123U);
-    ASSERT_EQ(m_pCmdProcessor->translate(2, virtAddr + 0x123U, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(translateChannel(2, virtAddr + 0x123U, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leafB + 0x123U);
-    EXPECT_EQ(m_pCmdProcessor->translate(1, virtAddr + page, &physAddr), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(translateChannel(1, virtAddr + page, &physAddr), GAM_ERROR_NOT_MAPPED);
 
     // The instance block is read on every translate, so a new page directory base takes effect without a submit.
     writeInstanceBlock(instA, rootB);
-    ASSERT_EQ(m_pCmdProcessor->translate(1, virtAddr, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(translateChannel(1, virtAddr, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leafB);
 }
 
@@ -399,7 +419,7 @@ TEST_F(GamCmdProcessorTest, TranslateReadsTheHardwareInstanceBlockLayoutOnly)
     ASSERT_EQ(m_pPhysicalMemory->write(gam::memory::Aperture::DeviceMemory, inst + sizeof(lo), &hi, sizeof(hi)),
               GAM_SUCCESS);
     std::uint64_t physAddr = 0x5A5AU;
-    EXPECT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(translateChannel(3, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(physAddr, 0x5A5AU);
 
     // The same words at word 128 are read, even when the other bytes of the instance block are not zero.
@@ -414,7 +434,7 @@ TEST_F(GamCmdProcessorTest, TranslateReadsTheHardwareInstanceBlockLayoutOnly)
                                        fill,
                                        gam::gmmu::kInstanceBlockSize - GAM_INST_PAGE_DIRECTORY_BASE_HI - sizeof(hi)),
               GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr + 0x10U, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(translateChannel(3, virtAddr + 0x10U, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leaf + 0x10U);
 }
 
@@ -430,11 +450,11 @@ TEST_F(GamCmdProcessorTest, TranslateFailsForAnUnboundChannelAndAnOutOfRangeVa)
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0x5A5AU;
-    EXPECT_EQ(m_pCmdProcessor->translate(7, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pCmdProcessor->translate(8, 1ULL << 48, &physAddr), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pCmdProcessor->translate(8, 1ULL << 63, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(translateChannel(7, virtAddr, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(translateChannel(8, 1ULL << 48, &physAddr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(translateChannel(8, 1ULL << 63, &physAddr), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(physAddr, 0x5A5AU);
-    ASSERT_EQ(m_pCmdProcessor->translate(8, virtAddr, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(translateChannel(8, virtAddr, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leaf);
 }
 
@@ -451,7 +471,7 @@ TEST_F(GamCmdProcessorTest, TranslateKeepsStaleTlbEntriesUntilInvalidate)
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
 
     std::uint64_t physAddr = 0;
-    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(translateChannel(3, virtAddr, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leaf);
 
     // Replace the leaf PTE and resubmit the same runlist. Neither invalidates the TLB.
@@ -462,17 +482,19 @@ TEST_F(GamCmdProcessorTest, TranslateKeepsStaleTlbEntriesUntilInvalidate)
         leafEntry           = tablePage + (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level)) *
                                  gam::gmmu::kPageTableEntrySize);
         std::uint64_t entry = 0;
-        ASSERT_EQ(m_pGmmu->readTableEntry(leafEntry, &entry), GAM_SUCCESS);
+        ASSERT_EQ(m_pGmmu->readTableEntry(gam::memory::Aperture::DeviceMemory, leafEntry, &entry), GAM_SUCCESS);
         tablePage = gam::gmmu::pageTableEntryAddress(entry);
     }
 
-    ASSERT_EQ(m_pGmmu->writeTableEntry(leafEntry, gam::gmmu::makePageTableEntry(newLeaf)), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->writeTableEntry(
+                  gam::memory::Aperture::DeviceMemory, leafEntry, gam::gmmu::makePageTableEntry(newLeaf)),
+              GAM_SUCCESS);
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
-    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
+    ASSERT_EQ(translateChannel(3, virtAddr, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leaf);
 
-    m_pGmmu->invalidatePageDirectory(gam::gmmu::kPageDirectoryApertureDeviceMemory, root);
-    ASSERT_EQ(m_pCmdProcessor->translate(3, virtAddr, &physAddr), GAM_SUCCESS);
+    m_pGmmu->invalidatePageDirectory(gam::memory::Aperture::DeviceMemory, root);
+    ASSERT_EQ(translateChannel(3, virtAddr, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, newLeaf);
 }
 

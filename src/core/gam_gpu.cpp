@@ -610,10 +610,11 @@ GAMresult Gpu::writeMemory(std::uint64_t virtAddr, const void* pSrc, std::size_t
 }
 
 // =====================================================================================================================
-GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
-                                    std::size_t    size,
-                                    std::uint64_t* pPhysAddrs,
-                                    std::uint64_t  pageCount) const
+GAMresult Gpu::translateRangeLocked(std::uint64_t     virtAddr,
+                                    std::size_t       size,
+                                    std::uint64_t*    pPhysAddrs,
+                                    memory::Aperture* pLeafApertures,
+                                    std::uint64_t     pageCount) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -621,37 +622,43 @@ GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
     GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(m_pRegisterFile != nullptr);
     GAM_ASSERT(pPhysAddrs != nullptr);
+    GAM_ASSERT(pLeafApertures != nullptr);
 
     const mmio::BusBank& busBank = m_pRegisterFile->getBusBank();
     GAM_ASSERT(busBank.getHostWindowMode() == mmio::HostWindowMode::Virtual);
 
-    const std::uint64_t pageDirectoryBase = busBank.getHostWindowPageDirectoryBase();
-    const std::uint64_t memSize           = m_pPhysicalMemory->getDeviceMemorySize();
-    std::uint64_t       pageVirtAddr      = virtAddr & ~(gmmu::kPageSize - 1U);
-    std::uint64_t       offset            = virtAddr & (gmmu::kPageSize - 1U);
-    std::uint64_t       remaining         = static_cast<std::uint64_t>(size);
+    const memory::Aperture pageDirectoryAperture = busBank.getHostWindowPageDirectoryAperture();
+    const std::uint64_t    pageDirectoryBase     = busBank.getHostWindowPageDirectoryBase();
+    const std::uint64_t    memSize               = m_pPhysicalMemory->getDeviceMemorySize();
+    std::uint64_t          pageVirtAddr          = virtAddr & ~(gmmu::kPageSize - 1U);
+    std::uint64_t          offset                = virtAddr & (gmmu::kPageSize - 1U);
+    std::uint64_t          remaining             = static_cast<std::uint64_t>(size);
     for (std::uint64_t page = 0; page < pageCount; ++page)
     {
-        const std::uint64_t chunkSize = std::min(gmmu::kPageSize - offset, remaining);
-        std::uint64_t       physAddr  = 0;
-        result                        = m_pGmmu->translateFromPageDirectoryBase(
-            gmmu::kPageDirectoryApertureDeviceMemory, pageDirectoryBase, pageVirtAddr + offset, &physAddr);
+        const std::uint64_t chunkSize    = std::min(gmmu::kPageSize - offset, remaining);
+        std::uint64_t       physAddr     = 0;
+        memory::Aperture    leafAperture = memory::Aperture::DeviceMemory;
+        result                           = m_pGmmu->translateFromPageDirectoryBase(
+            pageDirectoryAperture, pageDirectoryBase, pageVirtAddr + offset, &physAddr, &leafAperture);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
             return result;
         }
 
-        // The walk does not range check the leaf page, so check this page's part of the access. The leaf page is page
-        // aligned and offset is below kPageSize, so physAddr does not overflow.
-        if ((physAddr > memSize) || (chunkSize > (memSize - physAddr)))
+        // Device-memory leaves are range-checked here. System-memory leaves are checked by the bus port on access.
+        if (leafAperture == memory::Aperture::DeviceMemory)
         {
-            result = GAM_ERROR_NOT_MAPPED;
-            GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
-            return result;
+            if ((physAddr > memSize) || (chunkSize > (memSize - physAddr)))
+            {
+                result = GAM_ERROR_NOT_MAPPED;
+                GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
+                return result;
+            }
         }
 
-        pPhysAddrs[page] = physAddr;
+        pPhysAddrs[page]     = physAddr;
+        pLeafApertures[page] = leafAperture;
         pageVirtAddr += gmmu::kPageSize;
         remaining -= chunkSize;
         offset = 0;
@@ -686,8 +693,10 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
     const std::uint64_t offset = virtAddr & (gmmu::kPageSize - 1U);
     const std::uint64_t pageCount =
         (offset + static_cast<std::uint64_t>(size) + gmmu::kPageSize - 1U) / gmmu::kPageSize;
-    std::uint64_t  inlinePhysAddrs[kInlineTranslatedPageCount];
-    std::uint64_t* pPhysAddrs = inlinePhysAddrs;
+    std::uint64_t     inlinePhysAddrs[kInlineTranslatedPageCount];
+    memory::Aperture  inlineLeafApertures[kInlineTranslatedPageCount];
+    std::uint64_t*    pPhysAddrs     = inlinePhysAddrs;
+    memory::Aperture* pLeafApertures = inlineLeafApertures;
     if (pageCount > kInlineTranslatedPageCount)
     {
         pPhysAddrs = new (std::nothrow) std::uint64_t[pageCount];
@@ -697,10 +706,18 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
             GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
             return result;
         }
+        pLeafApertures = new (std::nothrow) memory::Aperture[pageCount];
+        if (pLeafApertures == nullptr)
+        {
+            delete[] pPhysAddrs;
+            result = GAM_ERROR_OUT_OF_MEMORY;
+            GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+            return result;
+        }
     }
 
     // Translate every page before copying, so a failed translation leaves pDst unchanged.
-    result = translateRangeLocked(virtAddr, size, pPhysAddrs, pageCount);
+    result = translateRangeLocked(virtAddr, size, pPhysAddrs, pLeafApertures, pageCount);
     if (result == GAM_SUCCESS)
     {
         std::uint8_t* pBytes     = static_cast<std::uint8_t*>(pDst);
@@ -710,7 +727,7 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
         {
             const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
             result                        = m_pPhysicalMemory->read(
-                memory::Aperture::DeviceMemory, pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
+                pLeafApertures[page], pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
             pBytes += chunkSize;
             remaining -= chunkSize;
             pageOffset = 0;
@@ -720,6 +737,7 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
     if (pPhysAddrs != inlinePhysAddrs)
     {
         delete[] pPhysAddrs;
+        delete[] pLeafApertures;
     }
 
     if (result != GAM_SUCCESS)
@@ -757,8 +775,10 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::
     const std::uint64_t offset = virtAddr & (gmmu::kPageSize - 1U);
     const std::uint64_t pageCount =
         (offset + static_cast<std::uint64_t>(size) + gmmu::kPageSize - 1U) / gmmu::kPageSize;
-    std::uint64_t  inlinePhysAddrs[kInlineTranslatedPageCount];
-    std::uint64_t* pPhysAddrs = inlinePhysAddrs;
+    std::uint64_t     inlinePhysAddrs[kInlineTranslatedPageCount];
+    memory::Aperture  inlineLeafApertures[kInlineTranslatedPageCount];
+    std::uint64_t*    pPhysAddrs     = inlinePhysAddrs;
+    memory::Aperture* pLeafApertures = inlineLeafApertures;
     if (pageCount > kInlineTranslatedPageCount)
     {
         pPhysAddrs = new (std::nothrow) std::uint64_t[pageCount];
@@ -768,12 +788,20 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::
             GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
             return result;
         }
+        pLeafApertures = new (std::nothrow) memory::Aperture[pageCount];
+        if (pLeafApertures == nullptr)
+        {
+            delete[] pPhysAddrs;
+            result = GAM_ERROR_OUT_OF_MEMORY;
+            GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+            return result;
+        }
     }
 
-    // Translate every page before writing, so a failed translation leaves device memory unchanged. The stored
-    // translations are used for the copy, so bytes written here that overwrite page-table entries do not change where
-    // the rest of this access goes.
-    result = translateRangeLocked(virtAddr, size, pPhysAddrs, pageCount);
+    // Translate every page before writing, so a failed translation leaves memory unchanged. The stored translations are
+    // used for the copy, so bytes written here that overwrite page-table entries do not change where the rest of this
+    // access goes.
+    result = translateRangeLocked(virtAddr, size, pPhysAddrs, pLeafApertures, pageCount);
     if (result == GAM_SUCCESS)
     {
         const std::uint8_t* pBytes     = static_cast<const std::uint8_t*>(pSrc);
@@ -783,7 +811,7 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::
         {
             const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
             result                        = m_pPhysicalMemory->write(
-                memory::Aperture::DeviceMemory, pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
+                pLeafApertures[page], pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
             pBytes += chunkSize;
             remaining -= chunkSize;
             pageOffset = 0;
@@ -793,6 +821,7 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::
     if (pPhysAddrs != inlinePhysAddrs)
     {
         delete[] pPhysAddrs;
+        delete[] pLeafApertures;
     }
 
     if (result != GAM_SUCCESS)

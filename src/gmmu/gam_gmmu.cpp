@@ -63,71 +63,105 @@ memory::PhysicalMemory* Gmmu::getPhysicalMemory()
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::translateFromPageDirectoryBase(std::uint32_t  pdbAperture,
-                                               std::uint64_t  pageDirectoryBase,
-                                               std::uint64_t  virtAddr,
-                                               std::uint64_t* pPhysAddr) const
+GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
+                                               std::uint64_t     pageDirectoryBase,
+                                               std::uint64_t     virtAddr,
+                                               std::uint64_t*    pPhysAddr,
+                                               memory::Aperture* pLeafAperture) const
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(pPhysAddr != nullptr);
+    GAM_ASSERT(pLeafAperture != nullptr);
     GAM_ASSERT(isPageAligned(pageDirectoryBase));
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));
 
-    const std::uint64_t virtAddrPage = virtAddr & ~(kPageSize - 1U);
-    const std::uint64_t offset       = virtAddr & (kPageSize - 1U);
-    std::uint64_t       physAddrPage = 0;
-    if (m_tlb.lookup(pdbAperture, pageDirectoryBase, virtAddrPage, &physAddrPage))
+    const memory::Aperture tlbAperture  = memory::getPageDirectoryTlbAperture(pdbAperture);
+    const std::uint64_t    virtAddrPage = virtAddr & ~(kPageSize - 1U);
+    const std::uint64_t    offset       = virtAddr & (kPageSize - 1U);
+    std::uint64_t          physAddrPage = 0;
+    memory::Aperture       leafAperture = memory::Aperture::DeviceMemory;
+    if (m_tlb.lookup(tlbAperture, pageDirectoryBase, virtAddrPage, &physAddrPage, &leafAperture))
     {
-        *pPhysAddr = physAddrPage + offset;
+        *pPhysAddr     = physAddrPage + offset;
+        *pLeafAperture = leafAperture;
         return result;
     }
 
-    result = walkFromPageDirectoryBase(pageDirectoryBase, virtAddr, &physAddrPage);
+    result = walkFromPageDirectoryBase(pdbAperture, pageDirectoryBase, virtAddr, &physAddrPage, &leafAperture);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate from page directory base, result=%d", result);
         return result;
     }
 
-    m_tlb.fill(pdbAperture, pageDirectoryBase, virtAddrPage, physAddrPage);
-    *pPhysAddr = physAddrPage + offset;
+    m_tlb.fill(tlbAperture, pageDirectoryBase, virtAddrPage, physAddrPage, leafAperture);
+    *pPhysAddr     = physAddrPage + offset;
+    *pLeafAperture = leafAperture;
     return result;
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
-                                          std::uint64_t  virtAddr,
-                                          std::uint64_t* pPhysAddrPage) const
+GAMresult Gmmu::walkFromPageDirectoryBase(memory::Aperture  pdbAperture,
+                                          std::uint64_t     pageDirectoryBase,
+                                          std::uint64_t     virtAddr,
+                                          std::uint64_t*    pPhysAddrPage,
+                                          memory::Aperture* pLeafAperture) const
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(pPhysAddrPage != nullptr);
+    GAM_ASSERT(pLeafAperture != nullptr);
     GAM_ASSERT(isPageAligned(pageDirectoryBase));
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));
 
-    // Table pages are page aligned, so an entry address does not overflow.
-    const std::uint64_t memSize       = m_pPhysicalMemory->getDeviceMemorySize();
-    std::uint64_t       tablePhysAddr = pageDirectoryBase;
+    memory::Aperture tableAperture = pdbAperture;
+    std::uint64_t    tablePhysAddr = pageDirectoryBase;
     for (int level = 0; level < kPageTableLevelCount; ++level)
     {
         const std::uint64_t entryPhysAddr =
             tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(virtAddr, level)) * kPageTableEntrySize);
-        if ((memSize < kPageTableEntrySize) || (entryPhysAddr > (memSize - kPageTableEntrySize)))
+
+        std::uint64_t entry = 0;
+        result              = readTableEntry(tableAperture, entryPhysAddr, &entry);
+        if (result != GAM_SUCCESS)
         {
-            result = GAM_ERROR_NOT_MAPPED;
+            // A failed system-memory table read is a data-path bus failure.
+            if (result != GAM_ERROR_NOT_MAPPED)
+            {
+                result = GAM_ERROR_NOT_MAPPED;
+            }
             GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
             return result;
         }
 
-        std::uint64_t entry = 0;
-        result              = readTableEntry(entryPhysAddr, &entry);
-        if (result != GAM_SUCCESS)
+        const bool isLeaf = (level == (kPageTableLevelCount - 1));
+        if (!isLeaf)
         {
-            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
-            return result;
+            if (!pageDirectoryEntryIsValid(entry))
+            {
+                result = GAM_ERROR_NOT_MAPPED;
+                GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+                return result;
+            }
+
+            memory::Aperture nextAperture = memory::Aperture::DeviceMemory;
+            result = decodePageDirectoryApertureField(pageTableEntryApertureField(entry), &nextAperture);
+            if (result != GAM_SUCCESS)
+            {
+                if (result != GAM_ERROR_NOT_MAPPED)
+                {
+                    result = GAM_ERROR_NOT_MAPPED;
+                }
+                GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+                return result;
+            }
+
+            tableAperture = nextAperture;
+            tablePhysAddr = pageTableEntryAddress(entry);
+            continue;
         }
 
         if (!pageTableEntryIsValid(entry))
@@ -137,28 +171,51 @@ GAMresult Gmmu::walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
             return result;
         }
 
-        tablePhysAddr = pageTableEntryAddress(entry);
+        memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+        result                        = decodePageTableApertureField(pageTableEntryApertureField(entry), &leafAperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+            return result;
+        }
+
+        if (memory::isPeerAperture(leafAperture))
+        {
+            // Peer is a distinct aperture. Do not invent peer routing; a later peer path can replace this reject.
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR(
+                "failed to walk page tables from page directory base, peer aperture is not supported, "
+                "result=%d",
+                result);
+            return result;
+        }
+
+        *pPhysAddrPage = pageTableEntryAddress(entry);
+        *pLeafAperture = leafAperture;
+        return result;
     }
 
-    *pPhysAddrPage = tablePhysAddr;
+    result = GAM_ERROR_NOT_MAPPED;
+    GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
     return result;
 }
 
 // =====================================================================================================================
-void Gmmu::invalidatePageDirectory(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase)
+void Gmmu::invalidatePageDirectory(memory::Aperture pdbAperture, std::uint64_t pageDirectoryBase)
 {
     GAM_ASSERT(isPageAligned(pageDirectoryBase));
 
-    m_tlb.invalidatePageDirectory(pdbAperture, pageDirectoryBase);
+    m_tlb.invalidatePageDirectory(memory::getPageDirectoryTlbAperture(pdbAperture), pageDirectoryBase);
 }
 
 // =====================================================================================================================
-void Gmmu::invalidatePage(std::uint32_t pdbAperture, std::uint64_t pageDirectoryBase, std::uint64_t virtAddr)
+void Gmmu::invalidatePage(memory::Aperture pdbAperture, std::uint64_t pageDirectoryBase, std::uint64_t virtAddr)
 {
     GAM_ASSERT(isPageAligned(pageDirectoryBase));
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));
 
-    m_tlb.invalidatePage(pdbAperture, pageDirectoryBase, virtAddr & ~(kPageSize - 1U));
+    m_tlb.invalidatePage(
+        memory::getPageDirectoryTlbAperture(pdbAperture), pageDirectoryBase, virtAddr & ~(kPageSize - 1U));
 }
 
 // =====================================================================================================================
@@ -176,7 +233,7 @@ void Gmmu::invalidateAll()
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
+GAMresult Gmmu::writeTableEntry(memory::Aperture aperture, std::uint64_t physAddr, std::uint64_t entry)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -187,7 +244,7 @@ GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
         return result;
     }
 
-    result = m_pPhysicalMemory->write(memory::Aperture::DeviceMemory, physAddr, &entry, sizeof(entry));
+    result = m_pPhysicalMemory->write(aperture, physAddr, &entry, sizeof(entry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
@@ -198,7 +255,7 @@ GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) const
+GAMresult Gmmu::readTableEntry(memory::Aperture aperture, std::uint64_t physAddr, std::uint64_t* pEntry) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -209,7 +266,7 @@ GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) co
         return result;
     }
 
-    result = m_pPhysicalMemory->read(memory::Aperture::DeviceMemory, physAddr, pEntry, sizeof(*pEntry));
+    result = m_pPhysicalMemory->read(aperture, physAddr, pEntry, sizeof(*pEntry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);
