@@ -21,3 +21,4 @@ _gamGpuReadRegister
 _gamGpuWriteRegister
 _gamGpuReadMemory
 _gamGpuWriteMemory
+_gamGpuSetSystemMemoryInterface

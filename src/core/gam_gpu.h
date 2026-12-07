@@ -8,13 +8,12 @@
  * @brief Internal representation of one physical software GPU.
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
- * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one device-memory
- * object, one GMMU, one command processor with its channels, and one register file. Host virtual accesses go through
- * the host window: they translate from the page directory base committed in the register file's BUS bank with the
- * GMMU walk that uses no TLB. Channels are bound by runlists submitted through the register file's RUNLIST bank. It
- * does not execute work.
- * Boundary methods may be called concurrently from multiple threads. The caller must guarantee that no call is in
- * flight on this GPU during reset or destruction.
+ * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one physical-memory object
+ * (device store and system-memory bus port), one GMMU, one command processor with its channels, and one register file.
+ * Host virtual accesses go through the host window: they translate from the page directory base committed in the
+ * register file's BUS bank with the GMMU walk that uses no TLB. Channels are bound by runlists submitted through the
+ * register file's RUNLIST bank. It does not execute work. Boundary methods may be called concurrently from multiple
+ * threads. The caller must guarantee that no call is in flight on this GPU during reset or destruction.
  *
  * @todo Execute work when that capability is part of the GPU representation.
  */
@@ -23,9 +22,9 @@
 #define OPENGAM_CORE_GAM_GPU_H
 
 #include "gam_cmd_processor.h"
-#include "gam_device_memory.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
+#include "gam_physical_memory.h"
 #include "gam_register_file.h"
 
 #include <opengam.h>
@@ -94,16 +93,20 @@ public:
     // Return the total number of SMs in the tree, gpcCount * tpcCountPerGpc * smCountPerTpc.
     int smCount() const;
 
-    // Create the device memory of the given size in bytes. On failure, leave this GPU with no device memory.
+    // Create the physical memory with a device-memory store of the given size in bytes. On failure, leave this GPU with
+    // no physical memory.
     GAMresult createDeviceMemory(std::uint64_t size);
 
-    // Return the device memory owned by this GPU, or null if none has been created.
-    const memory::DeviceMemory* getDeviceMemory() const;
+    // Return the physical memory owned by this GPU, or null if none has been created.
+    const memory::PhysicalMemory* getPhysicalMemory() const;
 
-    // Return the mutable device memory owned by this GPU, or null if none has been created.
-    memory::DeviceMemory* getDeviceMemory();
+    // Return the mutable physical memory owned by this GPU, or null if none has been created.
+    memory::PhysicalMemory* getPhysicalMemory();
 
-    // Create the GMMU bound to this GPU's device memory. On failure, leave this GPU with no GMMU.
+    // Connect or disconnect the system-memory bus. Takes m_mutex once. A null pInterface disconnects.
+    GAMresult setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface);
+
+    // Create the GMMU bound to this GPU's physical memory. On failure, leave this GPU with no GMMU.
     GAMresult createGmmu();
 
     // Return the GMMU owned by this GPU, or null if none has been created.
@@ -121,7 +124,7 @@ public:
     // Return the mutable command processor owned by this GPU, or null if none has been created.
     cp::CmdProcessor* getCmdProcessor();
 
-    // Create the register file bound to this GPU's device memory. It is created after the command processor because
+    // Create the register file bound to this GPU's physical memory. It is created after the command processor because
     // register banks control the other units. On failure, leave this GPU with no register file.
     GAMresult createRegisterFile();
 
@@ -153,7 +156,8 @@ public:
     GAMresult writeMemory(std::uint64_t virtAddr, const void* pSrc, std::size_t size);
 
     // Reset the register file, the command processor, GMMU translation state, and device memory, then walk owned
-    // GPCs. The object, handle, topology, device memory, command processor, GMMU, and register file remain valid.
+    // GPCs. The object, handle, topology, device memory, system-memory port, command processor, GMMU, and register
+    // file remain valid.
     // Takes m_mutex once.
     void reset();
 
@@ -161,8 +165,11 @@ private:
     // Destroy owned GPCs and release the GPC array.
     void destroyTopology();
 
-    // Destroy the owned device memory.
+    // Destroy the owned physical memory.
     void destroyDeviceMemory();
+
+    // Connect or disconnect the system-memory bus. Caller holds m_mutex.
+    GAMresult setSystemMemoryInterfaceLocked(const GAMsystemMemoryInterface* pInterface);
 
     // Destroy the owned GMMU.
     void destroyGmmu();
@@ -234,8 +241,8 @@ private:
     // Owned GPC pointers, or null when this GPU has no GPC array.
     gpc::Gpc** m_pGpcs;
 
-    // Owned device memory, or null when this GPU has no device memory.
-    memory::DeviceMemory* m_pDeviceMemory;
+    // Owned physical memory (device store and system-memory bus port), or null when this GPU has none.
+    memory::PhysicalMemory* m_pPhysicalMemory;
 
     // Owned GMMU, or null when this GPU has no GMMU.
     gmmu::Gmmu* m_pGmmu;

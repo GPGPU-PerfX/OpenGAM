@@ -8,12 +8,12 @@
  * @brief Internal representation of one GPU command processor.
  *
  * A `gam::cp::CmdProcessor` is owned by a `gam::core::Gpu`. It owns `kMaxChannelCount` fixed channel slots, selected by
- * channel ID. A runlist submit reads the runlist from device memory and replaces the set of bound channels with the
- * channels it lists; each listed channel is bound to the instance block and USERD named by its runlist entry. After a
- * successful bind, already-pending channels are serviced in runlist order. A doorbell write marks one channel as
- * pending and, when the channel is bound, fetches GPFIFO entries and decodes push-buffer methods in the same call. Host
- * methods implemented here are NOP, WFI, semaphore address and payload, and semaphore release. The command processor
- * does not schedule timeslices, run a copy engine, or expose a public handle.
+ * channel ID. A runlist submit reads the runlist from device memory or system memory and replaces the set of bound
+ * channels with the channels it lists; each listed channel is bound to the instance block and USERD named by its
+ * runlist entry. After a successful bind, already-pending channels are serviced in runlist order. A doorbell write
+ * marks one channel as pending and, when the channel is bound, fetches GPFIFO entries and decodes push-buffer methods
+ * in the same call. Host methods implemented here are NOP, WFI, semaphore address and payload, and semaphore release.
+ * The command processor does not schedule timeslices, run a copy engine, or expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -21,6 +21,7 @@
 
 #include "gam_channel.h"
 #include "gam_gmmu.h"
+#include "gam_physical_memory.h"
 
 #include <opengam.h>
 
@@ -45,9 +46,9 @@ inline constexpr std::uint32_t kMaxRunlistEntryCount = kMaxChannelCount + kMaxTs
 class CmdProcessor
 {
 public:
-    // Create a command processor bound to pGmmu, with every channel unbound and not pending, and write the object to
-    // *ppCmdProcessor.
-    static GAMresult create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu);
+    // Create a command processor bound to pGmmu and pPhysicalMemory, with every channel unbound and not pending, and
+    // write the object to *ppCmdProcessor.
+    static GAMresult create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
     // Destroy this command processor. The GMMU is not owned and is not destroyed.
     ~CmdProcessor();
@@ -58,10 +59,10 @@ public:
     // Not assignable.
     CmdProcessor& operator=(const CmdProcessor&) = delete;
 
-    // Read entryCount runlist entries from the 4 KiB aligned device-memory address runlistPhysAddr, check them, and
-    // replace the set of bound channels with the channels they list. On failure no channel changes. Records the listed
-    // channel order for a later servicePendingInSubmitOrder call.
-    GAMresult submitRunlist(std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
+    // Read entryCount runlist entries from the 4 KiB aligned address runlistPhysAddr in runlistAperture, check them,
+    // and replace the set of bound channels with the channels they list. On failure no channel changes. Records the
+    // listed channel order for a later servicePendingInSubmitOrder call.
+    GAMresult submitRunlist(memory::Aperture runlistAperture, std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
 
     // Service every pending channel listed by the last successful submitRunlist, in that runlist order.
     GAMresult servicePendingInSubmitOrder();
@@ -97,11 +98,11 @@ private:
         std::uint64_t semaphorePayload;
     };
 
-    // Construct a command processor bound to pGmmu, with every channel unbound and not pending.
-    explicit CmdProcessor(gmmu::Gmmu* pGmmu);
+    // Construct a command processor bound to pGmmu and pPhysicalMemory, with every channel unbound and not pending.
+    CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
-    // Read the runlist entry at entryPhysAddr into pWords[0 .. kRunlistEntryWordCount-1].
-    GAMresult readRunlistEntry(std::uint64_t entryPhysAddr, std::uint32_t* pWords) const;
+    // Read the runlist entry at entryPhysAddr in aperture into pWords[0 .. kRunlistEntryWordCount-1].
+    GAMresult readRunlistEntry(memory::Aperture aperture, std::uint64_t entryPhysAddr, std::uint32_t* pWords) const;
 
     // Read four bytes at the channel virtual address virtAddr into *pValue.
     GAMresult readChannelWord(std::uint32_t channelId, std::uint64_t virtAddr, std::uint32_t* pValue) const;
@@ -133,8 +134,11 @@ private:
     // Execute a semaphore release for channelId using *pState and the SEMA_EXECUTE data word.
     GAMresult executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data);
 
-    // GMMU used to read instance blocks and runlists and to translate virtual addresses.
+    // GMMU used to translate virtual addresses through page directories in device memory.
     gmmu::Gmmu* m_pGmmu;
+
+    // Physical memory used to read and write runlists, instance blocks, and USERD.
+    memory::PhysicalMemory* m_pPhysicalMemory;
 
     // Channel slots, indexed by channel ID.
     Channel m_channels[kMaxChannelCount];

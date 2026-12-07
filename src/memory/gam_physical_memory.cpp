@@ -1,0 +1,291 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gam_physical_memory.h"
+
+#include "gam_assert.h"
+#include "gam_log.h"
+
+#include <cstring>
+#include <new>
+
+namespace gam
+{
+namespace memory
+{
+
+namespace
+{
+
+// PCIe memory requests must not cross a 4 KiB address boundary.
+constexpr std::uint64_t kSystemMemoryRequestBoundary = 4096U;
+
+} // namespace
+
+// =====================================================================================================================
+PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
+    : m_pDeviceMemory(pDeviceMemory)
+    , m_systemMemoryInterface()
+    , m_systemMemoryConnected(false)
+{
+    GAM_ASSERT(pDeviceMemory != nullptr);
+    std::memset(&m_systemMemoryInterface, 0, sizeof(m_systemMemoryInterface));
+}
+
+// =====================================================================================================================
+PhysicalMemory::~PhysicalMemory()
+{
+    delete m_pDeviceMemory;
+    m_pDeviceMemory = nullptr;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::create(PhysicalMemory** ppPhysicalMemory, std::uint64_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (ppPhysicalMemory == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create physical memory, result=%d", result);
+        return result;
+    }
+
+    DeviceMemory* pDeviceMemory = nullptr;
+    result                      = DeviceMemory::create(&pDeviceMemory, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to create physical memory, result=%d", result);
+        return result;
+    }
+
+    PhysicalMemory* pPhysicalMemory = new (std::nothrow) PhysicalMemory(pDeviceMemory);
+    if (pPhysicalMemory == nullptr)
+    {
+        delete pDeviceMemory;
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create physical memory, result=%d", result);
+        return result;
+    }
+
+    *ppPhysicalMemory = pPhysicalMemory;
+    return result;
+}
+
+// =====================================================================================================================
+std::uint64_t PhysicalMemory::getDeviceMemorySize() const
+{
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    return m_pDeviceMemory->getSize();
+}
+
+// =====================================================================================================================
+bool PhysicalMemory::containsDeviceMemoryRange(std::uint64_t physAddr, std::size_t size) const
+{
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+
+    const std::uint64_t memSize = m_pDeviceMemory->getSize();
+    if (physAddr > memSize)
+    {
+        return false;
+    }
+
+    return static_cast<std::uint64_t>(size) <= (memSize - physAddr);
+}
+
+// =====================================================================================================================
+bool PhysicalMemory::containsDeviceMemoryPage(std::uint64_t physAddr) const
+{
+    return containsDeviceMemoryRange(physAddr, kDeviceMemoryPageSize);
+}
+
+// =====================================================================================================================
+void PhysicalMemory::resetDeviceMemory()
+{
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    m_pDeviceMemory->reset();
+}
+
+// =====================================================================================================================
+void PhysicalMemory::setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface)
+{
+    if (pInterface == nullptr)
+    {
+        std::memset(&m_systemMemoryInterface, 0, sizeof(m_systemMemoryInterface));
+        m_systemMemoryConnected = false;
+        return;
+    }
+
+    m_systemMemoryInterface = *pInterface;
+    m_systemMemoryConnected = true;
+}
+
+// =====================================================================================================================
+std::uint32_t PhysicalMemory::getSystemMemoryAccessFlags(Aperture aperture)
+{
+    GAM_ASSERT(isSystemMemoryAperture(aperture));
+    if (aperture == Aperture::SystemMemoryNoncoherent)
+    {
+        return GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT;
+    }
+
+    return 0U;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::readSystemMemory(std::uint64_t busAddr, void* pDst, std::size_t size, Aperture aperture) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pDst != nullptr);
+    GAM_ASSERT(size > 0U);
+    GAM_ASSERT(isSystemMemoryAperture(aperture));
+
+    if (!m_systemMemoryConnected)
+    {
+        result = GAM_ERROR_NOT_MAPPED;
+        GAM_LOG_ERROR("failed to read system memory, result=%d", result);
+        return result;
+    }
+
+    GAM_ASSERT(m_systemMemoryInterface.read != nullptr);
+
+    const std::uint32_t accessFlags = getSystemMemoryAccessFlags(aperture);
+    std::uint8_t*       pBytes      = static_cast<std::uint8_t*>(pDst);
+    std::uint64_t       addr        = busAddr;
+    std::size_t         remaining   = size;
+    while (remaining > 0U)
+    {
+        const std::uint64_t pageOffset = addr & (kSystemMemoryRequestBoundary - 1U);
+        const std::uint64_t room       = kSystemMemoryRequestBoundary - pageOffset;
+        const std::size_t   chunkSize =
+            (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
+
+        result = m_systemMemoryInterface.read(m_systemMemoryInterface.userData, addr, pBytes, chunkSize, accessFlags);
+        if (result != GAM_SUCCESS)
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to read system memory, result=%d", result);
+            return result;
+        }
+
+        addr += chunkSize;
+        pBytes += chunkSize;
+        remaining -= chunkSize;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::writeSystemMemory(std::uint64_t busAddr,
+                                            const void*   pSrc,
+                                            std::size_t   size,
+                                            Aperture      aperture)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pSrc != nullptr);
+    GAM_ASSERT(size > 0U);
+    GAM_ASSERT(isSystemMemoryAperture(aperture));
+
+    if (!m_systemMemoryConnected)
+    {
+        result = GAM_ERROR_NOT_MAPPED;
+        GAM_LOG_ERROR("failed to write system memory, result=%d", result);
+        return result;
+    }
+
+    GAM_ASSERT(m_systemMemoryInterface.write != nullptr);
+
+    const std::uint32_t accessFlags = getSystemMemoryAccessFlags(aperture);
+    const std::uint8_t* pBytes      = static_cast<const std::uint8_t*>(pSrc);
+    std::uint64_t       addr        = busAddr;
+    std::size_t         remaining   = size;
+    while (remaining > 0U)
+    {
+        const std::uint64_t pageOffset = addr & (kSystemMemoryRequestBoundary - 1U);
+        const std::uint64_t room       = kSystemMemoryRequestBoundary - pageOffset;
+        const std::size_t   chunkSize =
+            (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
+
+        result = m_systemMemoryInterface.write(m_systemMemoryInterface.userData, addr, pBytes, chunkSize, accessFlags);
+        if (result != GAM_SUCCESS)
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to write system memory, result=%d", result);
+            return result;
+        }
+
+        addr += chunkSize;
+        pBytes += chunkSize;
+        remaining -= chunkSize;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pDst != nullptr);
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+
+    if (aperture == Aperture::DeviceMemory)
+    {
+        result = m_pDeviceMemory->read(physAddr, pDst, size);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+
+    result = readSystemMemory(physAddr, pDst, size, aperture);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const void* pSrc, std::size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pSrc != nullptr);
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+
+    if (aperture == Aperture::DeviceMemory)
+    {
+        result = m_pDeviceMemory->write(physAddr, pSrc, size);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+
+    result = writeSystemMemory(physAddr, pSrc, size, aperture);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+} // namespace memory
+} // namespace gam

@@ -88,16 +88,15 @@
  * double words (bytes 0x000 through 0x1FF) are reserved for channel host state and are ignored. The page directory base
  * is in the two 32-bit words at word 128 (byte 0x200):
  *
- *     Byte 0x200, bits 1:0   : page directory aperture. 0 is device memory; 1, 2, and 3 are rejected.
- *     Byte 0x200, bit  10    : `USE_VER2_PT_FORMAT`. It must be 1; 0 is rejected. OpenGAM models this format with its
- *                              own four-level layout of 4 KiB pages with 8-byte entries.
- *     Byte 0x200, bits 31:12 : bits 31:12 of the page directory physical address.
- *     Byte 0x204, bits 31:0  : bits 63:32 of the page directory physical address.
+ *     Byte 0x200, bits 1:0   : page directory aperture. 0 is device memory; 1, 2, and 3 are rejected until the
+ * page-table format stage. Byte 0x200, bit  10    : `USE_VER2_PT_FORMAT`. It must be 1; 0 is rejected. OpenGAM models
+ * this format with its own four-level layout of 4 KiB pages with 8-byte entries. Byte 0x200, bits 31:12 : bits 31:12 of
+ * the page directory physical address. Byte 0x204, bits 31:0  : bits 63:32 of the page directory physical address.
  *
  * Other bits and bytes of the instance block are reserved and ignored. That includes the hardware volatile bit (byte
  * 0x200, bit 2), the fault-replay bits (bits 4 and 5), the big-page-size bit (bit 11), and the subcontext page
  * directory bases from byte 0x298. The commit fails with ::GAM_ERROR_INVALID_VALUE when
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY, when the
+ * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not 0, 2, or 3, when the
  * instance block or the 4 KiB page directory does not lie entirely in device memory, or when the instance block names
  * a rejected aperture or does not set `USE_VER2_PT_FORMAT`. A failed commit changes neither
  * ::GAM_REG_BUS_HOST_WINDOW_BIND_HI nor the committed binding; the staged low word keeps its value. A successful commit
@@ -124,8 +123,14 @@
 /** Aperture that holds the instance block. */
 #define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE 3 : 2
 
-/** The instance block is in device memory. This is the only accepted aperture. */
+/** The instance block is in device memory. */
 #define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY 0U
+
+/** The instance block is in coherent system memory. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+
+/** The instance block is in non-coherent system memory. */
+#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
 /** Bits 31:12 of the instance block physical address. */
 #define GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR 31 : 12
@@ -256,13 +261,12 @@
  * header or a channel entry. A TSG header is followed by exactly `TSG_LENGTH` channel entries, which form that TSG:
  *
  *     Channel entry, byte 0x00, bit 0      : entry type, 0.
- *     Channel entry, byte 0x00, bits 5:4   : instance block aperture. 0 is device memory; other values are rejected.
- *     Channel entry, byte 0x08, bits 11:0  : channel ID, 0 through 31.
- *     Channel entry, byte 0x08, bits 31:12 : bits 31:12 of the 4 KiB aligned instance block physical address.
- *     Channel entry, byte 0x0C, bits 31:0  : bits 63:32 of the instance block physical address.
- *     TSG header,    byte 0x00, bit 0      : entry type, 1.
- *     TSG header,    byte 0x04, bits 7:0   : TSG length, the number of channel entries that follow, 1 through 128.
- *     TSG header,    byte 0x08, bits 11:0  : TSG ID, 0 through 31.
+ *     Channel entry, byte 0x00, bits 5:4   : instance block aperture. 0 and 1 are device memory; 2 and 3 are system
+ * memory. Channel entry, byte 0x08, bits 11:0  : channel ID, 0 through 31. Channel entry, byte 0x08, bits 31:12 : bits
+ * 31:12 of the 4 KiB aligned instance block physical address. Channel entry, byte 0x0C, bits 31:0  : bits 63:32 of the
+ * instance block physical address. TSG header,    byte 0x00, bit 0      : entry type, 1. TSG header,    byte 0x04, bits
+ * 7:0   : TSG length, the number of channel entries that follow, 1 through 128. TSG header,    byte 0x08, bits 11:0  :
+ * TSG ID, 0 through 31.
  *
  * Other bits and bytes of an entry are reserved and ignored. The instance block uses the format described for
  * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO; it gives the page directory that the channel translates through. A submit does not
@@ -287,8 +291,14 @@
 /** Aperture that holds the runlist. */
 #define GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE 1 : 0
 
-/** The runlist is in device memory. This is the only accepted aperture. */
+/** The runlist is in device memory. */
 #define GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_DEVICE_MEMORY 0U
+
+/** The runlist is in coherent system memory. */
+#define GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+
+/** The runlist is in non-coherent system memory. */
+#define GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
 /** Bits 31:12 of the 4 KiB aligned runlist physical address. */
 #define GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR 31 : 12
@@ -315,9 +325,9 @@
  * ::GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_DEVICE_MEMORY, when ::GAM_REG_RUNLIST_SUBMIT_OFFSET is not 0, when a
  * non-empty runlist does not lie entirely in device memory, when the runlist has more than 64 entries, or when an entry
  * is rejected: a channel entry outside a TSG, a TSG header inside a TSG, a runlist that ends inside a TSG, a TSG length
- * outside 1 through 128, a channel or TSG ID above 31 or listed twice, or an instance block aperture other than device
- * memory. A failed submit changes no channel binding, and this register keeps its last successfully submitted value;
- * the staged base registers keep their values.
+ * outside 1 through 128, a channel or TSG ID above 31 or listed twice, or an instance block or USERD aperture that is
+ * rejected memory. A failed submit changes no channel binding, and this register keeps its last successfully submitted
+ * value; the staged base registers keep their values.
  */
 #define GAM_REG_RUNLIST_SUBMIT 0x00003008U
 

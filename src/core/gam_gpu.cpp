@@ -31,7 +31,7 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_tpcCountPerGpc(0)
     , m_smCountPerTpc(0)
     , m_pGpcs(nullptr)
-    , m_pDeviceMemory(nullptr)
+    , m_pPhysicalMemory(nullptr)
     , m_pGmmu(nullptr)
     , m_pCmdProcessor(nullptr)
     , m_pRegisterFile(nullptr)
@@ -207,9 +207,9 @@ void Gpu::resetLocked()
         m_pGmmu->reset();
     }
 
-    if (m_pDeviceMemory != nullptr)
+    if (m_pPhysicalMemory != nullptr)
     {
-        m_pDeviceMemory->reset();
+        m_pPhysicalMemory->resetDeviceMemory();
     }
 
     for (int i = 0; i < m_gpcCount; ++i)
@@ -223,47 +223,69 @@ GAMresult Gpu::createDeviceMemory(std::uint64_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (m_pDeviceMemory != nullptr)
+    if (m_pPhysicalMemory != nullptr)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gpu device memory, result=%d", result);
         return result;
     }
 
-    memory::DeviceMemory* pDeviceMemory = nullptr;
-    result                              = memory::DeviceMemory::create(&pDeviceMemory, size);
+    memory::PhysicalMemory* pPhysicalMemory = nullptr;
+    result                                  = memory::PhysicalMemory::create(&pPhysicalMemory, size);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu device memory, result=%d", result);
         return result;
     }
 
-    m_pDeviceMemory = pDeviceMemory;
+    m_pPhysicalMemory = pPhysicalMemory;
     return result;
 }
 
 // =====================================================================================================================
 void Gpu::destroyDeviceMemory()
 {
-    if (m_pDeviceMemory == nullptr)
+    if (m_pPhysicalMemory == nullptr)
     {
         return;
     }
 
-    delete m_pDeviceMemory;
-    m_pDeviceMemory = nullptr;
+    delete m_pPhysicalMemory;
+    m_pPhysicalMemory = nullptr;
 }
 
 // =====================================================================================================================
-const memory::DeviceMemory* Gpu::getDeviceMemory() const
+const memory::PhysicalMemory* Gpu::getPhysicalMemory() const
 {
-    return m_pDeviceMemory;
+    return m_pPhysicalMemory;
 }
 
 // =====================================================================================================================
-memory::DeviceMemory* Gpu::getDeviceMemory()
+memory::PhysicalMemory* Gpu::getPhysicalMemory()
 {
-    return const_cast<memory::DeviceMemory*>(static_cast<const Gpu*>(this)->getDeviceMemory());
+    return const_cast<memory::PhysicalMemory*>(static_cast<const Gpu*>(this)->getPhysicalMemory());
+}
+
+// =====================================================================================================================
+GAMresult Gpu::setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    pthread_mutex_lock(&m_mutex);
+    result = setSystemMemoryInterfaceLocked(pInterface);
+    pthread_mutex_unlock(&m_mutex);
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::setSystemMemoryInterfaceLocked(const GAMsystemMemoryInterface* pInterface)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
+    m_pPhysicalMemory->setSystemMemoryInterface(pInterface);
+    return result;
 }
 
 // =====================================================================================================================
@@ -278,7 +300,7 @@ GAMresult Gpu::createGmmu()
         return result;
     }
 
-    if (m_pDeviceMemory == nullptr)
+    if (m_pPhysicalMemory == nullptr)
     {
         result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
@@ -286,7 +308,7 @@ GAMresult Gpu::createGmmu()
     }
 
     gmmu::Gmmu* pGmmu = nullptr;
-    result            = gmmu::Gmmu::create(&pGmmu, m_pDeviceMemory);
+    result            = gmmu::Gmmu::create(&pGmmu, m_pPhysicalMemory);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu gmmu, result=%d", result);
@@ -314,7 +336,7 @@ GAMresult Gpu::createCmdProcessor()
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((m_pCmdProcessor != nullptr) || (m_pGmmu == nullptr))
+    if ((m_pCmdProcessor != nullptr) || (m_pGmmu == nullptr) || (m_pPhysicalMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
@@ -322,7 +344,7 @@ GAMresult Gpu::createCmdProcessor()
     }
 
     cp::CmdProcessor* pCmdProcessor = nullptr;
-    result                          = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu);
+    result                          = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu, m_pPhysicalMemory);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
@@ -369,7 +391,7 @@ GAMresult Gpu::createRegisterFile()
         return result;
     }
 
-    if ((m_pDeviceMemory == nullptr) || (m_pGmmu == nullptr) || (m_pCmdProcessor == nullptr))
+    if ((m_pPhysicalMemory == nullptr) || (m_pGmmu == nullptr) || (m_pCmdProcessor == nullptr))
     {
         result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -378,7 +400,7 @@ GAMresult Gpu::createRegisterFile()
 
     mmio::RegisterFile* pRegisterFile = nullptr;
     result =
-        mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pDeviceMemory, m_pGmmu, m_pCmdProcessor);
+        mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -446,8 +468,8 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
     switch (static_cast<std::uint32_t>(attribute))
     {
     case GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE: {
-        GAM_ASSERT(m_pDeviceMemory != nullptr);
-        *pValue = m_pDeviceMemory->getSize();
+        GAM_ASSERT(m_pPhysicalMemory != nullptr);
+        *pValue = m_pPhysicalMemory->getDeviceMemorySize();
         return result;
     }
     default:
@@ -473,8 +495,8 @@ GAMresult Gpu::readPhysicalMemoryLocked(std::uint64_t physAddr, void* pDst, std:
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
-    result = m_pDeviceMemory->read(physAddr, pDst, size);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
+    result = m_pPhysicalMemory->read(memory::Aperture::DeviceMemory, physAddr, pDst, size);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read device memory, result=%d", result);
@@ -500,8 +522,8 @@ GAMresult Gpu::writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSr
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
-    result = m_pDeviceMemory->write(physAddr, pSrc, size);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
+    result = m_pPhysicalMemory->write(memory::Aperture::DeviceMemory, physAddr, pSrc, size);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write device memory, result=%d", result);
@@ -596,7 +618,7 @@ GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(m_pGmmu != nullptr);
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(m_pRegisterFile != nullptr);
     GAM_ASSERT(pPhysAddrs != nullptr);
 
@@ -604,7 +626,7 @@ GAMresult Gpu::translateRangeLocked(std::uint64_t  virtAddr,
     GAM_ASSERT(busBank.getHostWindowMode() == mmio::HostWindowMode::Virtual);
 
     const std::uint64_t pageDirectoryBase = busBank.getHostWindowPageDirectoryBase();
-    const std::uint64_t memSize           = m_pDeviceMemory->getSize();
+    const std::uint64_t memSize           = m_pPhysicalMemory->getDeviceMemorySize();
     std::uint64_t       pageVirtAddr      = virtAddr & ~(gmmu::kPageSize - 1U);
     std::uint64_t       offset            = virtAddr & (gmmu::kPageSize - 1U);
     std::uint64_t       remaining         = static_cast<std::uint64_t>(size);
@@ -643,7 +665,7 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(m_pRegisterFile != nullptr);
     GAM_ASSERT(pDst != nullptr);
     GAM_ASSERT(gmmu::isVirtualAddressInRange(virtAddr));
@@ -687,7 +709,8 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
         for (std::uint64_t page = 0; (page < pageCount) && (result == GAM_SUCCESS); ++page)
         {
             const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
-            result = m_pDeviceMemory->read(pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
+            result                        = m_pPhysicalMemory->read(
+                memory::Aperture::DeviceMemory, pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
             pBytes += chunkSize;
             remaining -= chunkSize;
             pageOffset = 0;
@@ -713,7 +736,7 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(m_pRegisterFile != nullptr);
     GAM_ASSERT(pSrc != nullptr);
     GAM_ASSERT(gmmu::isVirtualAddressInRange(virtAddr));
@@ -759,7 +782,8 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::
         for (std::uint64_t page = 0; (page < pageCount) && (result == GAM_SUCCESS); ++page)
         {
             const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
-            result = m_pDeviceMemory->write(pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
+            result                        = m_pPhysicalMemory->write(
+                memory::Aperture::DeviceMemory, pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
             pBytes += chunkSize;
             remaining -= chunkSize;
             pageOffset = 0;

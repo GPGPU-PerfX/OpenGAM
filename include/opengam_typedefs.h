@@ -246,6 +246,23 @@ typedef GAMresult GAMAPI (*PFN_gamGpuReadMemory_v20)(GAMgpu gpu, uint64_t virtAd
  */
 typedef GAMresult GAMAPI (*PFN_gamGpuWriteMemory_v20)(GAMgpu gpu, uint64_t virtAddr, const void* src, size_t size);
 
+/**
+ * @def PFN_gamGpuSetSystemMemoryInterface
+ * @brief Latest function-pointer type for ::gamGpuSetSystemMemoryInterface.
+ */
+#define PFN_gamGpuSetSystemMemoryInterface PFN_gamGpuSetSystemMemoryInterface_v20
+
+/**
+ * @brief Function pointer for ::gamGpuSetSystemMemoryInterface, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it connects or disconnects the
+ * system-memory bus of \p gpu after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuSetSystemMemoryInterface_v20)(
+    GAMgpu                          gpu,
+    const GAMsystemMemoryInterface* systemMemoryInterface,
+    int                             flags);
+
 #ifdef __cplusplus
 }
 #endif

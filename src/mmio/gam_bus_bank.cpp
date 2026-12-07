@@ -5,6 +5,8 @@
 
 #include "gam_bus_bank.h"
 
+#include "gam_aperture.h"
+
 #include "gam_align.h"
 #include "gam_assert.h"
 #include "gam_field.h"
@@ -17,15 +19,15 @@ namespace mmio
 {
 
 // =====================================================================================================================
-BusBank::BusBank(const memory::DeviceMemory* pDeviceMemory)
-    : m_pDeviceMemory(pDeviceMemory)
+BusBank::BusBank(memory::PhysicalMemory* pPhysicalMemory)
+    : m_pPhysicalMemory(pPhysicalMemory)
     , m_hostWindowBindLo(0)
     , m_hostWindowBindHi(0)
     , m_hostWindowMode(HostWindowMode::Physical)
     , m_hostWindowPageDirectoryBase(0)
     , m_swScratch()
 {
-    GAM_ASSERT(pDeviceMemory != nullptr);
+    GAM_ASSERT(pPhysicalMemory != nullptr);
 }
 
 // =====================================================================================================================
@@ -137,10 +139,11 @@ GAMresult BusBank::commitHostWindowBind(std::uint32_t bindHi)
         return result;
     }
 
-    if (GAM_FIELD_GET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE, m_hostWindowBindLo) !=
-        GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY)
+    memory::Aperture aperture = memory::Aperture::DeviceMemory;
+    result                    = memory::decodeHostWindowBindAperture(
+        GAM_FIELD_GET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE, m_hostWindowBindLo), &aperture);
+    if (result != GAM_SUCCESS)
     {
-        result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to commit host window bind, result=%d", result);
         return result;
     }
@@ -149,7 +152,8 @@ GAMresult BusBank::commitHostWindowBind(std::uint32_t bindHi)
     const std::uint64_t instBlockPhysAddr =
         (static_cast<std::uint64_t>(bindHi) << 32) | (ptrLo << gmmu::kInstanceBlockShift);
     std::uint64_t pageDirectoryBase = 0;
-    result = gmmu::readInstanceBlockPageDirectoryBase(m_pDeviceMemory, instBlockPhysAddr, &pageDirectoryBase);
+    result =
+        gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory, aperture, instBlockPhysAddr, &pageDirectoryBase);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to commit host window bind, result=%d", result);

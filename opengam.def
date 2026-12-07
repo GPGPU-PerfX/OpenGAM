@@ -23,6 +23,7 @@ opengam {
         gamGpuWriteRegister;
         gamGpuReadMemory;
         gamGpuWriteMemory;
+        gamGpuSetSystemMemoryInterface;
     local:
         *;
 };

@@ -5,11 +5,13 @@
 
 #include <opengam.h>
 
+#include "gam_aperture.h"
 #include "gam_device_memory.h"
 #include "gam_global_manager.h"
 #include "gam_gmmu.h"
 #include "gam_gpu.h"
 #include "gam_page_table.h"
+#include "gam_physical_memory.h"
 #include "gam_settings.h"
 
 #include <cstdint>
@@ -193,20 +195,26 @@ TEST_F(GamGpuDeviceMemoryTest, TwoGpusHaveIndependentDeviceMemory)
         const_cast<gam::core::Gpu*>(gam::core::GlobalManager::getInstance().findGpuByHandle(second));
     ASSERT_NE(pFirst, nullptr);
     ASSERT_NE(pSecond, nullptr);
-    ASSERT_NE(pFirst->getDeviceMemory(), nullptr);
-    ASSERT_NE(pSecond->getDeviceMemory(), nullptr);
-    EXPECT_NE(pFirst->getDeviceMemory(), pSecond->getDeviceMemory());
-    EXPECT_EQ(pFirst->getDeviceMemory()->getSize(), gam::util::settings::kDefaultDeviceMemorySize);
-    EXPECT_EQ(pSecond->getDeviceMemory()->getSize(), gam::util::settings::kDefaultDeviceMemorySize);
+    ASSERT_NE(pFirst->getPhysicalMemory(), nullptr);
+    ASSERT_NE(pSecond->getPhysicalMemory(), nullptr);
+    EXPECT_NE(pFirst->getPhysicalMemory(), pSecond->getPhysicalMemory());
+    EXPECT_EQ(pFirst->getPhysicalMemory()->getDeviceMemorySize(), gam::util::settings::kDefaultDeviceMemorySize);
+    EXPECT_EQ(pSecond->getPhysicalMemory()->getDeviceMemorySize(), gam::util::settings::kDefaultDeviceMemorySize);
 
     const std::uint32_t firstValue  = 0x11111111U;
     const std::uint32_t secondValue = 0x22222222U;
     std::uint32_t       read        = 0;
-    ASSERT_EQ(pFirst->getDeviceMemory()->write(0, &firstValue, sizeof(firstValue)), GAM_SUCCESS);
-    ASSERT_EQ(pSecond->getDeviceMemory()->write(0, &secondValue, sizeof(secondValue)), GAM_SUCCESS);
-    ASSERT_EQ(pFirst->getDeviceMemory()->read(0, &read, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(
+        pFirst->getPhysicalMemory()->write(gam::memory::Aperture::DeviceMemory, 0, &firstValue, sizeof(firstValue)),
+        GAM_SUCCESS);
+    ASSERT_EQ(
+        pSecond->getPhysicalMemory()->write(gam::memory::Aperture::DeviceMemory, 0, &secondValue, sizeof(secondValue)),
+        GAM_SUCCESS);
+    ASSERT_EQ(pFirst->getPhysicalMemory()->read(gam::memory::Aperture::DeviceMemory, 0, &read, sizeof(read)),
+              GAM_SUCCESS);
     EXPECT_EQ(read, firstValue);
-    ASSERT_EQ(pSecond->getDeviceMemory()->read(0, &read, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(pSecond->getPhysicalMemory()->read(gam::memory::Aperture::DeviceMemory, 0, &read, sizeof(read)),
+              GAM_SUCCESS);
     EXPECT_EQ(read, secondValue);
 }
 
@@ -220,27 +228,28 @@ TEST_F(GamGpuDeviceMemoryTest, ResetKeepsObjectsAndClearsMemory)
     gam::core::Gpu* pGpu = const_cast<gam::core::Gpu*>(gam::core::GlobalManager::getInstance().findGpuByHandle(gpu));
     ASSERT_NE(pGpu, nullptr);
 
-    gam::memory::DeviceMemory* pDeviceMemory = pGpu->getDeviceMemory();
-    gam::gmmu::Gmmu*           pGmmu         = pGpu->getGmmu();
-    ASSERT_NE(pDeviceMemory, nullptr);
+    gam::memory::PhysicalMemory* pPhysicalMemory = pGpu->getPhysicalMemory();
+    gam::gmmu::Gmmu*             pGmmu           = pGpu->getGmmu();
+    ASSERT_NE(pPhysicalMemory, nullptr);
     ASSERT_NE(pGmmu, nullptr);
 
     const std::uint32_t value = 0xABCD1234U;
-    ASSERT_EQ(pDeviceMemory->write(0, &value, sizeof(value)), GAM_SUCCESS);
-    ASSERT_EQ(pDeviceMemory->write(0x88000U, &value, sizeof(value)), GAM_SUCCESS);
+    ASSERT_EQ(pPhysicalMemory->write(gam::memory::Aperture::DeviceMemory, 0, &value, sizeof(value)), GAM_SUCCESS);
+    ASSERT_EQ(pPhysicalMemory->write(gam::memory::Aperture::DeviceMemory, 0x88000U, &value, sizeof(value)),
+              GAM_SUCCESS);
 
     ASSERT_EQ(gamGpuReset(gpu), GAM_SUCCESS);
 
     const gam::core::Gpu* pGpuAfter = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
     ASSERT_EQ(pGpuAfter, static_cast<const gam::core::Gpu*>(pGpu));
-    EXPECT_EQ(pGpuAfter->getDeviceMemory(), pDeviceMemory);
+    EXPECT_EQ(pGpuAfter->getPhysicalMemory(), pPhysicalMemory);
     EXPECT_EQ(pGpuAfter->getGmmu(), pGmmu);
     EXPECT_EQ(pGpuAfter->getCmdProcessor(), pGpu->getCmdProcessor());
 
     std::uint32_t read = 0xFFFFFFFFU;
-    ASSERT_EQ(pDeviceMemory->read(0, &read, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(pPhysicalMemory->read(gam::memory::Aperture::DeviceMemory, 0, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, 0U);
-    ASSERT_EQ(pDeviceMemory->read(0x88000U, &read, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(pPhysicalMemory->read(gam::memory::Aperture::DeviceMemory, 0x88000U, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, 0U);
 }
 
@@ -252,8 +261,8 @@ TEST_F(GamGpuDeviceMemoryTest, DefaultMinAndInvalidSettings)
     ASSERT_EQ(gamGpuCreate(&defaultGpu, 0), GAM_SUCCESS);
     const gam::core::Gpu* pDefault = gam::core::GlobalManager::getInstance().findGpuByHandle(defaultGpu);
     ASSERT_NE(pDefault, nullptr);
-    ASSERT_NE(pDefault->getDeviceMemory(), nullptr);
-    EXPECT_EQ(pDefault->getDeviceMemory()->getSize(), gam::util::settings::kDefaultDeviceMemorySize);
+    ASSERT_NE(pDefault->getPhysicalMemory(), nullptr);
+    EXPECT_EQ(pDefault->getPhysicalMemory()->getDeviceMemorySize(), gam::util::settings::kDefaultDeviceMemorySize);
     ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
 
     ASSERT_EQ(::setenv("OPENGAM_DEVICE_MEMORY_SIZE", "268435457", 1), 0);
@@ -262,8 +271,8 @@ TEST_F(GamGpuDeviceMemoryTest, DefaultMinAndInvalidSettings)
     ASSERT_EQ(gamGpuCreate(&invalidGpu, 0), GAM_SUCCESS);
     const gam::core::Gpu* pInvalid = gam::core::GlobalManager::getInstance().findGpuByHandle(invalidGpu);
     ASSERT_NE(pInvalid, nullptr);
-    ASSERT_NE(pInvalid->getDeviceMemory(), nullptr);
-    EXPECT_EQ(pInvalid->getDeviceMemory()->getSize(), gam::util::settings::kDefaultDeviceMemorySize);
+    ASSERT_NE(pInvalid->getPhysicalMemory(), nullptr);
+    EXPECT_EQ(pInvalid->getPhysicalMemory()->getDeviceMemorySize(), gam::util::settings::kDefaultDeviceMemorySize);
     ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
     unsetOpenGamEnv();
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
@@ -274,6 +283,6 @@ TEST_F(GamGpuDeviceMemoryTest, DefaultMinAndInvalidSettings)
     ASSERT_EQ(gamGpuCreate(&minGpu, 0), GAM_SUCCESS);
     const gam::core::Gpu* pMin = gam::core::GlobalManager::getInstance().findGpuByHandle(minGpu);
     ASSERT_NE(pMin, nullptr);
-    ASSERT_NE(pMin->getDeviceMemory(), nullptr);
-    EXPECT_EQ(pMin->getDeviceMemory()->getSize(), gam::util::settings::kMinDeviceMemorySize);
+    ASSERT_NE(pMin->getPhysicalMemory(), nullptr);
+    EXPECT_EQ(pMin->getPhysicalMemory()->getDeviceMemorySize(), gam::util::settings::kMinDeviceMemorySize);
 }

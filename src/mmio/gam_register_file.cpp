@@ -37,20 +37,20 @@ constexpr bool isBankTableValid()
 static_assert(isBankTableValid(), "register banks must be sorted by base, not overlap, and lie in the register space");
 
 // =====================================================================================================================
-GAMresult RegisterFile::create(RegisterFile**              ppRegisterFile,
-                               const ChipIdentity&         chipIdentity,
-                               const memory::DeviceMemory* pDeviceMemory,
-                               gmmu::Gmmu*                 pGmmu,
-                               cp::CmdProcessor*           pCmdProcessor)
+GAMresult RegisterFile::create(RegisterFile**          ppRegisterFile,
+                               const ChipIdentity&     chipIdentity,
+                               memory::PhysicalMemory* pPhysicalMemory,
+                               gmmu::Gmmu*             pGmmu,
+                               cp::CmdProcessor*       pCmdProcessor)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(ppRegisterFile != nullptr);
-    GAM_ASSERT(pDeviceMemory != nullptr);
+    GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pCmdProcessor != nullptr);
 
-    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pDeviceMemory, pGmmu, pCmdProcessor);
+    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pPhysicalMemory, pGmmu, pCmdProcessor);
     if (pRegisterFile == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -63,12 +63,12 @@ GAMresult RegisterFile::create(RegisterFile**              ppRegisterFile,
 }
 
 // =====================================================================================================================
-RegisterFile::RegisterFile(const ChipIdentity&         chipIdentity,
-                           const memory::DeviceMemory* pDeviceMemory,
-                           gmmu::Gmmu*                 pGmmu,
-                           cp::CmdProcessor*           pCmdProcessor)
+RegisterFile::RegisterFile(const ChipIdentity&     chipIdentity,
+                           memory::PhysicalMemory* pPhysicalMemory,
+                           gmmu::Gmmu*             pGmmu,
+                           cp::CmdProcessor*       pCmdProcessor)
     : m_chipIdentificationBank(chipIdentity)
-    , m_busBank(pDeviceMemory)
+    , m_busBank(pPhysicalMemory)
     , m_mmuBank(pGmmu)
     , m_runlistBank(pCmdProcessor)
 {

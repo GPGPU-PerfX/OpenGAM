@@ -9,11 +9,12 @@
  *
  * A `gam::gmmu::Gmmu` is owned by a `gam::core::Gpu`. It is a page-table walker: it translates a virtual address by
  * walking OpenGAM page tables in the GPU's device memory from a page directory base. It holds a non-owning pointer to
- * that device memory. It owns one internal shared TLB tagged by page-directory identity (aperture and page-directory
- * physical address) plus virtual page. The TLB is not coherent with device-memory page-table writes; after a
- * page-table change, software must invalidate, or a later translate may return a stale translation. It does not
- * allocate general-purpose memory and does not expose a public handle, a public map or unmap interface, a public TLB
- * handle, public invalidate entry points, page-fault interrupts, or a `gamMmu*` C ABI.
+ * the GPU's PhysicalMemory and, in S1, reads page-table entries only through the device-memory aperture. It owns one
+ * internal shared TLB tagged by page-directory identity (aperture and page-directory physical address) plus virtual
+ * page. The TLB is not coherent with device-memory page-table writes; after a page-table change, software must
+ * invalidate, or a later translate may return a stale translation. It does not allocate general-purpose memory and does
+ * not expose a public handle, a public map or unmap interface, a public TLB handle, public invalidate entry points,
+ * page-fault interrupts, or a `gamMmu*` C ABI.
  *
  * The GMMU keeps no page-table root of its own. A page directory base comes from an instance block: the host window
  * uses the base committed by the host window bind registers, and a channel uses the base held by the instance block
@@ -24,8 +25,8 @@
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
 #define OPENGAM_GMMU_GAM_GMMU_H
 
-#include "gam_device_memory.h"
 #include "gam_page_table.h"
+#include "gam_physical_memory.h"
 #include "gam_tlb.h"
 
 #include <opengam.h>
@@ -43,10 +44,11 @@ inline constexpr std::uint32_t kPageDirectoryApertureDeviceMemory = 0U;
 class Gmmu
 {
 public:
-    // Create a GMMU that walks pDeviceMemory, with an empty TLB, and write the object to *ppGmmu.
-    static GAMresult create(Gmmu** ppGmmu, memory::DeviceMemory* pDeviceMemory);
+    // Create a GMMU that walks device memory through pPhysicalMemory, with an empty TLB, and write the object to
+    // *ppGmmu.
+    static GAMresult create(Gmmu** ppGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
-    // Destroy this GMMU. The device memory is not owned and is not destroyed.
+    // Destroy this GMMU. The physical memory is not owned and is not destroyed.
     ~Gmmu();
 
     // Not copyable.
@@ -55,11 +57,11 @@ public:
     // Not assignable.
     Gmmu& operator=(const Gmmu&) = delete;
 
-    // Return the non-owning device memory this GMMU walks, or null when this GMMU has none.
-    const memory::DeviceMemory* getDeviceMemory() const;
+    // Return the non-owning physical memory this GMMU walks, or null when this GMMU has none.
+    const memory::PhysicalMemory* getPhysicalMemory() const;
 
-    // Non-const overload for writers that update device memory through the GMMU's device-memory pointer.
-    memory::DeviceMemory* getDeviceMemory();
+    // Return the mutable non-owning physical memory this GMMU walks, or null when this GMMU has none.
+    memory::PhysicalMemory* getPhysicalMemory();
 
     // Translate virtAddr from the given page directory, using the TLB on a hit and walking on a miss, and write the
     // physical address to *pPhysAddr. A walk that meets a clear valid bit or a table entry outside device memory
@@ -95,15 +97,15 @@ public:
                                         std::uint64_t  virtAddr,
                                         std::uint64_t* pPhysAddrPage) const;
 
-    // Clear the TLB. The GMMU and device memory remain valid.
+    // Clear the TLB. The GMMU and physical memory remain valid.
     void reset();
 
 private:
-    // Construct a GMMU with no device memory and an empty TLB.
+    // Construct a GMMU with no physical memory and an empty TLB.
     Gmmu();
 
-    // Non-owning pointer to the GPU's device memory, or null when this GMMU has none.
-    memory::DeviceMemory* m_pDeviceMemory;
+    // Non-owning pointer to the GPU's physical memory, or null when this GMMU has none.
+    memory::PhysicalMemory* m_pPhysicalMemory;
 
     // Shared PDB-tagged TLB. Mutable so translateFromPageDirectoryBase() can fill it while remaining const.
     mutable Tlb m_tlb;

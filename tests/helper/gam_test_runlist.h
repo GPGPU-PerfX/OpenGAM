@@ -40,6 +40,14 @@ public:
                                  std::uint64_t  userdPhysAddr,
                                  std::uint32_t* pWords);
 
+    // Write the words of a channel entry with the given instance-block and USERD apertures.
+    static void makeChannelEntry(std::uint32_t  channelId,
+                                 std::uint32_t  instAperture,
+                                 std::uint64_t  instBlockPhysAddr,
+                                 std::uint32_t  userdAperture,
+                                 std::uint64_t  userdPhysAddr,
+                                 std::uint32_t* pWords);
+
     // Write the entry pWords[0 .. 3] at index of the runlist at runlistPhysAddr on gpu.
     static GAMresult writeEntry(GAMgpu               gpu,
                                 std::uint64_t        runlistPhysAddr,

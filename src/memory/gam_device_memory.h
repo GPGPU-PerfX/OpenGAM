@@ -9,8 +9,7 @@
  *
  * A `gam::memory::DeviceMemory` is a flat physical address space `[0, size)`. Physical address 0 is valid. Every
  * in-range byte may be read or written. The backing store is a sparse anonymous mapping, so only touched pages consume
- * host RAM. The GMMU holds a non-owning pointer to this memory and reads page-table entries from it by physical
- * address.
+ * host RAM. PhysicalMemory owns this store and is the only access path used by the GMMU and other units.
  */
 
 #ifndef OPENGAM_MEMORY_GAM_DEVICE_MEMORY_H

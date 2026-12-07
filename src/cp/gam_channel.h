@@ -19,6 +19,8 @@
 #ifndef OPENGAM_CP_GAM_CHANNEL_H
 #define OPENGAM_CP_GAM_CHANNEL_H
 
+#include "gam_aperture.h"
+
 #include <cstdint>
 
 namespace gam
@@ -63,8 +65,11 @@ public:
     // Return the physical address of the bound USERD block. Valid only when isBound() is true.
     std::uint64_t getUserdPhysAddr() const;
 
+    // Return the instance-block aperture from the runlist entry. Valid only when isBound() is true.
+    memory::Aperture getInstanceBlockAperture() const;
+
     // Return the USERD aperture from the runlist entry. Valid only when isBound() is true.
-    std::uint32_t getUserdAperture() const;
+    memory::Aperture getUserdAperture() const;
 
     // Return true when a doorbell write has announced new work for this channel.
     bool isPending() const;
@@ -75,9 +80,12 @@ public:
     // Return the open push-buffer decode state.
     const PushbufferDecodeState& getPushbufferDecodeState() const;
 
-    // Bind this channel to the 4 KiB aligned device-memory instance block at instBlockPhysAddr and the USERD block at
-    // userdPhysAddr with userdAperture. The pending and faulted states are kept.
-    void bind(std::uint64_t instBlockPhysAddr, std::uint64_t userdPhysAddr, std::uint32_t userdAperture);
+    // Bind this channel to the 4 KiB aligned instance block at instBlockPhysAddr in instBlockAperture and the USERD
+    // block at userdPhysAddr in userdAperture. The pending and faulted states are kept.
+    void bind(memory::Aperture instBlockAperture,
+              std::uint64_t    instBlockPhysAddr,
+              memory::Aperture userdAperture,
+              std::uint64_t    userdPhysAddr);
 
     // Unbind this channel. The pending state is kept. The faulted state and open push-buffer sequence are cleared.
     void unbind();
@@ -104,14 +112,17 @@ private:
     // True while the last successful runlist submit lists this channel.
     bool m_bound;
 
+    // Aperture of the bound instance block, valid when m_bound is true.
+    memory::Aperture m_instBlockAperture;
+
     // Physical address of the bound instance block, valid when m_bound is true.
     std::uint64_t m_instBlockPhysAddr;
 
+    // Aperture of the bound USERD block, valid when m_bound is true.
+    memory::Aperture m_userdAperture;
+
     // Physical address of the bound USERD block, valid when m_bound is true.
     std::uint64_t m_userdPhysAddr;
-
-    // USERD aperture from the runlist entry, valid when m_bound is true.
-    std::uint32_t m_userdAperture;
 
     // True when a doorbell write has announced new work for this channel.
     bool m_pending;

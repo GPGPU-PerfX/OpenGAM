@@ -275,8 +275,19 @@ TEST_F(GamRunlistTest, FailedSubmitsLeaveBindingsAndSubmitRegisterAndStagedBaseU
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT_BASE_HI), 1U);
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT_BASE_HI, baseHi), GAM_SUCCESS);
 
-    // Every aperture other than device memory.
-    for (std::uint32_t aperture = 1; aperture <= 3U; ++aperture)
+    // Aperture 1 is rejected. System-memory apertures 2 and 3 are accepted, but a non-empty submit fails when the
+    // system-memory bus is not connected.
+    ASSERT_EQ(
+        gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT_BASE_LO, GamTestRunlist::makeSubmitBaseLo(1U, m_runlist)),
+        GAM_SUCCESS);
+    EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(2, 0)),
+              GAM_ERROR_INVALID_VALUE);
+    expectUnchanged("aperture 1");
+    EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(0, 0)),
+              GAM_ERROR_INVALID_VALUE);
+    expectUnchanged("aperture 1 with length 0");
+
+    for (std::uint32_t aperture : {2U, 3U})
     {
         ASSERT_EQ(gamGpuWriteRegister(
                       m_gpu, GAM_REG_RUNLIST_SUBMIT_BASE_LO, GamTestRunlist::makeSubmitBaseLo(aperture, m_runlist)),
@@ -284,14 +295,12 @@ TEST_F(GamRunlistTest, FailedSubmitsLeaveBindingsAndSubmitRegisterAndStagedBaseU
         EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(2, 0)),
                   GAM_ERROR_INVALID_VALUE)
             << "aperture=" << aperture;
-        expectUnchanged("aperture");
-
-        // The aperture is checked even for an empty runlist.
-        EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(0, 0)),
-                  GAM_ERROR_INVALID_VALUE)
-            << "aperture=" << aperture;
-        expectUnchanged("aperture with length 0");
+        expectUnchanged("system memory aperture without interface");
     }
+
+    ASSERT_EQ(
+        gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT_BASE_LO, GamTestRunlist::makeSubmitBaseLo(0U, m_runlist)),
+        GAM_SUCCESS);
 }
 
 TEST_F(GamRunlistTest, DoorbellMarksAChannelPendingEvenWhenUnbound)

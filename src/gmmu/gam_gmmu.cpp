@@ -17,7 +17,7 @@ namespace gmmu
 
 // =====================================================================================================================
 Gmmu::Gmmu()
-    : m_pDeviceMemory(nullptr)
+    : m_pPhysicalMemory(nullptr)
     , m_tlb()
 {
 }
@@ -26,11 +26,11 @@ Gmmu::Gmmu()
 Gmmu::~Gmmu() {}
 
 // =====================================================================================================================
-GAMresult Gmmu::create(Gmmu** ppGmmu, memory::DeviceMemory* pDeviceMemory)
+GAMresult Gmmu::create(Gmmu** ppGmmu, memory::PhysicalMemory* pPhysicalMemory)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppGmmu == nullptr) || (pDeviceMemory == nullptr))
+    if ((ppGmmu == nullptr) || (pPhysicalMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gmmu, result=%d", result);
@@ -45,21 +45,21 @@ GAMresult Gmmu::create(Gmmu** ppGmmu, memory::DeviceMemory* pDeviceMemory)
         return result;
     }
 
-    pGmmu->m_pDeviceMemory = pDeviceMemory;
-    *ppGmmu                = pGmmu;
+    pGmmu->m_pPhysicalMemory = pPhysicalMemory;
+    *ppGmmu                  = pGmmu;
     return result;
 }
 
 // =====================================================================================================================
-const memory::DeviceMemory* Gmmu::getDeviceMemory() const
+const memory::PhysicalMemory* Gmmu::getPhysicalMemory() const
 {
-    return m_pDeviceMemory;
+    return m_pPhysicalMemory;
 }
 
 // =====================================================================================================================
-memory::DeviceMemory* Gmmu::getDeviceMemory()
+memory::PhysicalMemory* Gmmu::getPhysicalMemory()
 {
-    return m_pDeviceMemory;
+    return m_pPhysicalMemory;
 }
 
 // =====================================================================================================================
@@ -70,7 +70,7 @@ GAMresult Gmmu::translateFromPageDirectoryBase(std::uint32_t  pdbAperture,
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(pPhysAddr != nullptr);
     GAM_ASSERT(isPageAligned(pageDirectoryBase));
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));
@@ -103,13 +103,13 @@ GAMresult Gmmu::walkFromPageDirectoryBase(std::uint64_t  pageDirectoryBase,
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(pPhysAddrPage != nullptr);
     GAM_ASSERT(isPageAligned(pageDirectoryBase));
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));
 
     // Table pages are page aligned, so an entry address does not overflow.
-    const std::uint64_t memSize       = m_pDeviceMemory->getSize();
+    const std::uint64_t memSize       = m_pPhysicalMemory->getDeviceMemorySize();
     std::uint64_t       tablePhysAddr = pageDirectoryBase;
     for (int level = 0; level < kPageTableLevelCount; ++level)
     {
@@ -180,14 +180,14 @@ GAMresult Gmmu::writeTableEntry(std::uint64_t physAddr, std::uint64_t entry)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((m_pDeviceMemory == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
+    if ((m_pPhysicalMemory == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
     {
-        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_ILLEGAL_STATE : GAM_ERROR_INVALID_VALUE;
+        result = (m_pPhysicalMemory == nullptr) ? GAM_ERROR_ILLEGAL_STATE : GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
         return result;
     }
 
-    result = m_pDeviceMemory->write(physAddr, &entry, sizeof(entry));
+    result = m_pPhysicalMemory->write(memory::Aperture::DeviceMemory, physAddr, &entry, sizeof(entry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
@@ -202,14 +202,14 @@ GAMresult Gmmu::readTableEntry(std::uint64_t physAddr, std::uint64_t* pEntry) co
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((m_pDeviceMemory == nullptr) || (pEntry == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
+    if ((m_pPhysicalMemory == nullptr) || (pEntry == nullptr) || ((physAddr % kPageTableEntrySize) != 0U))
     {
-        result = (m_pDeviceMemory == nullptr) ? GAM_ERROR_ILLEGAL_STATE : GAM_ERROR_INVALID_VALUE;
+        result = (m_pPhysicalMemory == nullptr) ? GAM_ERROR_ILLEGAL_STATE : GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);
         return result;
     }
 
-    result = m_pDeviceMemory->read(physAddr, pEntry, sizeof(*pEntry));
+    result = m_pPhysicalMemory->read(memory::Aperture::DeviceMemory, physAddr, pEntry, sizeof(*pEntry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);
