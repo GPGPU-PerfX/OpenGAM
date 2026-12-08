@@ -8,6 +8,7 @@ add_library(core STATIC
     gam_global_manager.cpp
     gam_gpu.cpp
     gam_gpu_registry.cpp
+    ../fabric/gam_pci_fabric.cpp
 )
 
 set_target_properties(core PROPERTIES
@@ -22,6 +23,7 @@ target_include_directories(core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/fabric>
 )
 
 # The shared library is built with exceptions and RTTI disabled.
@@ -30,4 +32,4 @@ target_compile_options(core PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )
 
-target_link_libraries(core PUBLIC settings memory gpc gmmu cp bar mmio)
+target_link_libraries(core PUBLIC settings memory gpc gmmu cp bar mmio fabric)

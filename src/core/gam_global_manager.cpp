@@ -55,6 +55,7 @@ GlobalManager::GlobalManager()
     : m_initStatus(InitStatus::NotInitialized)
     , m_atexitRegistered(false)
     , m_settings()
+    , m_pciFabric()
     , m_gpuRegistry()
 {
     pthread_mutex_init(&m_mutex, nullptr);
@@ -117,6 +118,11 @@ void GlobalManager::deinit()
         pthread_mutex_unlock(&m_mutex);
         return;
     }
+
+    // Drop fabric windows before destroying GPUs so the fabric does not retain dangling targets.
+    m_pciFabric.lock();
+    m_pciFabric.clearLocked();
+    m_pciFabric.unlock();
 
     // Destroy registered GPUs first, then release settings, then reset logging last.
     m_gpuRegistry.destroyAll();
@@ -226,13 +232,18 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
                                   m_settings.smCountPerTpc,
                                   m_settings.deviceMemorySize,
                                   m_settings.bar1Size,
-                                  m_settings.bar2Size);
+                                  m_settings.bar2Size,
+                                  &m_pciFabric);
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);
         GAM_LOG_ERROR("failed to create gpu, result=%d", result);
         return result;
     }
+
+    m_pciFabric.lock();
+    m_pciFabric.registerGpuLocked(pCreated, m_settings.bar1Size, m_settings.bar2Size);
+    m_pciFabric.unlock();
 
     *pGpu = pCreated->handle();
     pthread_mutex_unlock(&m_mutex);
@@ -261,6 +272,10 @@ GAMresult GlobalManager::gpuDestroy(GAMgpu gpu)
         GAM_LOG_ERROR("failed to destroy gpu, result=%d", result);
         return result;
     }
+
+    m_pciFabric.lock();
+    m_pciFabric.unregisterGpuLocked(pFound);
+    m_pciFabric.unlock();
 
     m_gpuRegistry.destroy(pFound);
     pthread_mutex_unlock(&m_mutex);
@@ -369,6 +384,43 @@ GAMresult GlobalManager::checkInitializedLocked() const
     }
 
     GAM_LOG_ERROR("initialization check failed, result=%d", result);
+    return result;
+}
+
+// =====================================================================================================================
+fabric::PciFabric& GlobalManager::getPciFabric()
+{
+    return m_pciFabric;
+}
+
+// =====================================================================================================================
+const fabric::PciFabric& GlobalManager::getPciFabric() const
+{
+    return m_pciFabric;
+}
+
+// =====================================================================================================================
+GAMresult GlobalManager::gpuSetBarBusAddress(GAMgpu gpu, GAMbar bar, std::uint64_t busAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    Gpu* pGpu = nullptr;
+    result    = getGpuByHandle(gpu, &pGpu);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set bar bus address, result=%d", result);
+        return result;
+    }
+
+    m_pciFabric.lock();
+    result = m_pciFabric.setBarBusAddressLocked(pGpu, bar, busAddr);
+    m_pciFabric.unlock();
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set bar bus address, result=%d", result);
+        return result;
+    }
+
     return result;
 }
 

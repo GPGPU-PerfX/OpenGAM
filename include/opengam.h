@@ -19,10 +19,11 @@
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
  * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory,
  * ::gamGpuWritePhysicalMemory, ::gamGpuReadRegister, ::gamGpuWriteRegister, ::gamGpuReadBar,
- * ::gamGpuWriteBar, and ::gamGpuSetSystemMemoryInterface. Register offsets and fields are declared in
- * `opengam_registers.h`, which this header does not include. Additional functions will be added to this header without
- * changing the meaning of existing symbols, result codes, or version encoding. New public functions must also be added
- * to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
+ * ::gamGpuWriteBar, ::gamGpuSetSystemMemoryInterface, and ::gamGpuSetBarBusAddress. Register offsets and fields are
+ * declared in `opengam_registers.h`, which this header does not include. Additional functions will be added to this
+ * header without changing the meaning of existing symbols, result codes, or version encoding. New public functions must
+ * also be added to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in
+ * `opengam_typedefs.h`.
  *
  * Callers that load the shared library dynamically (`libopengam.so` or `libopengam.dylib`) should include
  * `opengam_typedefs.h` instead of this header alone.
@@ -635,8 +636,9 @@ GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offset, const v
  * @brief Reads bytes from a system-memory bus address.
  *
  * Copies \p size bytes at bus address \p busAddr into \p dst. Return ::GAM_SUCCESS only when every byte was read.
- * OpenGAM calls this from the thread that entered the library, while holding the per-GPU lock. \p size is greater than
- * 0, the request does not cross a 4 KiB bus-address boundary, and \p accessFlags is 0 or
+ * OpenGAM calls this from the thread that entered the library, while holding the fabric lock and the per-GPU lock, and
+ * only for bus addresses that do not hit an enabled BAR window on the process PCI fabric. \p size is greater than 0,
+ * the request does not cross a 4 KiB bus-address boundary, and \p accessFlags is 0 or
  * ::GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT. The callback must not call any OpenGAM function.
  *
  * @param userData Value from ::GAMsystemMemoryInterface::userData.
@@ -715,6 +717,32 @@ typedef struct GAMsystemMemoryInterface
 GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu                          gpu,
                                                 const GAMsystemMemoryInterface* systemMemoryInterface,
                                                 int                             flags);
+
+/**
+ * @brief Records the bus address of a BAR memory window of a registered GPU.
+ *
+ * Programs the bus base at which the selected BAR memory window of \p gpu is reachable on the system-memory bus.
+ * A \p busAddr of 0 disables the window so it does not participate in fabric routing. A non-zero \p busAddr must be
+ * aligned to the BAR size reported by ::gamGpuGetAttribute for that BAR, must not wrap when adding the BAR size, and
+ * must not overlap another enabled BAR window in the process. ::gamGpuReset does not clear the bus base.
+ * ::gamGpuDestroy removes the window.
+ *
+ * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
+ * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE. An unknown \p bar value returns
+ * ::GAM_ERROR_INVALID_VALUE.
+ *
+ * @param gpu Handle of the GPU whose BAR bus address to set.
+ * @param bar BAR memory window to program. Must be ::GAM_BAR_1 or ::GAM_BAR_2.
+ * @param busAddr Bus base address, or 0 to disable the window.
+ *
+ * @return
+ * ::GAM_SUCCESS,
+ * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_INVALID_HANDLE,
+ * ::GAM_ERROR_NOT_INITIALIZED,
+ * ::GAM_ERROR_DEINITIALIZED
+ */
+GAMresult GAMAPI gamGpuSetBarBusAddress(GAMgpu gpu, GAMbar bar, uint64_t busAddr);
 
 /** @} */
 

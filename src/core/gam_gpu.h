@@ -26,6 +26,7 @@
 #include "gam_cmd_processor.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
+#include "gam_pci_fabric.h"
 #include "gam_physical_memory.h"
 #include "gam_register_file.h"
 
@@ -52,8 +53,14 @@ inline constexpr mmio::ChipIdentity kSoftwareChipIdentity = {0x01, 0x00, 0x01, 0
 class Gpu
 {
 public:
-    // Construct a software GPU with a stable ordinal, an issued handle, and the given PCI identity fields.
-    Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode);
+    // Construct a software GPU with a stable ordinal, an issued handle, the given PCI identity fields, and a non-owning
+    // pointer to the process PCI fabric used for bus routing.
+    Gpu(int                ordinal,
+        GAMgpu             handle,
+        std::uint16_t      pciVendorId,
+        std::uint16_t      pciDeviceId,
+        std::uint32_t      pciClassCode,
+        fabric::PciFabric* pPciFabric = nullptr);
 
     // Destroy the register file, the command processor, the GMMU, the device memory, and the GPC, TPC, and SM tree
     // owned by this GPU.
@@ -142,6 +149,25 @@ public:
     // Return mutable BAR2, or null if none has been created.
     bar::Bar* getBar2();
 
+    // Bind this GPU's physical memory to the process bus router. Call after createDeviceMemory.
+    void bindBusRouter();
+
+    // Take the per-GPU lock for fabric inbound routing. Caller holds the fabric lock and does not already hold
+    // this GPU lock.
+    void lockBarAccess() const;
+
+    // Release the per-GPU lock taken by lockBarAccess.
+    void unlockBarAccess() const;
+
+    // Copy size bytes from BAR offset into pDst. Caller holds this GPU lock.
+    GAMresult readBarLocked(GAMbar bar, std::uint64_t offset, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into BAR offset. Caller holds this GPU lock.
+    GAMresult writeBarLocked(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size);
+
+    // Return the physical-memory object. Caller holds this GPU lock.
+    memory::PhysicalMemory* getPhysicalMemoryLocked();
+
     // Create the register file bound to this GPU's physical memory, GMMU, command processor, and BAR windows. It is
     // created after the BAR windows because the function-register bank commits into them. On failure, leave this GPU
     // with no register file.
@@ -223,17 +249,14 @@ private:
     // Return the const BAR selected by bar. Caller holds m_mutex. bar must be BAR1 or BAR2.
     const bar::Bar* getBarLocked(GAMbar bar) const;
 
-    // Copy size bytes from BAR offset through the selected BAR window into pDst. Caller holds m_mutex.
-    GAMresult readBarLocked(GAMbar bar, std::uint64_t offset, void* pDst, std::size_t size) const;
-
-    // Copy size bytes from pSrc into BAR offset through the selected BAR window. Caller holds m_mutex.
-    GAMresult writeBarLocked(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size);
-
     // Reset owned components. Caller holds m_mutex.
     void resetLocked();
 
     // Serializes every boundary call on this GPU. Not recursive. Initialized in the constructor.
     mutable pthread_mutex_t m_mutex;
+
+    // Non-owning process PCI fabric used for bus routing, or null in tests that construct a Gpu directly.
+    fabric::PciFabric* m_pPciFabric;
 
     // Stable ordinal assigned by the registry for the lifetime of this GPU.
     int m_ordinal;

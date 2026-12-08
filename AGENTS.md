@@ -57,11 +57,13 @@ This file is the working guide for changes in this repository:
   `gam::memory::DeviceMemory`, and `gam::memory::Aperture`.
   - Each GPU owns one `PhysicalMemory` object. It owns the device-memory store (flat
     physical address space `[0, size)`, with physical address 0 valid) and holds the
-    system-memory bus port (interface storage, 4 KiB request split, and callback dispatch).
+    system-memory bus port (interface storage, 4 KiB request split, optional bus-router callbacks, and host
+    callback dispatch).
     `DeviceMemory` is the owned backing store for device memory, not a second access path
     from `Gpu`, `Gmmu`, `CmdProcessor`, or MMIO.
   - When the system-memory port is connected through `gamGpuSetSystemMemoryInterface`,
-    reads and writes with a system-memory aperture go through the embedder callbacks.
+    reads and writes with a system-memory aperture that miss the PCI fabric go through the embedder callbacks.
+    Bus addresses that hit an enabled BAR window are routed by the fabric and do not reach the callbacks.
   - Built as the static library `libmemory.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -76,6 +78,15 @@ This file is the working guide for changes in this repository:
   - Page-table entries are read on every virtual access. There is no shared BAR TLB yet.
   - Built as the static library `libbar.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+- `src/fabric/` — internal PCI fabric type `gam::fabric::PciFabric`.
+  - Owned by `GlobalManager`, not by any GPU. Records each registered GPU's BAR1 and BAR2 bus bases and sizes and
+    supplies bus-router callbacks used by `PhysicalMemory`.
+  - System-memory accesses ask the fabric before the host callback. A hit becomes an inbound BAR access on the target
+    GPU. A miss uses the existing host system-memory callback. Loopback to the initiator's own BAR fails. Inbound hits
+    disable bus routing on the target for one hop so a system-memory leaf does not re-enter the fabric.
+  - Sources live under `src/fabric/` and are compiled into `libcore.a` because the fabric routes into `Gpu`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/gmmu/` — internal GPU Memory Management Unit types, including
@@ -156,6 +167,7 @@ This file is the working guide for changes in this repository:
   - `gam::gmmu` in `src/gmmu/`.
   - `gam::cp` in `src/cp/`.
   - `gam::bar` in `src/bar/`.
+  - `gam::fabric` in `src/fabric/`.
   - `gam::mmio` in `src/mmio/`.
   - Test helper types use `tests::helper`, which mirrors `tests/helper/`.
     Those types are not in `gam::`.
@@ -200,6 +212,7 @@ This file is the working guide for changes in this repository:
   - `src/gmmu/CMakeLists.txt` builds the internal `gmmu` static library.
   - `src/cp/CMakeLists.txt` builds the internal `cp` static library.
   - `src/bar/CMakeLists.txt` builds the internal `bar` static library.
+  - `src/fabric/CMakeLists.txt` exports fabric header include paths; fabric sources are built into `libcore.a`.
   - `src/mmio/CMakeLists.txt` builds the internal `mmio` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.

@@ -264,6 +264,20 @@ typedef GAMresult GAMAPI (*PFN_gamGpuSetSystemMemoryInterface_v20)(
     const GAMsystemMemoryInterface* systemMemoryInterface,
     int                             flags);
 
+/**
+ * @def PFN_gamGpuSetBarBusAddress
+ * @brief Latest function-pointer type for ::gamGpuSetBarBusAddress.
+ */
+#define PFN_gamGpuSetBarBusAddress PFN_gamGpuSetBarBusAddress_v20
+
+/**
+ * @brief Function pointer for ::gamGpuSetBarBusAddress, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it programs the bus base of BAR
+ * `bar` on `gpu` after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuSetBarBusAddress_v20)(GAMgpu gpu, GAMbar bar, uint64_t busAddr);
+
 #ifdef __cplusplus
 }
 #endif

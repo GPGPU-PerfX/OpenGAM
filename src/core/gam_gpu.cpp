@@ -18,8 +18,14 @@ namespace core
 {
 
 // =====================================================================================================================
-Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode)
-    : m_ordinal(ordinal)
+Gpu::Gpu(int                ordinal,
+         GAMgpu             handle,
+         std::uint16_t      pciVendorId,
+         std::uint16_t      pciDeviceId,
+         std::uint32_t      pciClassCode,
+         fabric::PciFabric* pPciFabric)
+    : m_pPciFabric(pPciFabric)
+    , m_ordinal(ordinal)
     , m_handle(handle)
     , m_pciVendorId(pciVendorId)
     , m_pciDeviceId(pciDeviceId)
@@ -692,6 +698,40 @@ GAMresult Gpu::writeBar(GAMbar bar, std::uint64_t offset, const void* pSrc, std:
     result = writeBarLocked(bar, offset, pSrc, size);
     pthread_mutex_unlock(&m_mutex);
     return result;
+}
+
+// =====================================================================================================================
+void Gpu::bindBusRouter()
+{
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
+    if (m_pPciFabric == nullptr)
+    {
+        return;
+    }
+
+    m_pPhysicalMemory->setBusRouter(m_pPciFabric,
+                                    &fabric::PciFabric::readBusCallback,
+                                    &fabric::PciFabric::writeBusCallback,
+                                    static_cast<const void*>(this));
+}
+
+// =====================================================================================================================
+void Gpu::lockBarAccess() const
+{
+    pthread_mutex_lock(&m_mutex);
+}
+
+// =====================================================================================================================
+void Gpu::unlockBarAccess() const
+{
+    pthread_mutex_unlock(&m_mutex);
+}
+
+// =====================================================================================================================
+memory::PhysicalMemory* Gpu::getPhysicalMemoryLocked()
+{
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
+    return m_pPhysicalMemory;
 }
 
 // =====================================================================================================================

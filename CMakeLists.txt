@@ -31,6 +31,7 @@ add_subdirectory(src/gmmu)
 add_subdirectory(src/cp)
 add_subdirectory(src/bar)
 add_subdirectory(src/mmio)
+add_subdirectory(src/fabric)
 add_subdirectory(src/core)
 
 add_library(opengam SHARED src/opengam.cpp)
@@ -119,6 +120,7 @@ add_executable(gamUnittests
     tests/gam_physical_memory_bus_test.cpp
     tests/gam_runlist_system_memory_test.cpp
     tests/gam_bar_system_memory_test.cpp
+    tests/gam_pci_fabric_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE

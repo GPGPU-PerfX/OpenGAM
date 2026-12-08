@@ -9,13 +9,15 @@
  *
  * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
  * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
- * call is a no-op. The manager owns the process `GpuRegistry`. GPUs are created only through `gamGpuCreate`.
+ * call is a no-op. The manager owns the process `GpuRegistry` and the process `PciFabric`. GPUs are created only
+ * through `gamGpuCreate`.
  */
 
 #ifndef OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
 #define OPENGAM_CORE_GAM_GLOBAL_MANAGER_H
 
 #include "gam_gpu_registry.h"
+#include "gam_pci_fabric.h"
 #include "gam_settings.h"
 
 #include <opengam.h>
@@ -63,6 +65,15 @@ public:
     // Return the registered GPU with this issued handle, or null.
     const Gpu* findGpuByHandle(GAMgpu handle) const;
 
+    // Return the process PCI fabric.
+    fabric::PciFabric& getPciFabric();
+
+    // Return the process PCI fabric.
+    const fabric::PciFabric& getPciFabric() const;
+
+    // Program the bus base of one BAR window on the GPU identified by gpu.
+    GAMresult gpuSetBarBusAddress(GAMgpu gpu, GAMbar bar, std::uint64_t busAddr);
+
 private:
     enum class InitStatus
     {
@@ -97,6 +108,9 @@ private:
 
     // Settings loaded by the last successful init.
     util::settings::Settings m_settings;
+
+    // Process PCI fabric that routes bus addresses to BAR windows, owned by this manager.
+    fabric::PciFabric m_pciFabric;
 
     // Process registry of physical GPUs, owned by this manager.
     GpuRegistry m_gpuRegistry;
