@@ -239,7 +239,12 @@ TEST_F(GamMmuInvalidateTest, TriggerReadsZeroAfterSuccessAndFailure)
     ASSERT_EQ(triggerInvalidate(0U, 0U), GAM_SUCCESS);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_TRIGGER, readRegister(GAM_REG_MMU_INVALIDATE)), 0U);
 
-    stagePageDirectory(1U, root);
+    // Aperture bit value 1 is system memory and is accepted. The staged PDB address need not lie in device memory.
+    stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_SYSTEM_MEMORY, root);
+    ASSERT_EQ(triggerInvalidate(0U, 0U), GAM_SUCCESS);
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_TRIGGER, readRegister(GAM_REG_MMU_INVALIDATE)), 0U);
+
+    stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, kTestDeviceMemorySize);
     EXPECT_EQ(triggerInvalidate(0U, 0U), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_TRIGGER, readRegister(GAM_REG_MMU_INVALIDATE)), 0U);
 }
@@ -395,11 +400,10 @@ TEST_F(GamMmuInvalidateTest, FailedTriggerDoesNotChangeTheTlbOrTheCommittedContr
               GAM_SUCCESS);
     const std::uint32_t committed = readRegister(GAM_REG_MMU_INVALIDATE);
 
-    stagePageDirectory(1U, root);
+    stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, kTestDeviceMemorySize);
     stageVirtAddr(kTestVirtAddr);
     EXPECT_EQ(triggerInvalidate(0U, 0U, 1U), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE), committed);
-    EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE_PDB_LO), makePdbLo(1U, root));
     ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 

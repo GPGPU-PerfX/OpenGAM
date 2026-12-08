@@ -10,8 +10,9 @@
  * A `gam::memory::PhysicalMemory` owns one GPU's device-memory store and system-memory bus port and is the only access
  * path for physical reads and writes. Device-memory out-of-range errors match the device-memory object. System-memory
  * requests are split at 4 KiB bus-address boundaries and invoke the embedder callbacks; a missing port or a callback
- * failure returns `GAM_ERROR_NOT_MAPPED`. `resetDeviceMemory` clears only the device backing; the system-memory
- * interface is kept until the object is destroyed.
+ * failure returns `GAM_ERROR_NOT_MAPPED`. Peer (and any later aperture) is rejected here until its own physical path
+ * exists. `resetDeviceMemory` clears only the device backing; the system-memory interface is kept until the object is
+ * destroyed.
  */
 
 #ifndef OPENGAM_MEMORY_GAM_PHYSICAL_MEMORY_H

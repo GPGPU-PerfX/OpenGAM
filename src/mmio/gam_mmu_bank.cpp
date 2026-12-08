@@ -5,6 +5,8 @@
 
 #include "gam_mmu_bank.h"
 
+#include "gam_aperture.h"
+
 #include "gam_assert.h"
 #include "gam_field.h"
 #include "gam_log.h"
@@ -175,14 +177,20 @@ GAMresult MmuBank::triggerInvalidate(std::uint32_t allVa, std::uint32_t allPdb, 
         return result;
     }
 
-    std::uint32_t pdbAperture       = gmmu::kPageDirectoryApertureDeviceMemory;
-    std::uint64_t pageDirectoryBase = 0;
+    memory::Aperture pdbAperture       = memory::Aperture::DeviceMemory;
+    std::uint64_t    pageDirectoryBase = 0;
     if (allPdb == 0U)
     {
-        pdbAperture       = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE, m_invalidatePdbLo);
-        pageDirectoryBase = getStagedPageDirectoryPhys();
-        if ((pdbAperture != GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY) ||
-            (!isPageInDeviceMemory(pageDirectoryBase)))
+        const std::uint32_t apertureField = GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE, m_invalidatePdbLo);
+        pageDirectoryBase                 = getStagedPageDirectoryPhys();
+        result                            = memory::decodeInvalidatePdbAperture(apertureField, &pdbAperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to trigger tlb invalidate, result=%d", result);
+            return result;
+        }
+
+        if ((pdbAperture == memory::Aperture::DeviceMemory) && (!isPageInDeviceMemory(pageDirectoryBase)))
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to trigger tlb invalidate, result=%d", result);

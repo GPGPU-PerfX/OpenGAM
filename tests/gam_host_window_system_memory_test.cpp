@@ -8,7 +8,9 @@
 #include "gam_test_page_table_builder.h"
 #include "gam_test_system_memory.h"
 
+#include "gam_aperture.h"
 #include "gam_instance_block.h"
+#include "gam_page_table.h"
 
 #include <opengam.h>
 #include <opengam_registers.h>
@@ -96,9 +98,33 @@ TEST_F(GamHostWindowSystemMemoryTest, BindsInstanceBlockInSystemMemory)
     EXPECT_EQ(read, value);
 }
 
-TEST_F(GamHostWindowSystemMemoryTest, RejectsPageDirectoryInSystemMemory)
+TEST_F(GamHostWindowSystemMemoryTest, BindsPageDirectoryInSystemMemory)
 {
-    writeHostInstanceBlock(m_root, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT);
+    constexpr std::uint64_t   kBusTables = 0x0000000050000000ULL;
+    std::vector<std::uint8_t> tableBytes(4096U * 5U, 0);
+    m_systemMemory.map(kBusTables, tableBytes.data(), tableBytes.size());
+
+    const std::uint64_t virtAddr = 0x1000;
+    const std::uint64_t l1       = kBusTables + 4096ULL;
+    const std::uint64_t l2       = kBusTables + 2ULL * 4096ULL;
+    const std::uint64_t l3       = kBusTables + 3ULL * 4096ULL;
+    const std::uint64_t leafBus  = kBusTables + 4ULL * 4096ULL;
+
+    auto writeEntry = [&](std::uint64_t tableBus, int level, std::uint64_t entry) {
+        const std::size_t offset = static_cast<std::size_t>(tableBus - kBusTables) +
+                                   static_cast<std::size_t>(gam::gmmu::pageTableIndex(virtAddr, level)) * 8U;
+        std::memcpy(tableBytes.data() + offset, &entry, sizeof(entry));
+    };
+
+    writeEntry(kBusTables, 0, gam::gmmu::makePageDirectoryEntry(gam::memory::Aperture::SystemMemoryCoherent, l1));
+    writeEntry(l1, 1, gam::gmmu::makePageDirectoryEntry(gam::memory::Aperture::SystemMemoryCoherent, l2));
+    writeEntry(l2, 2, gam::gmmu::makePageDirectoryEntry(gam::memory::Aperture::SystemMemoryCoherent, l3));
+    writeEntry(l3, 3, gam::gmmu::makePageTableEntry(gam::memory::Aperture::SystemMemoryCoherent, leafBus));
+
+    const std::uint32_t payload = 0xC0DEC0DEU;
+    std::memcpy(tableBytes.data() + static_cast<std::size_t>(leafBus - kBusTables), &payload, sizeof(payload));
+
+    writeHostInstanceBlock(kBusTables, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT);
     ASSERT_EQ(gamGpuWriteRegister(
                   m_gpu,
                   GAM_REG_BUS_HOST_WINDOW_BIND_LO,
@@ -106,6 +132,10 @@ TEST_F(GamHostWindowSystemMemoryTest, RejectsPageDirectoryInSystemMemory)
                                                    GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_SYSTEM_MEMORY_COHERENT,
                                                    kBusInst)),
               GAM_SUCCESS);
-    EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, GamTestInstanceBlock::makeBindHi(kBusInst)),
-              GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, GamTestInstanceBlock::makeBindHi(kBusInst)),
+              GAM_SUCCESS);
+
+    std::uint32_t read = 0;
+    ASSERT_EQ(gamGpuReadMemory(m_gpu, virtAddr, &read, sizeof(read)), GAM_SUCCESS);
+    EXPECT_EQ(read, payload);
 }

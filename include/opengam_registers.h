@@ -88,23 +88,23 @@
  * double words (bytes 0x000 through 0x1FF) are reserved for channel host state and are ignored. The page directory base
  * is in the two 32-bit words at word 128 (byte 0x200):
  *
- *     Byte 0x200, bits 1:0   : page directory aperture. 0 is device memory; 1, 2, and 3 are rejected until the
- * page-table format stage. Byte 0x200, bit  10    : `USE_VER2_PT_FORMAT`. It must be 1; 0 is rejected. OpenGAM models
- * this format with its own four-level layout of 4 KiB pages with 8-byte entries. Byte 0x200, bits 31:12 : bits 31:12 of
- * the page directory physical address. Byte 0x204, bits 31:0  : bits 63:32 of the page directory physical address.
+ *     Byte 0x200, bits 1:0   : page directory aperture. 0 is device memory; 1 unbinds / is invalid; 2 is coherent
+ * system memory; 3 is non-coherent system memory. Byte 0x200, bit  10    : `USE_VER2_PT_FORMAT`. It must be 1; 0 is
+ * rejected. OpenGAM models this format with its own four-level layout of 4 KiB pages with 8-byte entries. Byte 0x200,
+ * bits 31:12 : bits 31:12 of the page directory physical address. Byte 0x204, bits 31:0  : bits 63:32 of the page
+ * directory physical address.
  *
  * Other bits and bytes of the instance block are reserved and ignored. That includes the hardware volatile bit (byte
  * 0x200, bit 2), the fault-replay bits (bits 4 and 5), the big-page-size bit (bit 11), and the subcontext page
  * directory bases from byte 0x298. The commit fails with ::GAM_ERROR_INVALID_VALUE when
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not 0, 2, or 3, when the
- * instance block or the 4 KiB page directory does not lie entirely in device memory, or when the instance block names
- * a rejected aperture or does not set `USE_VER2_PT_FORMAT`. A failed commit changes neither
+ * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not 0, 2, or 3, when a device-memory instance block or device-memory
+ * page directory does not lie entirely in device memory, when the instance block names page-directory aperture 1, or
+ * when the instance block does not set `USE_VER2_PT_FORMAT`. A failed commit changes neither
  * ::GAM_REG_BUS_HOST_WINDOW_BIND_HI nor the committed binding; the staged low word keeps its value. A successful commit
  * copies the page directory address, so a later change to the instance block takes effect only at the next successful
  * commit. Page-table entries are read on every window access.
  *
- * @todo Publish the instance-block and page-table formats in an installed header, and accept system memory apertures,
- * when those capabilities are modeled.
+ * @todo Publish the instance-block and page-table formats in an installed header when those layouts are stabilized.
  */
 #define GAM_REG_BUS_HOST_WINDOW_BIND_LO 0x00001000U
 
@@ -171,16 +171,19 @@
  * ::gamGpuReset. A write only stages its value; it does not invalidate the TLB.
  *
  * The page directory to invalidate is `(INVALIDATE_PDB_HI.PTR << 32) | (INVALIDATE_PDB_LO.PTR << 12)`. The aperture
- * and address are checked only when a later write to ::GAM_REG_MMU_INVALIDATE sets
- * ::GAM_REG_MMU_INVALIDATE_TRIGGER and leaves ::GAM_REG_MMU_INVALIDATE_ALL_PDB clear.
+ * uses bit 1 only (0 device memory, 1 system memory). The aperture and address are checked only when a later write to
+ * ::GAM_REG_MMU_INVALIDATE sets ::GAM_REG_MMU_INVALIDATE_TRIGGER and leaves ::GAM_REG_MMU_INVALIDATE_ALL_PDB clear.
  */
 #define GAM_REG_MMU_INVALIDATE_PDB_LO 0x00002000U
 
-/** Aperture that holds the page directory. */
-#define GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE 1 : 0
+/** Aperture that holds the page directory. Bit 1 only: 0 is device memory, 1 is system memory. Bit 0 is reserved. */
+#define GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE 1 : 1
 
-/** The page directory is in device memory. This is the only accepted aperture. */
+/** The page directory is in device memory. */
 #define GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY 0U
+
+/** The page directory is in system memory. Coherent and non-coherent roots share this invalidate identity. */
+#define GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_SYSTEM_MEMORY 1U
 
 /** Bits 31:12 of the 4 KiB-aligned page directory physical address. */
 #define GAM_REG_MMU_INVALIDATE_PDB_LO_PTR 31 : 12

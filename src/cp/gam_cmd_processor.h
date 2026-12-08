@@ -79,8 +79,11 @@ public:
     const Channel* getChannel(std::uint32_t channelId) const;
 
     // Translate virtAddr for the channel channelId through the page directory held by its bound instance block, and
-    // write the physical address to *pPhysAddr. The instance block is read on every call.
-    GAMresult translate(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const;
+    // write the physical address and leaf aperture. The instance block is read on every call.
+    GAMresult translate(std::uint32_t     channelId,
+                        std::uint64_t     virtAddr,
+                        std::uint64_t*    pPhysAddr,
+                        memory::Aperture* pLeafAperture) const;
 
     // Unbind every channel and clear every pending, faulted, and push-buffer state. The command processor remains
     // valid.

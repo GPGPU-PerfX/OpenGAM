@@ -11,9 +11,9 @@
  *
  * A write to `GAM_REG_BUS_HOST_WINDOW_BIND_LO` stages the low word. A write to `GAM_REG_BUS_HOST_WINDOW_BIND_HI`
  * commits a binding of the staged low word and the written high word inside the same call. A virtual-mode commit reads
- * the instance block from device memory or system memory, checks it, and copies its page directory base into the
- * committed window state. A failed commit leaves the high word and the committed window state unchanged. The bank holds
- * a non-owning pointer to the GPU's physical-memory dispatcher and does not own it.
+ * the instance block from device memory or system memory, checks it, and copies its page directory aperture and base
+ * into the committed window state. A failed commit leaves the high word and the committed window state unchanged. The
+ * bank holds a non-owning pointer to the GPU's physical-memory dispatcher and does not own it.
  *
  * Each scratch register is read-write, is not interpreted by the GPU, and resets to 0.
  */
@@ -68,6 +68,9 @@ public:
     // Return the committed mode of the host window.
     HostWindowMode getHostWindowMode() const;
 
+    // Return the committed page directory aperture of the host window. The window must be in virtual mode.
+    memory::Aperture getHostWindowPageDirectoryAperture() const;
+
     // Return the committed page directory base of the host window. The window must be in virtual mode.
     std::uint64_t getHostWindowPageDirectoryBase() const;
 
@@ -92,6 +95,9 @@ private:
 
     // Committed mode of the host window.
     HostWindowMode m_hostWindowMode;
+
+    // Page directory aperture copied from the instance block at the last successful virtual-mode commit.
+    memory::Aperture m_hostWindowPageDirectoryAperture;
 
     // Page directory base copied from the instance block at the last successful virtual-mode commit, or 0.
     std::uint64_t m_hostWindowPageDirectoryBase;

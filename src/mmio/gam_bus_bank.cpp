@@ -24,6 +24,7 @@ BusBank::BusBank(memory::PhysicalMemory* pPhysicalMemory)
     , m_hostWindowBindLo(0)
     , m_hostWindowBindHi(0)
     , m_hostWindowMode(HostWindowMode::Physical)
+    , m_hostWindowPageDirectoryAperture(memory::Aperture::DeviceMemory)
     , m_hostWindowPageDirectoryBase(0)
     , m_swScratch()
 {
@@ -133,9 +134,10 @@ GAMresult BusBank::commitHostWindowBind(std::uint32_t bindHi)
     if (mode == GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_PHYSICAL)
     {
         // A physical-mode commit does not read the instance block and does not check APERTURE or PTR.
-        m_hostWindowBindHi            = bindHi;
-        m_hostWindowMode              = HostWindowMode::Physical;
-        m_hostWindowPageDirectoryBase = 0;
+        m_hostWindowBindHi                = bindHi;
+        m_hostWindowMode                  = HostWindowMode::Physical;
+        m_hostWindowPageDirectoryAperture = memory::Aperture::DeviceMemory;
+        m_hostWindowPageDirectoryBase     = 0;
         return result;
     }
 
@@ -151,28 +153,31 @@ GAMresult BusBank::commitHostWindowBind(std::uint32_t bindHi)
     const std::uint64_t ptrLo = GAM_FIELD_GET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR, m_hostWindowBindLo);
     const std::uint64_t instBlockPhysAddr =
         (static_cast<std::uint64_t>(bindHi) << 32) | (ptrLo << gmmu::kInstanceBlockShift);
-    std::uint64_t pageDirectoryBase = 0;
-    result =
-        gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory, aperture, instBlockPhysAddr, &pageDirectoryBase);
+    memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
+    std::uint64_t    pageDirectoryBase     = 0;
+    result                                 = gmmu::readInstanceBlockPageDirectoryBase(
+        m_pPhysicalMemory, aperture, instBlockPhysAddr, &pageDirectoryAperture, &pageDirectoryBase);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to commit host window bind, result=%d", result);
         return result;
     }
 
-    m_hostWindowBindHi            = bindHi;
-    m_hostWindowMode              = HostWindowMode::Virtual;
-    m_hostWindowPageDirectoryBase = pageDirectoryBase;
+    m_hostWindowBindHi                = bindHi;
+    m_hostWindowMode                  = HostWindowMode::Virtual;
+    m_hostWindowPageDirectoryAperture = pageDirectoryAperture;
+    m_hostWindowPageDirectoryBase     = pageDirectoryBase;
     return result;
 }
 
 // =====================================================================================================================
 void BusBank::reset()
 {
-    m_hostWindowBindLo            = 0;
-    m_hostWindowBindHi            = 0;
-    m_hostWindowMode              = HostWindowMode::Physical;
-    m_hostWindowPageDirectoryBase = 0;
+    m_hostWindowBindLo                = 0;
+    m_hostWindowBindHi                = 0;
+    m_hostWindowMode                  = HostWindowMode::Physical;
+    m_hostWindowPageDirectoryAperture = memory::Aperture::DeviceMemory;
+    m_hostWindowPageDirectoryBase     = 0;
     for (std::uint32_t i = 0; i < kBusSwScratchCount; ++i)
     {
         m_swScratch[i] = 0;
@@ -183,6 +188,13 @@ void BusBank::reset()
 HostWindowMode BusBank::getHostWindowMode() const
 {
     return m_hostWindowMode;
+}
+
+// =====================================================================================================================
+memory::Aperture BusBank::getHostWindowPageDirectoryAperture() const
+{
+    GAM_ASSERT(m_hostWindowMode == HostWindowMode::Virtual);
+    return m_hostWindowPageDirectoryAperture;
 }
 
 // =====================================================================================================================
