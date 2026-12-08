@@ -706,6 +706,7 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
             GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
             return result;
         }
+
         pLeafApertures = new (std::nothrow) memory::Aperture[pageCount];
         if (pLeafApertures == nullptr)
         {
@@ -788,6 +789,7 @@ GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::
             GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
             return result;
         }
+
         pLeafApertures = new (std::nothrow) memory::Aperture[pageCount];
         if (pLeafApertures == nullptr)
         {
