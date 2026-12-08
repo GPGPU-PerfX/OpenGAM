@@ -53,26 +53,25 @@ GAMresult FunctionBank::read(std::uint32_t offset, std::uint32_t* pValue) const
     {
         // The binding completes inside the writing call, so PENDING and OUTSTANDING always read 0.
         *pValue = m_bar1BindLo;
-        return result;
     }
     else if (offset == kFunctionBar1BindHi)
     {
         *pValue = m_bar1BindHi;
-        return result;
     }
     else if (offset == kFunctionBar2BindLo)
     {
         *pValue = m_bar2BindLo;
-        return result;
     }
     else if (offset == kFunctionBar2BindHi)
     {
         *pValue = m_bar2BindHi;
-        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read function register, result=%d", result);
     }
 
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to read function register, result=%d", result);
     return result;
 }
 
@@ -87,7 +86,6 @@ GAMresult FunctionBank::write(std::uint32_t offset, std::uint32_t value)
     if (offset == kFunctionBar1BindLo)
     {
         m_bar1BindLo = value & kBarBindLoVisibleMask;
-        return result;
     }
     else if (offset == kFunctionBar1BindHi)
     {
@@ -95,15 +93,11 @@ GAMresult FunctionBank::write(std::uint32_t offset, std::uint32_t value)
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to write function register, result=%d", result);
-            return result;
         }
-
-        return result;
     }
     else if (offset == kFunctionBar2BindLo)
     {
         m_bar2BindLo = value & kBarBindLoVisibleMask;
-        return result;
     }
     else if (offset == kFunctionBar2BindHi)
     {
@@ -111,14 +105,14 @@ GAMresult FunctionBank::write(std::uint32_t offset, std::uint32_t value)
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to write function register, result=%d", result);
-            return result;
         }
-
-        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write function register, result=%d", result);
     }
 
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to write function register, result=%d", result);
     return result;
 }
 
