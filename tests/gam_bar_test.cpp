@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "gam_bar.h"
 #include "gam_aperture.h"
 #include "gam_cmd_processor.h"
 #include "gam_device_memory.h"
@@ -37,17 +38,17 @@ namespace
 constexpr std::uint64_t kTestDeviceMemorySize      = 256ULL * 1024ULL * 1024ULL;
 constexpr char          kTestDeviceMemorySizeEnv[] = "268435456";
 constexpr std::uint64_t kPageSize                  = 4096;
-constexpr std::uint64_t kVirtualLimit              = 1ULL << 48;
+constexpr std::uint64_t kDefaultBar1Size           = gam::util::settings::kDefaultBar1Size;
 constexpr std::uint32_t kSentinelValue             = 0x5A5A5A5AU;
 constexpr std::uint8_t  kSentinelByte              = 0xEEU;
 
 // Virtual address used by tests that map a few pages. It is not page-table aligned at any upper level.
-constexpr std::uint64_t kTestVirtAddr = 0x0000123456789000ULL;
+constexpr std::uint64_t kTestVirtAddr = 0x0000000000345000ULL;
 
-// Visible bits of GAM_REG_BUS_HOST_WINDOW_BIND_LO.
-constexpr std::uint32_t kBindLoVisibleMask = GAM_FIELD_MASK(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE) |
-                                             GAM_FIELD_MASK(GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE) |
-                                             GAM_FIELD_MASK(GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR);
+// Visible bits of GAM_REG_FUNC_BAR1_BIND_LO.
+constexpr std::uint32_t kBindLoVisibleMask = GAM_FIELD_MASK(GAM_REG_FUNC_BAR_BIND_LO_MODE) |
+                                             GAM_FIELD_MASK(GAM_REG_FUNC_BAR_BIND_LO_TARGET) |
+                                             GAM_FIELD_MASK(GAM_REG_FUNC_BAR_BIND_LO_PTR);
 
 // Return a byte pattern that differs per page and per byte.
 std::uint8_t getPatternByte(std::uint64_t salt, std::uint64_t index)
@@ -57,8 +58,8 @@ std::uint8_t getPatternByte(std::uint64_t salt, std::uint64_t index)
 
 } // namespace
 
-// Register-file level checks of the BUS bank commit, without the public C ABI.
-class GamBusBankHostWindowTest : public ::testing::Test
+// Register-file level checks of the function-register BAR bind commit, without the public C ABI.
+class GamFunctionBankBarTest : public ::testing::Test
 {
 protected:
     void SetUp() override
@@ -68,8 +69,15 @@ protected:
         ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::mmio::RegisterFile::create(
-                      &m_pRegisterFile, {0x01, 0x00, 0x01, 0x00}, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor),
+        m_pBar1 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar1Size);
+        m_pBar2 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar2Size);
+        ASSERT_EQ(gam::mmio::RegisterFile::create(&m_pRegisterFile,
+                                                  {0x01, 0x00, 0x01, 0x00},
+                                                  m_pPhysicalMemory,
+                                                  m_pGmmu,
+                                                  m_pCmdProcessor,
+                                                  m_pBar1,
+                                                  m_pBar2),
                   GAM_SUCCESS);
     }
 
@@ -77,6 +85,10 @@ protected:
     {
         delete m_pRegisterFile;
         m_pRegisterFile = nullptr;
+        delete m_pBar1;
+        m_pBar1 = nullptr;
+        delete m_pBar2;
+        m_pBar2 = nullptr;
         delete m_pCmdProcessor;
         m_pCmdProcessor = nullptr;
         delete m_pGmmu;
@@ -103,63 +115,62 @@ protected:
 
     GAMresult bindVirtual(std::uint64_t instBlockPhysAddr)
     {
-        const std::uint32_t bindLo =
-            GamTestInstanceBlock::makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL,
-                                             GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY,
-                                             instBlockPhysAddr);
-        EXPECT_EQ(m_pRegisterFile->write(GAM_REG_BUS_HOST_WINDOW_BIND_LO, bindLo), GAM_SUCCESS);
-        return m_pRegisterFile->write(GAM_REG_BUS_HOST_WINDOW_BIND_HI,
-                                      GamTestInstanceBlock::makeBindHi(instBlockPhysAddr));
+        const std::uint32_t bindLo = GamTestInstanceBlock::makeBindLo(
+            GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY, instBlockPhysAddr);
+        EXPECT_EQ(m_pRegisterFile->write(GAM_REG_FUNC_BAR1_BIND_LO, bindLo), GAM_SUCCESS);
+        return m_pRegisterFile->write(GAM_REG_FUNC_BAR1_BIND_HI, GamTestInstanceBlock::makeBindHi(instBlockPhysAddr));
     }
 
     gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
     gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
+    gam::bar::Bar*               m_pBar1           = nullptr;
+    gam::bar::Bar*               m_pBar2           = nullptr;
     gam::mmio::RegisterFile*     m_pRegisterFile   = nullptr;
 };
 
-TEST_F(GamBusBankHostWindowTest, ResetStateIsPhysicalMode)
+TEST_F(GamFunctionBankBarTest, ResetStateIsPhysicalMode)
 {
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowMode(), gam::mmio::HostWindowMode::Physical);
+    EXPECT_EQ(m_pBar1->getMode(), gam::bar::Mode::Physical);
 }
 
-TEST_F(GamBusBankHostWindowTest, HighWordCommitSnapshotsThePageDirectoryBase)
+TEST_F(GamFunctionBankBarTest, HighWordCommitSnapshotsThePageDirectoryBase)
 {
     writeInstanceBlock(0x10000U, 0x3456000U);
     ASSERT_EQ(bindVirtual(0x10000U), GAM_SUCCESS);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowMode(), gam::mmio::HostWindowMode::Virtual);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x3456000U);
+    EXPECT_EQ(m_pBar1->getMode(), gam::bar::Mode::Virtual);
+    EXPECT_EQ(m_pBar1->getPageDirectoryBase(), 0x3456000U);
 
     // Rewriting the instance block does not change the committed page directory base until the next commit.
     writeInstanceBlock(0x10000U, 0x20000U);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x3456000U);
-    ASSERT_EQ(m_pRegisterFile->write(GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0U), GAM_SUCCESS);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x20000U);
+    EXPECT_EQ(m_pBar1->getPageDirectoryBase(), 0x3456000U);
+    ASSERT_EQ(m_pRegisterFile->write(GAM_REG_FUNC_BAR1_BIND_HI, 0U), GAM_SUCCESS);
+    EXPECT_EQ(m_pBar1->getPageDirectoryBase(), 0x20000U);
 
     m_pRegisterFile->reset();
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowMode(), gam::mmio::HostWindowMode::Physical);
+    EXPECT_EQ(m_pBar1->getMode(), gam::bar::Mode::Physical);
 }
 
-TEST_F(GamBusBankHostWindowTest, PageDirectoryAtTheLastDevicePageIsAcceptedAndOnePageLaterIsRejected)
+TEST_F(GamFunctionBankBarTest, PageDirectoryAtTheLastDevicePageIsAcceptedAndOnePageLaterIsRejected)
 {
     const std::uint64_t memSize = m_pPhysicalMemory->getDeviceMemorySize();
     writeInstanceBlock(0x10000U, memSize - kPageSize);
     ASSERT_EQ(bindVirtual(0x10000U), GAM_SUCCESS);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), memSize - kPageSize);
+    EXPECT_EQ(m_pBar1->getPageDirectoryBase(), memSize - kPageSize);
 
     writeInstanceBlock(0x20000U, memSize);
     EXPECT_EQ(bindVirtual(0x20000U), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), memSize - kPageSize);
+    EXPECT_EQ(m_pBar1->getPageDirectoryBase(), memSize - kPageSize);
 
     writeInstanceBlock(memSize - kPageSize, 0x30000U);
     ASSERT_EQ(bindVirtual(memSize - kPageSize), GAM_SUCCESS);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x30000U);
+    EXPECT_EQ(m_pBar1->getPageDirectoryBase(), 0x30000U);
     EXPECT_EQ(bindVirtual(memSize), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(m_pRegisterFile->getBusBank().getHostWindowPageDirectoryBase(), 0x30000U);
+    EXPECT_EQ(m_pBar1->getPageDirectoryBase(), 0x30000U);
 }
 
-// Public C ABI checks of the host window bind registers and of gamGpuReadMemory / gamGpuWriteMemory.
-class GamHostWindowTest : public ::testing::Test
+// Public C ABI checks of the BAR1 bind registers and of gamGpuReadBar / gamGpuWriteBar.
+class GamBarTest : public ::testing::Test
 {
 protected:
     void SetUp() override
@@ -203,10 +214,10 @@ protected:
         ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, physAddr, bytes.data(), bytes.size()), GAM_SUCCESS);
     }
 
-    // Read one byte through the host window at virtAddr into *pValue.
-    GAMresult readWindowByte(std::uint64_t virtAddr, std::uint8_t* pValue)
+    // Read one byte through the BAR1 at virtAddr into *pValue.
+    GAMresult readBarByte(std::uint64_t virtAddr, std::uint8_t* pValue)
     {
-        return gamGpuReadMemory(m_gpu, virtAddr, pValue, 1);
+        return gamGpuReadBar(m_gpu, GAM_BAR_1, virtAddr, pValue, 1);
     }
 
     // Read one 32-bit register.
@@ -222,30 +233,44 @@ protected:
     GamTestPageTableBuilder m_builder{0, &m_allocator};
 };
 
-TEST_F(GamHostWindowTest, BindRegistersResetToZeroAndTheWindowStartsInPhysicalMode)
+TEST_F(GamBarTest, BindRegistersResetToZeroAndPhysicalModeOpensDeviceMemory)
 {
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_LO), 0U);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_HI), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_LO), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_HI), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR2_BIND_LO), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR2_BIND_HI), 0U);
 
+    std::uint8_t pattern = 0xA5U;
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, 0, &pattern, 1), GAM_SUCCESS);
     std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, 0, &value, 1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(value, kSentinelByte);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, 0, &value, 1), GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, 0, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, pattern);
+
+    std::uint64_t bar1Size = 0;
+    ASSERT_EQ(gamGpuGetAttribute(&bar1Size, GAM_GPU_ATTRIBUTE_BAR1_SIZE, m_gpu), GAM_SUCCESS);
+    EXPECT_EQ(bar1Size, gam::util::settings::kDefaultBar1Size);
+    value = kSentinelByte;
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, bar1Size, &value, 1), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamHostWindowTest, BindLowWordReadsBackVisibleFieldsAndIgnoresPendingAndReservedBits)
+TEST_F(GamBarTest, BindLowWordReadsBackVisibleFieldsAndIgnoresPendingAndReservedBits)
 {
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_LO, 0xFFFFFFFFU), GAM_SUCCESS);
-    const std::uint32_t bindLo = readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_LO);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_LO, 0xFFFFFFFFU), GAM_SUCCESS);
+    const std::uint32_t bindLo = readRegister(GAM_REG_FUNC_BAR1_BIND_LO);
     EXPECT_EQ(bindLo, kBindLoVisibleMask);
-    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_PENDING, bindLo), 0U);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_HI), 0U);
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_FUNC_BAR_BIND_LO_PENDING, bindLo), 0U);
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_FUNC_BAR_BIND_LO_OUTSTANDING, bindLo), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_HI), 0U);
 
+    // Only the low word was written, so the BAR is still in reset physical mode.
+    std::uint8_t pattern = 0x5AU;
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, 0, &pattern, 1), GAM_SUCCESS);
     std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(0, &value), GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(readBarByte(0, &value), GAM_SUCCESS);
+    EXPECT_EQ(value, pattern);
 }
 
-TEST_F(GamHostWindowTest, BindLowWordAloneDoesNotCommitAndTheHighWordCommits)
+TEST_F(GamBarTest, BindLowWordAloneDoesNotCommitAndTheHighWordCommits)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -254,26 +279,24 @@ TEST_F(GamHostWindowTest, BindLowWordAloneDoesNotCommitAndTheHighWordCommits)
     ASSERT_EQ(m_builder.mapPage(root, kTestVirtAddr, dataPage), GAM_SUCCESS);
     fillPhysicalPage(dataPage, 1);
 
-    const std::uint32_t bindLo =
-        GamTestInstanceBlock::makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL,
-                                         GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY,
-                                         instBlock);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_LO, bindLo), GAM_SUCCESS);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_LO), bindLo);
+    const std::uint32_t bindLo = GamTestInstanceBlock::makeBindLo(
+        GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY, instBlock);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_LO, bindLo), GAM_SUCCESS);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_LO), bindLo);
 
+    // The high word has not committed, so the BAR is still in physical mode and does not use the page tables.
     std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(value, kSentinelByte);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    EXPECT_EQ(value, 0U);
 
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, GamTestInstanceBlock::makeBindHi(instBlock)),
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_HI, GamTestInstanceBlock::makeBindHi(instBlock)),
               GAM_SUCCESS);
-    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_PENDING, readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_LO)),
-              0U);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr + 5U, &value), GAM_SUCCESS);
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_FUNC_BAR_BIND_LO_PENDING, readRegister(GAM_REG_FUNC_BAR1_BIND_LO)), 0U);
+    ASSERT_EQ(readBarByte(kTestVirtAddr + 5U, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 5));
 }
 
-TEST_F(GamHostWindowTest, WindowWriteLandsAtTheTranslatedPhysicalAddress)
+TEST_F(GamBarTest, WindowWriteLandsAtTheTranslatedPhysicalAddress)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -283,18 +306,18 @@ TEST_F(GamHostWindowTest, WindowWriteLandsAtTheTranslatedPhysicalAddress)
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
     const std::uint8_t written[5] = {1, 2, 3, 4, 5};
-    ASSERT_EQ(gamGpuWriteMemory(m_gpu, kTestVirtAddr + 0x123U, written, sizeof(written)), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x123U, written, sizeof(written)), GAM_SUCCESS);
 
     std::uint8_t physical[5] = {};
     ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, dataPage + 0x123U, physical, sizeof(physical)), GAM_SUCCESS);
     EXPECT_EQ(std::memcmp(physical, written, sizeof(written)), 0);
 
     std::uint8_t virtualRead[5] = {};
-    ASSERT_EQ(gamGpuReadMemory(m_gpu, kTestVirtAddr + 0x123U, virtualRead, sizeof(virtualRead)), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x123U, virtualRead, sizeof(virtualRead)), GAM_SUCCESS);
     EXPECT_EQ(std::memcmp(virtualRead, written, sizeof(written)), 0);
 }
 
-TEST_F(GamHostWindowTest, PhysicalCommitDoesNotCheckTheInstanceBlockAndStopsWindowAccess)
+TEST_F(GamBarTest, PhysicalCommitDoesNotCheckTheInstanceBlockAndOpensTargetAperture)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -303,22 +326,24 @@ TEST_F(GamHostWindowTest, PhysicalCommitDoesNotCheckTheInstanceBlockAndStopsWind
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
     std::uint8_t value = kSentinelByte;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
 
-    // APERTURE and PTR are stored but not checked in a physical-mode commit, even when they name no device memory.
-    const std::uint32_t bindLo =
-        GamTestInstanceBlock::makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_PHYSICAL, 3U, kTestDeviceMemorySize);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_LO, bindLo), GAM_SUCCESS);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0xFFFFFFFFU), GAM_SUCCESS);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_LO), bindLo);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_HI), 0xFFFFFFFFU);
+    // TARGET and PTR are stored; only TARGET is used after a physical-mode commit. PTR is not checked.
+    const std::uint32_t bindLo = GamTestInstanceBlock::makeBindLo(
+        GAM_REG_FUNC_BAR_BIND_LO_MODE_PHYSICAL, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY, kTestDeviceMemorySize);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_LO, bindLo), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_HI, 0xFFFFFFFFU), GAM_SUCCESS);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_LO), bindLo);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_HI), 0xFFFFFFFFU);
 
+    std::uint8_t pattern = 0x3CU;
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, 0x200U, &pattern, 1), GAM_SUCCESS);
     value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(value, kSentinelByte);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, 0x200U, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, pattern);
 }
 
-TEST_F(GamHostWindowTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommittedBinding)
+TEST_F(GamBarTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommittedBinding)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -330,19 +355,19 @@ TEST_F(GamHostWindowTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommi
 
     const std::uint64_t badInstBlock                    = allocatePage();
     const auto          expectCommittedBindingUnchanged = [&](const char* pCase) {
-        EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_HI), GamTestInstanceBlock::makeBindHi(instBlock)) << pCase;
+        EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_HI), GamTestInstanceBlock::makeBindHi(instBlock)) << pCase;
         std::uint8_t value = kSentinelByte;
-        ASSERT_EQ(readWindowByte(kTestVirtAddr + 9U, &value), GAM_SUCCESS) << pCase;
+        ASSERT_EQ(readBarByte(kTestVirtAddr + 9U, &value), GAM_SUCCESS) << pCase;
         EXPECT_EQ(value, getPatternByte(7, 9)) << pCase;
     };
 
     // The bind low word names an aperture other than device memory.
-    ASSERT_EQ(gamGpuWriteRegister(
-                  m_gpu,
-                  GAM_REG_BUS_HOST_WINDOW_BIND_LO,
-                  GamTestInstanceBlock::makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL, 2U, instBlock)),
-              GAM_SUCCESS);
-    EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0U), GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(
+        gamGpuWriteRegister(m_gpu,
+                            GAM_REG_FUNC_BAR1_BIND_LO,
+                            GamTestInstanceBlock::makeBindLo(GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL, 2U, instBlock)),
+        GAM_SUCCESS);
+    EXPECT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_HI, 0U), GAM_ERROR_INVALID_VALUE);
     expectCommittedBindingUnchanged("bind aperture");
 
     // The instance block names the invalid page-directory aperture (unbind).
@@ -392,25 +417,26 @@ TEST_F(GamHostWindowTest, FailedVirtualCommitReturnsInvalidValueAndKeepsTheCommi
     expectCommittedBindingUnchanged("instance block high word");
 
     // The staged low word keeps the value of the failed request.
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_LO),
-              GamTestInstanceBlock::makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL,
-                                               GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY,
-                                               instBlock));
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_LO),
+              GamTestInstanceBlock::makeBindLo(
+                  GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY, instBlock));
 }
 
-TEST_F(GamHostWindowTest, FailedVirtualCommitFromPhysicalModeLeavesTheWindowPhysical)
+TEST_F(GamBarTest, FailedVirtualCommitFromPhysicalModeLeavesPhysicalAccess)
 {
     const std::uint64_t badInstBlock = allocatePage();
     ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, badInstBlock, kTestDeviceMemorySize), GAM_SUCCESS);
     EXPECT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, badInstBlock), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_HI), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_HI), 0U);
 
+    std::uint8_t pattern = 0x44U;
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, 0, &pattern, 1), GAM_SUCCESS);
     std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(0, &value), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(value, kSentinelByte);
+    ASSERT_EQ(readBarByte(0, &value), GAM_SUCCESS);
+    EXPECT_EQ(value, pattern);
 }
 
-TEST_F(GamHostWindowTest, InstanceBlockChangesTakeEffectOnlyAtTheNextCommit)
+TEST_F(GamBarTest, InstanceBlockChangesTakeEffectOnlyAtTheNextCommit)
 {
     std::uint64_t firstRoot = 0;
     std::uint64_t instBlock = 0;
@@ -427,15 +453,15 @@ TEST_F(GamHostWindowTest, InstanceBlockChangesTakeEffectOnlyAtTheNextCommit)
 
     ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, instBlock, secondRoot), GAM_SUCCESS);
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr + 3U, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr + 3U, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 3));
 
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr + 3U, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr + 3U, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(2, 3));
 }
 
-TEST_F(GamHostWindowTest, PageTableChangesAreNotSeenUntilInvalidate)
+TEST_F(GamBarTest, PageTableChangesAreNotSeenUntilInvalidate)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -448,13 +474,13 @@ TEST_F(GamHostWindowTest, PageTableChangesAreNotSeenUntilInvalidate)
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(3, 0));
 
     std::uint64_t pteAddr = 0;
     ASSERT_EQ(m_builder.getEntryPhysAddr(root, kTestVirtAddr, 3, &pteAddr), GAM_SUCCESS);
     ASSERT_EQ(m_builder.writeEntry(pteAddr, GamTestPageTableBuilder::makeEntry(secondPage)), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(3, 0));
 
     ASSERT_EQ(gamGpuWriteRegister(
@@ -471,21 +497,21 @@ TEST_F(GamHostWindowTest, PageTableChangesAreNotSeenUntilInvalidate)
     const std::uint32_t trigger = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_TRIGGER, 0U, 1U);
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, trigger), GAM_SUCCESS);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE) & GAM_FIELD_MASK(GAM_REG_MMU_INVALIDATE_TRIGGER), 0U);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(4, 0));
 
     ASSERT_EQ(m_builder.writeEntry(pteAddr, 0U), GAM_SUCCESS);
     value = kSentinelByte;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(4, 0));
 
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, trigger), GAM_SUCCESS);
     value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(readBarByte(kTestVirtAddr, &value), GAM_ERROR_NOT_MAPPED);
     EXPECT_EQ(value, kSentinelByte);
 }
 
-TEST_F(GamHostWindowTest, ClearValidBitAtAnyLevelReturnsNotMapped)
+TEST_F(GamBarTest, ClearValidBitAtAnyLevelReturnsNotMapped)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -517,16 +543,17 @@ TEST_F(GamHostWindowTest, ClearValidBitAtAnyLevelReturnsNotMapped)
         ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, invalidateAllVa), GAM_SUCCESS);
 
         std::uint8_t value = kSentinelByte;
-        EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_NOT_MAPPED) << "level=" << level;
-        EXPECT_EQ(gamGpuWriteMemory(m_gpu, kTestVirtAddr, &value, 1), GAM_ERROR_NOT_MAPPED) << "level=" << level;
+        EXPECT_EQ(readBarByte(kTestVirtAddr, &value), GAM_ERROR_NOT_MAPPED) << "level=" << level;
+        EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 1), GAM_ERROR_NOT_MAPPED)
+            << "level=" << level;
         EXPECT_EQ(value, kSentinelByte) << "level=" << level;
 
         ASSERT_EQ(m_builder.writeEntry(entryAddr, entry), GAM_SUCCESS);
-        EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS) << "level=" << level;
+        EXPECT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS) << "level=" << level;
     }
 }
 
-TEST_F(GamHostWindowTest, TableEntryOutsideDeviceMemoryReturnsNotMapped)
+TEST_F(GamBarTest, TableEntryOutsideDeviceMemoryReturnsNotMapped)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -539,11 +566,11 @@ TEST_F(GamHostWindowTest, TableEntryOutsideDeviceMemoryReturnsNotMapped)
     ASSERT_EQ(m_builder.writeEntry(pdeAddr, gam::gmmu::makePageDirectoryEntry(kTestDeviceMemorySize)), GAM_SUCCESS);
 
     std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(readBarByte(kTestVirtAddr, &value), GAM_ERROR_NOT_MAPPED);
     EXPECT_EQ(value, kSentinelByte);
 }
 
-TEST_F(GamHostWindowTest, RebindToAnotherInstanceBlockUsesItsPageDirectory)
+TEST_F(GamBarTest, RebindToAnotherInstanceBlockUsesItsPageDirectory)
 {
     std::uint64_t firstRoot      = 0;
     std::uint64_t firstInstBlock = 0;
@@ -560,48 +587,54 @@ TEST_F(GamHostWindowTest, RebindToAnotherInstanceBlockUsesItsPageDirectory)
 
     std::uint8_t value = 0;
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, firstInstBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr + 11U, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr + 11U, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(5, 11));
 
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, secondInstBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr + 11U, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr + 11U, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(6, 11));
 
     // A virtual address mapped only in the first address space does not translate while the second is bound.
     ASSERT_EQ(m_builder.mapPage(firstRoot, kTestVirtAddr + kPageSize, firstPage), GAM_SUCCESS);
-    EXPECT_EQ(readWindowByte(kTestVirtAddr + kPageSize, &value), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(readBarByte(kTestVirtAddr + kPageSize, &value), GAM_ERROR_NOT_MAPPED);
 
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, firstInstBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr + kPageSize + 11U, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr + kPageSize + 11U, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(5, 11));
 }
 
-TEST_F(GamHostWindowTest, ResetReturnsTheWindowToPhysicalMode)
+TEST_F(GamBarTest, ResetReturnsTheBarToPhysicalMode)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
     createAddressSpace(&root, &instBlock);
     const std::uint64_t dataPage = allocatePage();
     ASSERT_EQ(m_builder.mapPage(root, kTestVirtAddr, dataPage), GAM_SUCCESS);
+    fillPhysicalPage(dataPage, 9);
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
+    std::uint8_t value = kSentinelByte;
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    EXPECT_EQ(value, getPatternByte(9, 0));
 
     ASSERT_EQ(gamGpuReset(m_gpu), GAM_SUCCESS);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_LO), 0U);
-    EXPECT_EQ(readRegister(GAM_REG_BUS_HOST_WINDOW_BIND_HI), 0U);
-    std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(value, kSentinelByte);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_LO), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_HI), 0U);
 
-    // Reset also clears device memory, so the tables are rebuilt before the window is bound again.
+    // Physical mode after reset reads device memory at the BAR offset. Reset cleared device memory.
+    value = kSentinelByte;
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    EXPECT_EQ(value, 0U);
+
+    // Reset also clears device memory, so the tables are rebuilt before the BAR is bound again.
     m_allocator.reset();
     createAddressSpace(&root, &instBlock);
     ASSERT_EQ(m_builder.mapPage(root, kTestVirtAddr, allocatePage()), GAM_SUCCESS);
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, 0U);
 }
 
-TEST_F(GamHostWindowTest, CrossPageRoundTripUsesEachPageTranslation)
+TEST_F(GamBarTest, CrossPageRoundTripUsesEachPageTranslation)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -628,10 +661,10 @@ TEST_F(GamHostWindowTest, CrossPageRoundTripUsesEachPageTranslation)
     {
         written[i] = getPatternByte(9, i);
     }
-    ASSERT_EQ(gamGpuWriteMemory(m_gpu, start, written.data(), size), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, start, written.data(), size), GAM_SUCCESS);
 
     std::vector<std::uint8_t> read(size, 0);
-    ASSERT_EQ(gamGpuReadMemory(m_gpu, start, read.data(), size), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, start, read.data(), size), GAM_SUCCESS);
     EXPECT_EQ(read, written);
 
     // The first byte of the second virtual page lands at the start of its own physical page.
@@ -641,7 +674,7 @@ TEST_F(GamHostWindowTest, CrossPageRoundTripUsesEachPageTranslation)
     EXPECT_EQ(physical, written[secondPageIndex]);
 }
 
-TEST_F(GamHostWindowTest, PartialMissLeavesDestinationAndDeviceMemoryUnchanged)
+TEST_F(GamBarTest, PartialMissLeavesDestinationAndDeviceMemoryUnchanged)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -656,9 +689,9 @@ TEST_F(GamHostWindowTest, PartialMissLeavesDestinationAndDeviceMemoryUnchanged)
 
     const std::size_t         size = static_cast<std::size_t>(3U * kPageSize) - 0x200U;
     std::vector<std::uint8_t> buffer(size, kSentinelByte);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kTestVirtAddr + 0x100U, buffer.data(), size), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x100U, buffer.data(), size), GAM_ERROR_NOT_MAPPED);
     EXPECT_EQ(buffer, std::vector<std::uint8_t>(size, kSentinelByte));
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, kTestVirtAddr + 0x100U, buffer.data(), size), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x100U, buffer.data(), size), GAM_ERROR_NOT_MAPPED);
 
     std::uint8_t physical = 0;
     ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, firstPage + 0x100U, &physical, 1), GAM_SUCCESS);
@@ -667,7 +700,7 @@ TEST_F(GamHostWindowTest, PartialMissLeavesDestinationAndDeviceMemoryUnchanged)
     EXPECT_EQ(physical, getPatternByte(11, 0));
 }
 
-TEST_F(GamHostWindowTest, LeafPageOutsideDeviceMemoryLeavesDestinationAndDeviceMemoryUnchanged)
+TEST_F(GamBarTest, LeafPageOutsideDeviceMemoryLeavesDestinationAndDeviceMemoryUnchanged)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -682,77 +715,83 @@ TEST_F(GamHostWindowTest, LeafPageOutsideDeviceMemoryLeavesDestinationAndDeviceM
 
     std::uint8_t buffer[16];
     std::memset(buffer, kSentinelByte, sizeof(buffer));
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kTestVirtAddr + kPageSize - 8U, buffer, sizeof(buffer)), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kTestVirtAddr + kPageSize - 8U, buffer, sizeof(buffer)),
+              GAM_ERROR_NOT_MAPPED);
     for (std::uint8_t byte : buffer)
     {
         EXPECT_EQ(byte, kSentinelByte);
     }
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, kTestVirtAddr + kPageSize - 8U, buffer, sizeof(buffer)), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + kPageSize - 8U, buffer, sizeof(buffer)),
+              GAM_ERROR_NOT_MAPPED);
     std::uint8_t physical = 0;
     ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, firstPage + kPageSize - 8U, &physical, 1), GAM_SUCCESS);
     EXPECT_EQ(physical, getPatternByte(12, kPageSize - 8U));
 
     // The last page of device memory is a valid leaf.
     const std::uint8_t lastByte = 0xA5U;
-    ASSERT_EQ(gamGpuWriteMemory(m_gpu, kTestVirtAddr + (3U * kPageSize) - 1U, &lastByte, 1), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + (3U * kPageSize) - 1U, &lastByte, 1), GAM_SUCCESS);
     ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, kTestDeviceMemorySize - 1U, &physical, 1), GAM_SUCCESS);
     EXPECT_EQ(physical, lastByte);
 }
 
-TEST_F(GamHostWindowTest, ZeroSizeSucceedsWithoutTranslatingOnlyInVirtualMode)
+TEST_F(GamBarTest, ZeroSizeSucceedsWithoutAccessingWhenOffsetIsInBar)
 {
     std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kTestVirtAddr, &value, 0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, kTestVirtAddr, &value, 0), GAM_ERROR_INVALID_VALUE);
+    // Physical mode at reset still accepts a zero-size access inside the BAR.
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size, &value, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size + 1U, &value, 0), GAM_ERROR_INVALID_VALUE);
 
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
     createAddressSpace(&root, &instBlock);
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
-    // Nothing is mapped, so a zero-size access succeeds only because it does not walk.
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kTestVirtAddr, &value, 0), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, kTestVirtAddr, &value, 0), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kVirtualLimit - 1U, &value, 0), GAM_SUCCESS);
+    // Nothing is mapped, so a zero-size virtual access succeeds only because it does not walk.
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size - 1U, &value, 0), GAM_SUCCESS);
     EXPECT_EQ(value, kSentinelByte);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kVirtualLimit, &value, 0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, kVirtualLimit, &value, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size, &value, 0), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size + 1U, &value, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kDefaultBar1Size + 1U, &value, 0), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamHostWindowTest, NullPointerIsRejectedRegardlessOfSizeAndMode)
+TEST_F(GamBarTest, NullPointerIsRejectedRegardlessOfSizeAndMode)
 {
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, 0, nullptr, 8), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, 0, nullptr, 8), GAM_ERROR_INVALID_VALUE);
 
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
     createAddressSpace(&root, &instBlock);
     ASSERT_EQ(m_builder.mapPage(root, 0, allocatePage()), GAM_SUCCESS);
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, 0, nullptr, 8), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, 0, nullptr, 8), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, 0, nullptr, 8), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, 0, nullptr, 0), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, 0, nullptr, 8), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamHostWindowTest, VirtualRangeBeyondFortyEightBitsIsRejected)
+TEST_F(GamBarTest, OffsetBeyondBarSizeIsRejected)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
     createAddressSpace(&root, &instBlock);
-    ASSERT_EQ(m_builder.mapPage(root, kVirtualLimit - kPageSize, allocatePage()), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.mapPage(root, kDefaultBar1Size - kPageSize, allocatePage()), GAM_SUCCESS);
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
     std::uint8_t buffer[2] = {kSentinelByte, kSentinelByte};
-    ASSERT_EQ(gamGpuReadMemory(m_gpu, kVirtualLimit - 1U, buffer, 1), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kVirtualLimit - 1U, buffer, 2), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, kVirtualLimit - 1U, buffer, 2), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, kVirtualLimit, buffer, 1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuReadMemory(m_gpu, UINT64_MAX, buffer, 1), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gamGpuWriteMemory(m_gpu, UINT64_MAX, buffer, 1), GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size - 1U, buffer, 1), GAM_SUCCESS);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size - 1U, buffer, 2), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kDefaultBar1Size - 1U, buffer, 2), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kDefaultBar1Size, buffer, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, UINT64_MAX, buffer, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, UINT64_MAX, buffer, 1), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamHostWindowTest, BindingIsPerGpu)
+TEST_F(GamBarTest, BindingIsPerGpu)
 {
     GAMgpu other = 0;
     ASSERT_EQ(gamGpuCreate(&other, 0), GAM_SUCCESS);
@@ -764,27 +803,31 @@ TEST_F(GamHostWindowTest, BindingIsPerGpu)
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
     std::uint8_t value = 0;
-    EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuReadMemory(other, kTestVirtAddr, &value, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    // The other GPU is still in physical mode, so the same offset is a device-memory physical address, not the
+    // first GPU's virtual mapping.
+    std::uint8_t otherValue = 0xFFU;
+    ASSERT_EQ(gamGpuReadBar(other, GAM_BAR_1, kTestVirtAddr, &otherValue, 1), GAM_SUCCESS);
+    EXPECT_EQ(otherValue, 0U);
     std::uint32_t otherBindLo = kSentinelValue;
-    ASSERT_EQ(gamGpuReadRegister(other, GAM_REG_BUS_HOST_WINDOW_BIND_LO, &otherBindLo), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuReadRegister(other, GAM_REG_FUNC_BAR1_BIND_LO, &otherBindLo), GAM_SUCCESS);
     EXPECT_EQ(otherBindLo, 0U);
 }
 
-TEST_F(GamHostWindowTest, InvalidHandleAndDeinitAreRejected)
+TEST_F(GamBarTest, InvalidHandleAndDeinitAreRejected)
 {
     std::uint8_t value = kSentinelByte;
-    EXPECT_EQ(gamGpuReadMemory(0, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
-    EXPECT_EQ(gamGpuWriteMemory(0, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuReadBar(0, GAM_BAR_1, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuWriteBar(0, GAM_BAR_1, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
 
     const GAMgpu destroyed = m_gpu;
     ASSERT_EQ(gamGpuDestroy(destroyed), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuReadMemory(destroyed, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
-    EXPECT_EQ(gamGpuWriteMemory(destroyed, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuReadBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
+    EXPECT_EQ(gamGpuWriteBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
 
     ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
-    EXPECT_EQ(gamGpuReadMemory(destroyed, 0, &value, 1), GAM_ERROR_DEINITIALIZED);
-    EXPECT_EQ(gamGpuWriteMemory(destroyed, 0, &value, 1), GAM_ERROR_DEINITIALIZED);
+    EXPECT_EQ(gamGpuReadBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_DEINITIALIZED);
+    EXPECT_EQ(gamGpuWriteBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_DEINITIALIZED);
     EXPECT_EQ(value, kSentinelByte);
 }
 
@@ -794,7 +837,7 @@ TEST(GamHostWindowInitTest, NotInitializedReturnsErrorAndDoesNotWriteDestination
     EXPECT_EXIT(
         {
             std::uint8_t value = kSentinelByte;
-            if (gamGpuReadMemory(1, 0, &value, 1) != GAM_ERROR_NOT_INITIALIZED)
+            if (gamGpuReadBar(1, GAM_BAR_1, 0, &value, 1) != GAM_ERROR_NOT_INITIALIZED)
             {
                 std::_Exit(2);
             }
@@ -802,7 +845,7 @@ TEST(GamHostWindowInitTest, NotInitializedReturnsErrorAndDoesNotWriteDestination
             {
                 std::_Exit(3);
             }
-            if (gamGpuWriteMemory(1, 0, &value, 1) != GAM_ERROR_NOT_INITIALIZED)
+            if (gamGpuWriteBar(1, GAM_BAR_1, 0, &value, 1) != GAM_ERROR_NOT_INITIALIZED)
             {
                 std::_Exit(4);
             }
@@ -810,4 +853,63 @@ TEST(GamHostWindowInitTest, NotInitializedReturnsErrorAndDoesNotWriteDestination
         },
         ::testing::ExitedWithCode(0),
         "");
+}
+
+TEST_F(GamBarTest, UnknownBarNumberIsRejected)
+{
+    std::uint8_t value = kSentinelByte;
+    EXPECT_EQ(gamGpuReadBar(m_gpu, static_cast<GAMbar>(0), 0, &value, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, static_cast<GAMbar>(3), 0, &value, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(value, kSentinelByte);
+}
+
+TEST_F(GamBarTest, Bar1AndBar2BindingsAreIsolated)
+{
+    std::uint64_t root1 = 0;
+    std::uint64_t inst1 = 0;
+    std::uint64_t root2 = 0;
+    std::uint64_t inst2 = 0;
+    createAddressSpace(&root1, &inst1);
+    createAddressSpace(&root2, &inst2);
+    const std::uint64_t page1 = allocatePage();
+    const std::uint64_t page2 = allocatePage();
+    ASSERT_EQ(m_builder.mapPage(root1, kTestVirtAddr, page1), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.mapPage(root2, kTestVirtAddr, page2), GAM_SUCCESS);
+    fillPhysicalPage(page1, 11);
+    fillPhysicalPage(page2, 22);
+
+    ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, GAM_BAR_1, inst1), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, GAM_BAR_2, inst2), GAM_SUCCESS);
+
+    std::uint8_t value = 0;
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, getPatternByte(11, 0));
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_2, kTestVirtAddr, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, getPatternByte(22, 0));
+
+    ASSERT_EQ(GamTestInstanceBlock::bindPhysical(m_gpu, GAM_BAR_1), GAM_SUCCESS);
+    std::uint8_t pattern = 0x71U;
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, 0x40U, &pattern, 1), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, 0x40U, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, pattern);
+    // BAR2 stays virtual and still serves its own mapping.
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_2, kTestVirtAddr, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, getPatternByte(22, 0));
+}
+
+TEST_F(GamBarTest, Bar2HighWordKeepsOnlyTwentyBits)
+{
+    const std::uint32_t bindLo = GamTestInstanceBlock::makeBindLo(
+        GAM_REG_FUNC_BAR_BIND_LO_MODE_PHYSICAL, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY, 0U);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR2_BIND_LO, bindLo), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR2_BIND_HI, 0xFFFFFFFFU), GAM_SUCCESS);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR2_BIND_HI), GAM_FIELD_MASK(GAM_REG_FUNC_BAR2_BIND_HI_PTR));
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_FUNC_BAR_BIND_LO_PENDING, readRegister(GAM_REG_FUNC_BAR2_BIND_LO)), 0U);
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_FUNC_BAR_BIND_LO_OUTSTANDING, readRegister(GAM_REG_FUNC_BAR2_BIND_LO)), 0U);
+
+    std::uint8_t pattern = 0x9EU;
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, 0x80U, &pattern, 1), GAM_SUCCESS);
+    std::uint8_t value = kSentinelByte;
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_2, 0x80U, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, pattern);
 }

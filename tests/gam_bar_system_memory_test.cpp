@@ -35,7 +35,7 @@ constexpr std::uint64_t kBusInst                   = 0x0000000040000000ULL;
 
 } // namespace
 
-class GamHostWindowSystemMemoryTest : public ::testing::Test
+class GamBarSystemMemoryTest : public ::testing::Test
 {
 protected:
     void SetUp() override
@@ -78,27 +78,27 @@ protected:
     std::vector<std::uint8_t> m_instBytes;
 };
 
-TEST_F(GamHostWindowSystemMemoryTest, BindsInstanceBlockInSystemMemory)
+TEST_F(GamBarSystemMemoryTest, BindsInstanceBlockInSystemMemory)
 {
     writeHostInstanceBlock(m_root, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY);
-    ASSERT_EQ(gamGpuWriteRegister(
-                  m_gpu,
-                  GAM_REG_BUS_HOST_WINDOW_BIND_LO,
-                  GamTestInstanceBlock::makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL,
-                                                   GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_SYSTEM_MEMORY_COHERENT,
-                                                   kBusInst)),
-              GAM_SUCCESS);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, GamTestInstanceBlock::makeBindHi(kBusInst)),
+    ASSERT_EQ(
+        gamGpuWriteRegister(m_gpu,
+                            GAM_REG_FUNC_BAR1_BIND_LO,
+                            GamTestInstanceBlock::makeBindLo(GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL,
+                                                             GAM_REG_FUNC_BAR_BIND_LO_TARGET_SYSTEM_MEMORY_COHERENT,
+                                                             kBusInst)),
+        GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_HI, GamTestInstanceBlock::makeBindHi(kBusInst)),
               GAM_SUCCESS);
 
     std::uint32_t value = 0xA5A5A5A5U;
     ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, m_leaf, &value, sizeof(value)), GAM_SUCCESS);
     std::uint32_t read = 0;
-    ASSERT_EQ(gamGpuReadMemory(m_gpu, 0x1000, &read, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, 0x1000, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, value);
 }
 
-TEST_F(GamHostWindowSystemMemoryTest, BindsPageDirectoryInSystemMemory)
+TEST_F(GamBarSystemMemoryTest, BindsPageDirectoryInSystemMemory)
 {
     constexpr std::uint64_t   kBusTables = 0x0000000050000000ULL;
     std::vector<std::uint8_t> tableBytes(4096U * 5U, 0);
@@ -125,17 +125,17 @@ TEST_F(GamHostWindowSystemMemoryTest, BindsPageDirectoryInSystemMemory)
     std::memcpy(tableBytes.data() + static_cast<std::size_t>(leafBus - kBusTables), &payload, sizeof(payload));
 
     writeHostInstanceBlock(kBusTables, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_SYSTEM_MEMORY_COHERENT);
-    ASSERT_EQ(gamGpuWriteRegister(
-                  m_gpu,
-                  GAM_REG_BUS_HOST_WINDOW_BIND_LO,
-                  GamTestInstanceBlock::makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL,
-                                                   GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_SYSTEM_MEMORY_COHERENT,
-                                                   kBusInst)),
-              GAM_SUCCESS);
-    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, GamTestInstanceBlock::makeBindHi(kBusInst)),
+    ASSERT_EQ(
+        gamGpuWriteRegister(m_gpu,
+                            GAM_REG_FUNC_BAR1_BIND_LO,
+                            GamTestInstanceBlock::makeBindLo(GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL,
+                                                             GAM_REG_FUNC_BAR_BIND_LO_TARGET_SYSTEM_MEMORY_COHERENT,
+                                                             kBusInst)),
+        GAM_SUCCESS);
+    ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_FUNC_BAR1_BIND_HI, GamTestInstanceBlock::makeBindHi(kBusInst)),
               GAM_SUCCESS);
 
     std::uint32_t read = 0;
-    ASSERT_EQ(gamGpuReadMemory(m_gpu, virtAddr, &read, sizeof(read)), GAM_SUCCESS);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, virtAddr, &read, sizeof(read)), GAM_SUCCESS);
     EXPECT_EQ(read, payload);
 }

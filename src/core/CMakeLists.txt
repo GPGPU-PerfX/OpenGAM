@@ -30,4 +30,4 @@ target_compile_options(core PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )
 
-target_link_libraries(core PUBLIC settings memory gpc gmmu cp mmio)
+target_link_libraries(core PUBLIC settings memory gpc gmmu cp bar mmio)

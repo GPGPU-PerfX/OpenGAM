@@ -224,7 +224,9 @@ GAMresult GlobalManager::gpuCreate(GAMgpu* pGpu)
                                   m_settings.gpcCount,
                                   m_settings.tpcCountPerGpc,
                                   m_settings.smCountPerTpc,
-                                  m_settings.deviceMemorySize);
+                                  m_settings.deviceMemorySize,
+                                  m_settings.bar1Size,
+                                  m_settings.bar2Size);
     if (result != GAM_SUCCESS)
     {
         pthread_mutex_unlock(&m_mutex);

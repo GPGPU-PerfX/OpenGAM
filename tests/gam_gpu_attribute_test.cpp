@@ -5,6 +5,8 @@
 
 #include <opengam.h>
 
+#include "gam_settings.h"
+
 #include <cstdint>
 #include <cstdlib>
 
@@ -43,6 +45,10 @@ TEST_F(GamGpuAttributeTest, DeviceMemorySizeMatchesSettings)
     std::uint64_t value = kSentinel;
     ASSERT_EQ(gamGpuGetAttribute(&value, GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE, m_gpu), GAM_SUCCESS);
     EXPECT_EQ(value, kTestDeviceMemorySize);
+    ASSERT_EQ(gamGpuGetAttribute(&value, GAM_GPU_ATTRIBUTE_BAR1_SIZE, m_gpu), GAM_SUCCESS);
+    EXPECT_EQ(value, gam::util::settings::kDefaultBar1Size);
+    ASSERT_EQ(gamGpuGetAttribute(&value, GAM_GPU_ATTRIBUTE_BAR2_SIZE, m_gpu), GAM_SUCCESS);
+    EXPECT_EQ(value, gam::util::settings::kDefaultBar2Size);
 }
 
 TEST_F(GamGpuAttributeTest, NullValueAndUnknownAttributeDoNotWriteValue)

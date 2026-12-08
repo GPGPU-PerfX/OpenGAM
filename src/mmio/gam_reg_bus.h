@@ -30,12 +30,6 @@ inline constexpr std::uint32_t kBusBankBase = 0x00001000U;
 // Size in bytes of the BUS bank.
 inline constexpr std::uint32_t kBusBankSize = 0x00001000U;
 
-// Bank-relative offset of GAM_REG_BUS_HOST_WINDOW_BIND_LO.
-inline constexpr std::uint32_t kBusHostWindowBindLo = GAM_REG_BUS_HOST_WINDOW_BIND_LO - kBusBankBase;
-
-// Bank-relative offset of GAM_REG_BUS_HOST_WINDOW_BIND_HI.
-inline constexpr std::uint32_t kBusHostWindowBindHi = GAM_REG_BUS_HOST_WINDOW_BIND_HI - kBusBankBase;
-
 // Number of software scratch registers.
 inline constexpr std::uint32_t kBusSwScratchCount = GAM_REG_BUS_SW_SCRATCH__COUNT;
 
@@ -45,9 +39,6 @@ inline constexpr std::uint32_t kBusSwScratchFirst = GAM_REG_BUS_SW_SCRATCH(0) - 
 // Bank-relative offset of GAM_REG_BUS_SW_SCRATCH(kBusSwScratchCount - 1).
 inline constexpr std::uint32_t kBusSwScratchLast = GAM_REG_BUS_SW_SCRATCH(kBusSwScratchCount - 1U) - kBusBankBase;
 
-static_assert(GAM_REG_BUS_HOST_WINDOW_BIND_LO >= kBusBankBase,
-              "GAM_REG_BUS_HOST_WINDOW_BIND_LO must lie in the BUS bank");
-static_assert(kBusHostWindowBindHi < kBusSwScratchFirst, "host window bind registers must precede the scratch array");
 static_assert(GAM_REG_BUS_SW_SCRATCH(0) >= kBusBankBase, "GAM_REG_BUS_SW_SCRATCH must lie in the BUS bank");
 static_assert(kBusSwScratchLast < kBusBankSize, "GAM_REG_BUS_SW_SCRATCH must lie in the BUS bank");
 

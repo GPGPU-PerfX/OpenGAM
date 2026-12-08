@@ -34,7 +34,7 @@ constexpr int           kRegisterIterations        = 2048;
 constexpr int           kWindowThreadCount         = 4;
 constexpr int           kWindowIterations          = 1024;
 constexpr std::uint64_t kWindowPageSize            = 4096;
-constexpr std::uint64_t kWindowVirtAddr            = 0x0000004000000000ULL;
+constexpr std::uint64_t kWindowVirtAddr            = 0x0000000000040000ULL;
 
 bool isUniform(const std::uint8_t* pData, std::size_t size, std::uint8_t expected)
 {
@@ -266,7 +266,7 @@ TEST_F(GamDataPathConcurrencyTest, ScratchRegistersAndPhysicalMemoryInterleaveOn
     ASSERT_EQ(gamGpuDestroy(gpu), GAM_SUCCESS);
 }
 
-TEST_F(GamDataPathConcurrencyTest, HostWindowAccessesAndRebindsInterleaveOnOneGpu)
+TEST_F(GamDataPathConcurrencyTest, BarAccessesAndRebindsInterleaveOnOneGpu)
 {
     GAMgpu gpu = 0;
     ASSERT_EQ(gamGpuCreate(&gpu, 0), GAM_SUCCESS);
@@ -300,7 +300,7 @@ TEST_F(GamDataPathConcurrencyTest, HostWindowAccessesAndRebindsInterleaveOnOneGp
     std::vector<std::thread> workers;
     workers.reserve(static_cast<std::size_t>(kWindowThreadCount) + 2U);
 
-    // Each window thread owns one virtual page and checks that it always reads back its own last write.
+    // Each BAR thread owns one virtual page and checks that it always reads back its own last write.
     for (int t = 0; t < kWindowThreadCount; ++t)
     {
         workers.emplace_back([&, t]() {
@@ -311,8 +311,8 @@ TEST_F(GamDataPathConcurrencyTest, HostWindowAccessesAndRebindsInterleaveOnOneGp
                 std::uint8_t       written[512];
                 std::uint8_t       read[512] = {};
                 std::memset(written, pattern, sizeof(written));
-                if ((gamGpuWriteMemory(gpu, virtAddr + 100U, written, sizeof(written)) != GAM_SUCCESS) ||
-                    (gamGpuReadMemory(gpu, virtAddr + 100U, read, sizeof(read)) != GAM_SUCCESS) ||
+                if ((gamGpuWriteBar(gpu, GAM_BAR_1, virtAddr + 100U, written, sizeof(written)) != GAM_SUCCESS) ||
+                    (gamGpuReadBar(gpu, GAM_BAR_1, virtAddr + 100U, read, sizeof(read)) != GAM_SUCCESS) ||
                     (!isUniform(read, sizeof(read), pattern)))
                 {
                     failures.fetch_add(1);

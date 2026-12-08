@@ -37,7 +37,9 @@ GAMresult GpuRegistry::create(Gpu**         ppGpu,
                               int           gpcCount,
                               int           tpcCountPerGpc,
                               int           smCountPerTpc,
-                              std::uint64_t deviceMemorySize)
+                              std::uint64_t deviceMemorySize,
+                              std::uint64_t bar1Size,
+                              std::uint64_t bar2Size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -105,6 +107,14 @@ GAMresult GpuRegistry::create(Gpu**         ppGpu,
             }
 
             result = pGpu->createCmdProcessor();
+            if (result != GAM_SUCCESS)
+            {
+                delete pGpu;
+                GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+                return result;
+            }
+
+            result = pGpu->createBars(bar1Size, bar2Size);
             if (result != GAM_SUCCESS)
             {
                 delete pGpu;

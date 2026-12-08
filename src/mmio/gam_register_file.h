@@ -10,10 +10,10 @@
  * A `gam::mmio::RegisterFile` is the 32-bit register space of one GPU, `[0, kRegisterSpaceSize)`. It owns one object
  * per register bank and the fixed table `kBanks`, sorted by base offset. An access must be 4-byte aligned and lie in
  * the space. The register file finds the bank whose range holds the offset and passes the bank-relative offset to it.
- * The register file holds non-owning pointers to the GPU's device memory, GMMU, and command processor. The BUS bank
- * reads instance blocks from device memory when a host window binding is committed. The MMU bank invalidates the GMMU
- * TLB. The RUNLIST bank submits runlists and doorbells to the command processor. The GMMU and the command processor
- * must outlive the register file.
+ * The register file holds non-owning pointers to the GPU's PhysicalMemory, GMMU, command processor, and BAR1 / BAR2
+ * windows. The function-register bank commits BAR bindings into those BAR objects. The MMU bank invalidates the GMMU
+ * TLB. The RUNLIST bank submits runlists and doorbells to the command processor. The GMMU, the command processor, and
+ * the BAR windows must outlive the register file.
  * Each bank dispatches on that offset to a named register and has no flat backing store. An offset outside every bank,
  * or an offset in a bank that does not name a register, is rejected with `GAM_ERROR_INVALID_VALUE`. A failed access
  * does not write the read value and does not change any register. The register file and its banks take no locks; the
@@ -23,12 +23,15 @@
 #ifndef OPENGAM_MMIO_GAM_REGISTER_FILE_H
 #define OPENGAM_MMIO_GAM_REGISTER_FILE_H
 
+#include "gam_bar.h"
 #include "gam_bus_bank.h"
 #include "gam_chip_identification_bank.h"
 #include "gam_cmd_processor.h"
+#include "gam_function_bank.h"
 #include "gam_gmmu.h"
 #include "gam_mmu_bank.h"
 #include "gam_reg_bus.h"
+#include "gam_reg_func.h"
 #include "gam_reg_mc.h"
 #include "gam_reg_mmu.h"
 #include "gam_reg_runlist.h"
@@ -62,7 +65,10 @@ enum class BankId : std::uint32_t
     Mmu,
 
     // Runlist bank, gam::mmio::RunlistBank.
-    Runlist
+    Runlist,
+
+    // Function-register window bank, gam::mmio::FunctionBank.
+    Function
 };
 
 struct BankEntry
@@ -83,20 +89,24 @@ inline constexpr BankEntry kBanks[] = {
     {kBusBankBase, kBusBankSize, BankId::Bus},
     {kMmuBankBase, kMmuBankSize, BankId::Mmu},
     {kRunlistBankBase, kRunlistBankSize, BankId::Runlist},
+    {kFunctionBankBase, kFunctionBankSize, BankId::Function},
 };
 
 class RegisterFile
 {
 public:
     // Create a register file with every register at its reset value and write the object to *ppRegisterFile.
-    // pPhysicalMemory reads instance blocks read by the BUS bank and must outlive the register file.
+    // pPhysicalMemory is reserved for banks that read physical memory and must outlive the register file.
     // pGmmu is used by the MMU bank to invalidate the TLB and must outlive the register file.
     // pCmdProcessor receives runlist submits and doorbells from the RUNLIST bank and must outlive the register file.
+    // pBar1 and pBar2 receive bind commits from the function-register bank and must outlive the register file.
     static GAMresult create(RegisterFile**          ppRegisterFile,
                             const ChipIdentity&     chipIdentity,
                             memory::PhysicalMemory* pPhysicalMemory,
                             gmmu::Gmmu*             pGmmu,
-                            cp::CmdProcessor*       pCmdProcessor);
+                            cp::CmdProcessor*       pCmdProcessor,
+                            bar::Bar*               pBar1,
+                            bar::Bar*               pBar2);
 
     // Not copyable.
     RegisterFile(const RegisterFile&) = delete;
@@ -113,16 +123,18 @@ public:
     // Restore every register to its reset value.
     void reset();
 
-    // Return the host bus interface bank, which holds the committed host window state.
-    const BusBank& getBusBank() const;
+    // Return the function-register bank, which commits BAR1 and BAR2 bindings.
+    const FunctionBank& getFunctionBank() const;
 
 private:
-    // Construct a register file whose chip identification bank reports chipIdentity, whose BUS bank reads instance
-    // blocks through pPhysicalMemory, whose MMU bank invalidates pGmmu, and whose RUNLIST bank drives pCmdProcessor.
+    // Construct a register file whose chip identification bank reports chipIdentity, whose function-register bank
+    // commits into pBar1 and pBar2, whose MMU bank invalidates pGmmu, and whose RUNLIST bank drives pCmdProcessor.
     RegisterFile(const ChipIdentity&     chipIdentity,
                  memory::PhysicalMemory* pPhysicalMemory,
                  gmmu::Gmmu*             pGmmu,
-                 cp::CmdProcessor*       pCmdProcessor);
+                 cp::CmdProcessor*       pCmdProcessor,
+                 bar::Bar*               pBar1,
+                 bar::Bar*               pBar2);
 
     // Return the bank entry whose range holds offset, or null when no bank holds it.
     static const BankEntry* findBank(std::uint32_t offset);
@@ -141,6 +153,9 @@ private:
 
     // Runlist bank.
     RunlistBank m_runlistBank;
+
+    // Function-register window bank.
+    FunctionBank m_functionBank;
 };
 
 } // namespace mmio

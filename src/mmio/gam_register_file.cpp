@@ -41,7 +41,9 @@ GAMresult RegisterFile::create(RegisterFile**          ppRegisterFile,
                                const ChipIdentity&     chipIdentity,
                                memory::PhysicalMemory* pPhysicalMemory,
                                gmmu::Gmmu*             pGmmu,
-                               cp::CmdProcessor*       pCmdProcessor)
+                               cp::CmdProcessor*       pCmdProcessor,
+                               bar::Bar*               pBar1,
+                               bar::Bar*               pBar2)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -49,8 +51,11 @@ GAMresult RegisterFile::create(RegisterFile**          ppRegisterFile,
     GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pCmdProcessor != nullptr);
+    GAM_ASSERT(pBar1 != nullptr);
+    GAM_ASSERT(pBar2 != nullptr);
 
-    RegisterFile* pRegisterFile = new (std::nothrow) RegisterFile(chipIdentity, pPhysicalMemory, pGmmu, pCmdProcessor);
+    RegisterFile* pRegisterFile =
+        new (std::nothrow) RegisterFile(chipIdentity, pPhysicalMemory, pGmmu, pCmdProcessor, pBar1, pBar2);
     if (pRegisterFile == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -66,12 +71,16 @@ GAMresult RegisterFile::create(RegisterFile**          ppRegisterFile,
 RegisterFile::RegisterFile(const ChipIdentity&     chipIdentity,
                            memory::PhysicalMemory* pPhysicalMemory,
                            gmmu::Gmmu*             pGmmu,
-                           cp::CmdProcessor*       pCmdProcessor)
+                           cp::CmdProcessor*       pCmdProcessor,
+                           bar::Bar*               pBar1,
+                           bar::Bar*               pBar2)
     : m_chipIdentificationBank(chipIdentity)
-    , m_busBank(pPhysicalMemory)
+    , m_busBank()
     , m_mmuBank(pGmmu)
     , m_runlistBank(pCmdProcessor)
+    , m_functionBank(pBar1, pBar2)
 {
+    (void)pPhysicalMemory;
 }
 
 // =====================================================================================================================
@@ -145,6 +154,9 @@ GAMresult RegisterFile::read(std::uint32_t offset, std::uint32_t* pValue) const
     case BankId::Runlist:
         result = m_runlistBank.read(bankOffset, pValue);
         break;
+    case BankId::Function:
+        result = m_functionBank.read(bankOffset, pValue);
+        break;
     }
 
     if (result != GAM_SUCCESS)
@@ -191,6 +203,9 @@ GAMresult RegisterFile::write(std::uint32_t offset, std::uint32_t value)
     case BankId::Runlist:
         result = m_runlistBank.write(bankOffset, value);
         break;
+    case BankId::Function:
+        result = m_functionBank.write(bankOffset, value);
+        break;
     }
 
     if (result != GAM_SUCCESS)
@@ -209,12 +224,13 @@ void RegisterFile::reset()
     m_busBank.reset();
     m_mmuBank.reset();
     m_runlistBank.reset();
+    m_functionBank.reset();
 }
 
 // =====================================================================================================================
-const BusBank& RegisterFile::getBusBank() const
+const FunctionBank& RegisterFile::getFunctionBank() const
 {
-    return m_busBank;
+    return m_functionBank;
 }
 
 } // namespace mmio

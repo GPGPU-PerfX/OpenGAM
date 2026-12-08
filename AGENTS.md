@@ -66,6 +66,18 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+- `src/bar/` — internal BAR1 / BAR2 window type `gam::bar::Bar`.
+  - Each GPU owns BAR1 and BAR2. A BAR holds the committed bind state (mode, TARGET, and
+    the page directory aperture and base copied from an instance block on a virtual-mode
+    commit) and the BAR size from settings.
+  - Virtual mode translates each 4 KiB of a BAR offset through
+    `Gmmu::translateFromPageDirectoryBase`, then accesses physical memory by leaf
+    aperture. Physical mode treats the BAR offset as a physical address in TARGET.
+  - Page-table entries are read on every virtual access. There is no shared BAR TLB yet.
+  - Built as the static library `libbar.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
 - `src/gmmu/` — internal GPU Memory Management Unit types, including
   `gam::gmmu::Gmmu` and `gam::gmmu::Tlb`.
   - The GMMU is a page-table walker. It keeps no page-table root of its own and holds a
@@ -75,7 +87,7 @@ This file is the working guide for changes in this repository:
     then rejected with `GAM_ERROR_INVALID_VALUE` until a peer path exists.
   - `walkFromPageDirectoryBase` walks from a given page directory base without the
     TLB. `translateFromPageDirectoryBase` looks up the TLB first and walks on a miss.
-    The host window and channels use that translate path.
+    BAR windows and channels use that translate path.
   - `gam_instance_block.h` defines the 4 KiB instance-block format (the hardware
     layout,
     with the channel host state in bytes 0x000 to 0x1FF
@@ -121,15 +133,14 @@ This file is the working guide for changes in this repository:
     bank-relative offsets, and dispatches to named registers; there is no flat backing
     store.
   - Each bank has a handwritten layout header (`gam_reg_mc.h`, `gam_reg_bus.h`,
-    `gam_reg_mmu.h`, `gam_reg_runlist.h`) that derives its bank-relative offsets from
-    `include/opengam_registers.h`.
-  - The register file holds non-owning pointers to the GPU's PhysicalMemory, GMMU, and
-    command processor. The GMMU and the command processor must outlive the register
-    file. The BUS bank reads instance blocks through the bound aperture when a host window binding
-    is committed,
-    and holds the committed window mode and page directory base.
-    The MMU bank programs TLB invalidates on the GMMU. The RUNLIST bank submits
-    runlists and doorbells to the command processor.
+    `gam_reg_mmu.h`, `gam_reg_runlist.h`, `gam_reg_func.h`) that derives its bank-relative
+    offsets from `include/opengam_registers.h`.
+  - The register file holds non-owning pointers to the GPU's PhysicalMemory, GMMU,
+    command processor, and BAR1 / BAR2 windows. The GMMU, the command processor, and the
+    BAR windows must outlive the register file. The function-register bank commits BAR1
+    and BAR2 bindings into those BAR objects. The BUS bank holds software scratch
+    registers. The MMU bank programs TLB invalidates on the GMMU. The RUNLIST bank
+    submits runlists and doorbells to the command processor.
   - Built as the static library `libmmio.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -144,6 +155,7 @@ This file is the working guide for changes in this repository:
   - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
   - `gam::cp` in `src/cp/`.
+  - `gam::bar` in `src/bar/`.
   - `gam::mmio` in `src/mmio/`.
   - Test helper types use `tests::helper`, which mirrors `tests/helper/`.
     Those types are not in `gam::`.
@@ -187,6 +199,7 @@ This file is the working guide for changes in this repository:
   - `src/memory/CMakeLists.txt` builds the internal `memory` static library.
   - `src/gmmu/CMakeLists.txt` builds the internal `gmmu` static library.
   - `src/cp/CMakeLists.txt` builds the internal `cp` static library.
+  - `src/bar/CMakeLists.txt` builds the internal `bar` static library.
   - `src/mmio/CMakeLists.txt` builds the internal `mmio` static library.
   - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
 - `build.sh` — the developer build entry point.
@@ -290,10 +303,10 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
 - Runlist register coverage lives in `GamRunlistTest`.
 - System-memory bus coverage lives in `GamSystemMemoryInterfaceTest`,
   `GamPhysicalMemoryBusTest`, `GamRunlistSystemMemoryTest`, and
-  `GamHostWindowSystemMemoryTest`.
+  `GamBarSystemMemoryTest`.
 - Register-space coverage lives in `GamRegisterFileTest`, `GamRegisterTest`,
   `GamRegisterInitTest`, and `GamGpuRegistryRegisterFileTest`.
-- Host window coverage lives in `GamBusBankHostWindowTest`, `GamHostWindowTest`,
+- BAR coverage lives in `GamFunctionBankBarTest`, `GamBarTest`,
   `GamHostWindowInitTest`, and `GamDataPathConcurrencyTest`.
 - MMU invalidate coverage lives in `GamMmuInvalidateTest` and
   `GamMmuInvalidateInitTest`.
@@ -344,7 +357,7 @@ The workflow:
   `gamGpuGetCount`, `gamGpuGet`, `gamGpuCreate`, `gamGpuDestroy`,
   `gamGpuReset`, `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`,
   `gamGpuWritePhysicalMemory`, `gamGpuReadRegister`, `gamGpuWriteRegister`,
-  `gamGpuReadMemory`, `gamGpuWriteMemory`, and `gamGpuSetSystemMemoryInterface`.
+  `gamGpuReadBar`, `gamGpuWriteBar`, and `gamGpuSetSystemMemoryInterface`.
 
 - `gamInit(int flags)` loads process settings and applies the log destination.
   It does not register a GPU.
@@ -457,17 +470,20 @@ The workflow:
     not written and no register changes. No other result code is used for these cases.
   - Reserved bits are ignored on write and read as 0.
   - Every effect of a write completes inside the call, under the GPU mutex.
-  - The register space has four banks: the chip identification bank at `0x0000`, with
+  - The register space has five banks: the chip identification bank at `0x0000`, with
     the read-only chip identification register `GAM_REG_MC_BOOT_0` at offset 0; the
-    BUS bank at `0x1000`, with the host window bind registers
-    `GAM_REG_BUS_HOST_WINDOW_BIND_LO` (`0x1000`) and `GAM_REG_BUS_HOST_WINDOW_BIND_HI`
-    (`0x1004`), and 64 read-write software scratch registers
-    `GAM_REG_BUS_SW_SCRATCH(i)` at `0x1100 + 4 * i` that reset to 0 (`0x1008` through
-    `0x10FC` do not name registers); and the MMU bank at `0x2000`, with
+    BUS bank at `0x1000`, with 64 read-write software scratch registers
+    `GAM_REG_BUS_SW_SCRATCH(i)` at `0x1100 + 4 * i` that reset to 0 (`0x1000` through
+    `0x10FC` do not name registers); the MMU bank at `0x2000`, with
     `GAM_REG_MMU_INVALIDATE_PDB_LO` (`0x2000`), `GAM_REG_MMU_INVALIDATE_PDB_HI`
     (`0x2004`), `GAM_REG_MMU_INVALIDATE_VA_LO` (`0x2008`),
     `GAM_REG_MMU_INVALIDATE_VA_HI` (`0x200C`), and `GAM_REG_MMU_INVALIDATE` (`0x2010`);
-    and the RUNLIST bank at `0x3000`, described below.
+    the RUNLIST bank at `0x3000`, described below; and the function-register window at
+    `0x00B80000`, with BAR1 bind registers `GAM_REG_FUNC_BAR1_BIND_LO` (`0x00B80F60`) and
+    `GAM_REG_FUNC_BAR1_BIND_HI` (`0x00B80F64`), and BAR2 bind registers
+    `GAM_REG_FUNC_BAR2_BIND_LO` (`0x00B80F70`) and `GAM_REG_FUNC_BAR2_BIND_HI`
+    (`0x00B80F74`). The function-register window base is the published function-register
+    physical offset of this GPU class in the BAR0 register space.
     Writes to the page-directory and virtual-address registers only stage values. A
     write that sets `GAM_REG_MMU_INVALIDATE_TRIGGER` (bit 0) completes the invalidate
     in the same call, then the trigger bit reads 0. `ALL_VA` (bit 1) skips the staged
@@ -510,58 +526,62 @@ The workflow:
 
 - `gamGpuCreate`, `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetAttribute`,
   `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`, `gamGpuReadRegister`,
-  `gamGpuWriteRegister`, `gamGpuReadMemory`, `gamGpuWriteMemory`, and
+  `gamGpuWriteRegister`, `gamGpuReadBar`, `gamGpuWriteBar`, and
   `gamGpuSetSystemMemoryInterface` return `GAM_ERROR_NOT_INITIALIZED` or
   `GAM_ERROR_DEINITIALIZED` under the same conditions as `gamGpuGetCount` and `gamGpuGet`. An
   invalid handle, including handle value 0, a handle that was never issued, or a handle that
   was already destroyed, returns `GAM_ERROR_INVALID_HANDLE`.
 
-- The host window is bound with the BUS bank bind registers.
-  - `BIND_LO` fields are `PENDING` (0:0, read-only, always 0 after a write returns),
-    `MODE` (1:1, 0 physical, 1 virtual), `APERTURE` (3:2, 0 = device memory, 2 = coherent
-    system memory, 3 = non-coherent system memory), and `PTR` (31:12, instance block address
-    bits 31:12). `BIND_HI` holds address bits 63:32.
+- BAR1 and BAR2 are bound with the function-register bank bind registers.
+  - Shared `BIND_LO` fields are `PENDING` (0:0, read-only, always 0 after a write returns),
+    `OUTSTANDING` (1:1, read-only, always 0 after a write returns), `MODE` (9:9, 0 physical,
+    1 virtual), `TARGET` (11:10, 0 = device memory, 2 = coherent system memory, 3 =
+    non-coherent system memory), and `PTR` (31:12, instance block address bits 31:12).
+    BAR1 `BIND_HI` holds address bits 63:32. BAR2 `BIND_HI` holds address bits 51:32
+    (20 bits); bits above that are ignored and read back as 0.
   - A write to `BIND_LO` only stages it. A write to `BIND_HI` commits the staged
     `BIND_LO` with the written `BIND_HI` inside the same call.
-  - A physical-mode commit always succeeds and does not read the instance block. Physical
-    mode is the reset state; it is not a second physical access path.
+  - A physical-mode commit always succeeds when `TARGET` is valid and does not read the
+    instance block. Physical mode is the reset state. Later `gamGpuReadBar` /
+    `gamGpuWriteBar` calls treat the BAR offset as a physical address in `TARGET`.
   - A virtual-mode commit reads the 4 KiB, 4 KiB aligned instance block from the aperture
-    named by `BIND_LO`. System-memory instance blocks require a connected system-memory
+    named by `TARGET`. System-memory instance blocks require a connected system-memory
     bus. The instance block uses the hardware layout: its page directory base is at word
     128. The word at byte 0x200 holds the page directory aperture (1:0; 0 = device memory, 1 =
     invalid/unbind, 2/3 = system memory), `USE_VER2_PT_FORMAT` (10:10, must be 1), and page
-    directory bits 31:12; the
-    word at byte 0x204 holds page directory bits 63:32. `USE_VER2_PT_FORMAT` selects
-    OpenGAM's own four-level, 48-bit format of 4 KiB pages. All other bytes are reserved
-    and ignored, including the channel host state in bytes 0x000 to 0x1FF, the volatile bit
-    (2), the fault-replay bits (4 and 5), the big-page-size bit (11), and the subcontext
-    page directory bases from byte 0x298. An all-zero instance block does not set
-    `USE_VER2_PT_FORMAT`, so it is rejected.
-  - A rejected bind aperture, page-directory aperture 1, an instance block without
+    directory bits 31:12; the word at byte 0x204 holds page directory bits 63:32.
+    `USE_VER2_PT_FORMAT` selects OpenGAM's own four-level, 48-bit format of 4 KiB pages.
+    All other bytes are reserved and ignored, including the channel host state in bytes
+    0x000 to 0x1FF, the volatile bit (2), the fault-replay bits (4 and 5), the
+    big-page-size bit (11), and the subcontext page directory bases from byte 0x298. An
+    all-zero instance block does not set `USE_VER2_PT_FORMAT`, so it is rejected.
+  - A rejected bind target, page-directory aperture 1, an instance block without
     `USE_VER2_PT_FORMAT`, or a device-memory instance block or device-memory page directory
-    that does not lie entirely in device memory, fails the commit
-    with `GAM_ERROR_INVALID_VALUE`.
-    `BIND_HI` and the committed binding do not change; the staged `BIND_LO` keeps its
-    value.
-  - A successful virtual-mode commit copies the page directory base. A later change to
-    the instance block takes effect only at the next successful commit.
+    that does not lie entirely in device memory, fails the commit with
+    `GAM_ERROR_INVALID_VALUE`. `BIND_HI` and the committed binding do not change; the
+    staged `BIND_LO` keeps its value.
+  - A successful virtual-mode commit copies the page directory aperture and base. A later
+    change to the instance block takes effect only at the next successful commit.
+  - TODO: Allow a virtual-mode bind that names an invalid instance block to succeed and
+    fail later accesses, matching the hardware unreachable-BAR idiom.
 
-- `gamGpuReadMemory(GAMgpu gpu, uint64_t virtAddr, void* dst, size_t size)` and
-  `gamGpuWriteMemory(GAMgpu gpu, uint64_t virtAddr, const void* src, size_t size)` access a
-  virtual address range through the bound host window. They take no address-space
-  selector; the bound instance block defines the address space.
-  - A null pointer returns `GAM_ERROR_INVALID_VALUE` regardless of `size`.
-  - `[virtAddr, virtAddr + size)` must lie in `[0, 2^48)`; the check does not compute
-    `virtAddr + size`. Otherwise the call returns `GAM_ERROR_INVALID_VALUE`.
-  - A window that is not in virtual mode returns `GAM_ERROR_INVALID_VALUE`.
-  - Every page is translated from the committed page directory base before any byte is
-    copied. A page that does not translate, or a translated byte outside device memory,
-    returns `GAM_ERROR_NOT_MAPPED` and changes neither the destination nor device memory.
-  - The window path uses the PDB-tagged TLB. After a page-table change, software must
+- `gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* dst, size_t size)` and
+  `gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offset, const void* src, size_t size)`
+  access a BAR memory window by offset. `bar` must be `GAM_BAR_1` or `GAM_BAR_2`.
+  - A null pointer or an unknown `bar` returns `GAM_ERROR_INVALID_VALUE` regardless of
+    `size`.
+  - `[offset, offset + size)` must lie in the BAR size. Otherwise the call returns
+    `GAM_ERROR_INVALID_VALUE`.
+  - In virtual mode every page is translated from the committed page directory base before
+    any byte is copied. A page that does not translate returns `GAM_ERROR_NOT_MAPPED` and
+    changes neither the destination nor memory. System-memory leaves are allowed and go
+    through the system-memory bus port.
+  - In physical mode the offset is a physical address in the committed `TARGET` aperture.
+  - Virtual-mode accesses use the PDB-tagged TLB. After a page-table change, software must
     invalidate through the MMU registers, or a later access may return a stale
-    translation.
-  - A zero `size` succeeds without translating when the pointer is non-null, `virtAddr` is
-    below `2^48`, and the window is in virtual mode.
+    translation. There is no separate BAR TLB yet.
+  - A zero `size` succeeds without accessing memory when the pointer is non-null and
+    `offset` is within the BAR size.
 
 - `gamGpuSetSystemMemoryInterface(GAMgpu gpu, const GAMsystemMemoryInterface*
   systemMemoryInterface, uint32_t flags)` connects or disconnects the system-memory bus of
@@ -617,15 +637,24 @@ The workflow:
     inclusive. Other values are invalid and are skipped at load.
   - The size is read from process settings when a GPU is created and is fixed
     for that GPU's device memory.
+- BAR1 and BAR2 sizes are process settings, not public ABI constants.
+  - Configuration keys: `Bar1Size` and `Bar2Size`, in bytes.
+  - Environment variables: `OPENGAM_BAR1_SIZE` and `OPENGAM_BAR2_SIZE`.
+  - Catalog defaults are 256 MiB for BAR1 and 32 MiB for BAR2.
+  - A valid value is a power of two and a multiple of 4 KiB in the range 4 KiB through
+    64 GiB inclusive. Other values are invalid and are skipped at load.
+  - The sizes are read from process settings when a GPU is created and are fixed for that
+    GPU's BAR windows. They are queryable with `GAM_GPU_ATTRIBUTE_BAR1_SIZE` and
+    `GAM_GPU_ATTRIBUTE_BAR2_SIZE`.
 - OpenGAM does not expose public GPC, TPC, SM, GMMU, address-space, TLB,
   command-processor, channel, or device-memory handles, and it does not provide a
-  public map, unmap, page-table-root, translate, or TLB invalidate ABI. Host virtual
-  access goes through the bound host window and takes no address-space selector.
+  public map, unmap, page-table-root, translate, or TLB invalidate ABI. Inbound BAR
+  access goes through `gamGpuReadBar` / `gamGpuWriteBar` after a function-register bind.
   Channels are bound only through runlists submitted with the RUNLIST registers.
 - `gamGpuCreate` builds a uniform tree: every GPC has the same TPC count, and
   every TPC has the same SM count.
 - `gamGpuCreate` also creates one physical-memory object, one GMMU under the
-  GPU, one command processor, and one register file. The GMMU is a page-table walker
+  GPU, one command processor, BAR1 and BAR2 windows, and one register file. The GMMU is a page-table walker
   that keeps no page-table root of its own; every walk starts from a page directory
   base read from an instance block. Each GMMU owns one shared TLB tagged by page-directory identity
   (aperture and page-directory physical address) plus virtual page. It has 8
@@ -699,7 +728,7 @@ The workflow:
   `gamGpuDestroy`, `gamGpuReset`, `gamGpuGetCount`, and `gamGpuGet`, and every
   access to the GPU registry, including the handle lookup used by
   `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`,
-  `gamGpuReadRegister`, `gamGpuWriteRegister`, `gamGpuReadMemory`, `gamGpuWriteMemory`, and
+  `gamGpuReadRegister`, `gamGpuWriteRegister`, `gamGpuReadBar`, `gamGpuWriteBar`, and
   `gamGpuSetSystemMemoryInterface`.
 - The logger has its own mutex. Log callbacks must not log, because the logger
   holds its mutex around the callback. System-memory callbacks must not call any OpenGAM
@@ -717,9 +746,9 @@ The workflow:
 
 - Each GPU has a non-recursive mutex, taken once at the GPU boundary on each
   of `gamGpuGetAttribute`, `gamGpuReadPhysicalMemory`, `gamGpuWritePhysicalMemory`,
-  `gamGpuReadRegister`, `gamGpuWriteRegister`, `gamGpuReadMemory`, `gamGpuWriteMemory`,
+  `gamGpuReadRegister`, `gamGpuWriteRegister`, `gamGpuReadBar`, `gamGpuWriteBar`,
   `gamGpuSetSystemMemoryInterface`, and `gamGpuReset`. Components take no locks of their
-  own. A host window commit and its instance-block read complete inside one
+  own. A BAR bind commit and its instance-block read complete inside one
   `writeRegisterLocked` critical section. System-memory bus callbacks run under that same
   per-GPU lock.
 - Internal paths that already hold the GPU mutex use the `Locked` suffix, never

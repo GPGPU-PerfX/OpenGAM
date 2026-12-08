@@ -27,8 +27,8 @@ constexpr std::uint64_t kTestDeviceMemorySize      = 256ULL * 1024ULL * 1024ULL;
 constexpr std::uint32_t kSentinelValue             = 0x5A5A5A5AU;
 constexpr std::uint8_t  kSentinelByte              = 0xEEU;
 constexpr std::uint64_t kPageSize                  = 4096;
-constexpr std::uint64_t kTestVirtAddr              = 0x0000123456789000ULL;
-constexpr std::uint64_t kSecondVirtAddr            = 0x000012345678A000ULL;
+constexpr std::uint64_t kTestVirtAddr              = 0x0000000000345000ULL;
+constexpr std::uint64_t kSecondVirtAddr            = 0x0000000000346000ULL;
 
 constexpr std::uint32_t kUnimplementedMmuOffsets[] = {
     GAM_REG_MMU_INVALIDATE + 4U,
@@ -102,9 +102,9 @@ protected:
         ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpu, physAddr, bytes, sizeof(bytes)), GAM_SUCCESS);
     }
 
-    GAMresult readWindowByte(std::uint64_t virtAddr, std::uint8_t* pValue)
+    GAMresult readBarByte(std::uint64_t virtAddr, std::uint8_t* pValue)
     {
-        return gamGpuReadMemory(m_gpu, virtAddr, pValue, 1);
+        return gamGpuReadBar(m_gpu, GAM_BAR_1, virtAddr, pValue, 1);
     }
 
     std::uint32_t readRegister(std::uint32_t offset)
@@ -203,7 +203,7 @@ TEST_F(GamMmuInvalidateTest, StagingWritesDoNotInvalidateAndTriggerZeroCommitsCo
     mapAndBind(root, instBlock, kTestVirtAddr, firstPage, 1);
 
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 
     std::uint64_t pteAddr = 0;
@@ -213,7 +213,7 @@ TEST_F(GamMmuInvalidateTest, StagingWritesDoNotInvalidateAndTriggerZeroCommitsCo
 
     stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, root);
     stageVirtAddr(kTestVirtAddr);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 
     ASSERT_EQ(gamGpuWriteRegister(
@@ -223,7 +223,7 @@ TEST_F(GamMmuInvalidateTest, StagingWritesDoNotInvalidateAndTriggerZeroCommitsCo
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_TRIGGER, control), 0U);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_VA, control), 1U);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_INVALIDATE_ALL_PDB, control), 0U);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 }
 
@@ -267,9 +267,9 @@ TEST_F(GamMmuInvalidateTest, SinglePageInvalidateDropsOnlyThatPage)
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
-    ASSERT_EQ(readWindowByte(kSecondVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kSecondVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(2, 0));
 
     std::uint64_t firstPte  = 0;
@@ -283,9 +283,9 @@ TEST_F(GamMmuInvalidateTest, SinglePageInvalidateDropsOnlyThatPage)
     stageVirtAddr(kTestVirtAddr);
     ASSERT_EQ(triggerInvalidate(0U, 0U), GAM_SUCCESS);
 
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(3, 0));
-    ASSERT_EQ(readWindowByte(kSecondVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kSecondVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(2, 0));
 }
 
@@ -307,8 +307,8 @@ TEST_F(GamMmuInvalidateTest, AllVaInvalidatesEveryPageOfOnePageDirectory)
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
 
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kSecondVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kSecondVirtAddr, &value), GAM_SUCCESS);
 
     std::uint64_t firstPte  = 0;
     std::uint64_t secondPte = 0;
@@ -320,9 +320,9 @@ TEST_F(GamMmuInvalidateTest, AllVaInvalidatesEveryPageOfOnePageDirectory)
     stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, root);
     ASSERT_EQ(triggerInvalidate(1U, 0U), GAM_SUCCESS);
 
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(3, 0));
-    ASSERT_EQ(readWindowByte(kSecondVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kSecondVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(4, 0));
 }
 
@@ -347,11 +347,11 @@ TEST_F(GamMmuInvalidateTest, TwoPageDirectoriesAreIsolatedAndAllPdbFlushesBoth)
 
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, firstInstBlock), GAM_SUCCESS);
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, secondInstBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(2, 0));
 
     std::uint64_t firstPte  = 0;
@@ -366,14 +366,14 @@ TEST_F(GamMmuInvalidateTest, TwoPageDirectoriesAreIsolatedAndAllPdbFlushesBoth)
     ASSERT_EQ(triggerInvalidate(0U, 0U), GAM_SUCCESS);
 
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, firstInstBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(3, 0));
     ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, secondInstBlock), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(2, 0));
 
     ASSERT_EQ(triggerInvalidate(0U, 1U), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(4, 0));
 }
 
@@ -388,7 +388,7 @@ TEST_F(GamMmuInvalidateTest, FailedTriggerDoesNotChangeTheTlbOrTheCommittedContr
     fillPhysicalPage(secondPage, 2);
 
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 
     std::uint64_t pteAddr = 0;
@@ -404,24 +404,24 @@ TEST_F(GamMmuInvalidateTest, FailedTriggerDoesNotChangeTheTlbOrTheCommittedContr
     stageVirtAddr(kTestVirtAddr);
     EXPECT_EQ(triggerInvalidate(0U, 0U, 1U), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE), committed);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 
     stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, kTestDeviceMemorySize);
     EXPECT_EQ(triggerInvalidate(0U, 0U), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE), committed);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 
     stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, root);
     stageVirtAddr(1ULL << 48);
     EXPECT_EQ(triggerInvalidate(0U, 0U), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE), committed);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(1, 0));
 }
 
-TEST_F(GamMmuInvalidateTest, ResetClearsInvalidateRegistersAndReturnsTheWindowToPhysicalMode)
+TEST_F(GamMmuInvalidateTest, ResetClearsInvalidateRegistersAndReturnsTheBarToPhysicalMode)
 {
     std::uint64_t root      = 0;
     std::uint64_t instBlock = 0;
@@ -429,7 +429,7 @@ TEST_F(GamMmuInvalidateTest, ResetClearsInvalidateRegistersAndReturnsTheWindowTo
     mapAndBind(root, instBlock, kTestVirtAddr, allocatePage(), 1);
 
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
 
     stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, root);
     stageVirtAddr(kTestVirtAddr);
@@ -443,10 +443,13 @@ TEST_F(GamMmuInvalidateTest, ResetClearsInvalidateRegistersAndReturnsTheWindowTo
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE_VA_LO), 0U);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE_VA_HI), 0U);
     EXPECT_EQ(readRegister(GAM_REG_MMU_INVALIDATE), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_LO), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_FUNC_BAR1_BIND_HI), 0U);
 
+    // Physical mode after reset reads cleared device memory at the BAR offset.
     value = kSentinelByte;
-    EXPECT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(value, kSentinelByte);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    EXPECT_EQ(value, 0U);
 }
 
 TEST_F(GamMmuInvalidateTest, WindowHitsTheTlbUntilInvalidate)
@@ -460,20 +463,20 @@ TEST_F(GamMmuInvalidateTest, WindowHitsTheTlbUntilInvalidate)
     fillPhysicalPage(secondPage, 6);
 
     std::uint8_t value = 0;
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(5, 0));
-    ASSERT_EQ(readWindowByte(kTestVirtAddr + 16U, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr + 16U, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(5, 16));
 
     std::uint64_t pteAddr = 0;
     ASSERT_EQ(m_builder.getEntryPhysAddr(root, kTestVirtAddr, 3, &pteAddr), GAM_SUCCESS);
     ASSERT_EQ(m_builder.writeEntry(pteAddr, GamTestPageTableBuilder::makeEntry(secondPage)), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(5, 0));
 
     stagePageDirectory(GAM_REG_MMU_INVALIDATE_PDB_LO_APERTURE_DEVICE_MEMORY, root);
     ASSERT_EQ(triggerInvalidate(1U, 0U), GAM_SUCCESS);
-    ASSERT_EQ(readWindowByte(kTestVirtAddr, &value), GAM_SUCCESS);
+    ASSERT_EQ(readBarByte(kTestVirtAddr, &value), GAM_SUCCESS);
     EXPECT_EQ(value, getPatternByte(6, 0));
 }
 

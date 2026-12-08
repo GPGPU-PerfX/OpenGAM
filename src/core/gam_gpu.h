@@ -9,11 +9,11 @@
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
  * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one physical-memory object
- * (device store and system-memory bus port), one GMMU, one command processor with its channels, and one register file.
- * Host virtual accesses go through the host window: they translate from the page directory base committed in the
- * register file's BUS bank with the GMMU walk that uses no TLB. Channels are bound by runlists submitted through the
- * register file's RUNLIST bank. It does not execute work. Boundary methods may be called concurrently from multiple
- * threads. The caller must guarantee that no call is in flight on this GPU during reset or destruction.
+ * (device store and system-memory bus port), one GMMU, one command processor with its channels, BAR1 and BAR2 windows,
+ * and one register file. Inbound BAR1 and BAR2 accesses go through those windows after software commits a bind in the
+ * function-register bank. Channels are bound by runlists submitted through the register file's RUNLIST bank. It does
+ * not execute work. Boundary methods may be called concurrently from multiple threads. The caller must guarantee that
+ * no call is in flight on this GPU during reset or destruction.
  *
  * @todo Execute work when that capability is part of the GPU representation.
  */
@@ -22,6 +22,7 @@
 #define OPENGAM_CORE_GAM_GPU_H
 
 #include "gam_aperture.h"
+#include "gam_bar.h"
 #include "gam_cmd_processor.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
@@ -125,8 +126,25 @@ public:
     // Return the mutable command processor owned by this GPU, or null if none has been created.
     cp::CmdProcessor* getCmdProcessor();
 
-    // Create the register file bound to this GPU's physical memory. It is created after the command processor because
-    // register banks control the other units. On failure, leave this GPU with no register file.
+    // Create BAR1 and BAR2 windows of the given sizes bound to this GPU's physical memory and GMMU. On failure, leave
+    // this GPU with no BAR windows.
+    GAMresult createBars(std::uint64_t bar1Size, std::uint64_t bar2Size);
+
+    // Return BAR1, or null if none has been created.
+    const bar::Bar* getBar1() const;
+
+    // Return mutable BAR1, or null if none has been created.
+    bar::Bar* getBar1();
+
+    // Return BAR2, or null if none has been created.
+    const bar::Bar* getBar2() const;
+
+    // Return mutable BAR2, or null if none has been created.
+    bar::Bar* getBar2();
+
+    // Create the register file bound to this GPU's physical memory, GMMU, command processor, and BAR windows. It is
+    // created after the BAR windows because the function-register bank commits into them. On failure, leave this GPU
+    // with no register file.
     GAMresult createRegisterFile();
 
     // Return the register file owned by this GPU, or null if none has been created.
@@ -150,15 +168,15 @@ public:
     // Write value to the 32-bit register at the register-space offset. Takes m_mutex once.
     GAMresult writeRegister(std::uint32_t offset, std::uint32_t value);
 
-    // Copy size bytes from virtual address virtAddr through the bound host window into pDst. Takes m_mutex once.
-    GAMresult readMemory(std::uint64_t virtAddr, void* pDst, std::size_t size) const;
+    // Copy size bytes from BAR offset through the selected BAR window into pDst. Takes m_mutex once.
+    GAMresult readBar(GAMbar bar, std::uint64_t offset, void* pDst, std::size_t size) const;
 
-    // Copy size bytes from pSrc into virtual address virtAddr through the bound host window. Takes m_mutex once.
-    GAMresult writeMemory(std::uint64_t virtAddr, const void* pSrc, std::size_t size);
+    // Copy size bytes from pSrc into BAR offset through the selected BAR window. Takes m_mutex once.
+    GAMresult writeBar(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size);
 
-    // Reset the register file, the command processor, GMMU translation state, and device memory, then walk owned
-    // GPCs. The object, handle, topology, device memory, system-memory port, command processor, GMMU, and register
-    // file remain valid.
+    // Reset the register file (and therefore the BAR bind state), the command processor, GMMU translation state, and
+    // device memory, then walk owned GPCs. The object, handle, topology, device memory, system-memory port, command
+    // processor, GMMU, BAR windows, and register file remain valid.
     // Takes m_mutex once.
     void reset();
 
@@ -181,6 +199,9 @@ private:
     // Destroy the owned register file.
     void destroyRegisterFile();
 
+    // Destroy the owned BAR windows.
+    void destroyBars();
+
     // Write the value of attribute into *pValue. Caller holds m_mutex.
     GAMresult getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
 
@@ -196,19 +217,17 @@ private:
     // Write value to the 32-bit register at the register-space offset. Caller holds m_mutex.
     GAMresult writeRegisterLocked(std::uint32_t offset, std::uint32_t value);
 
-    // Translate every page of [virtAddr, virtAddr + size) from the committed host window page directory and write the
-    // physical address and leaf aperture of each page's part of the access. Caller holds m_mutex.
-    GAMresult translateRangeLocked(std::uint64_t     virtAddr,
-                                   std::size_t       size,
-                                   std::uint64_t*    pPhysAddrs,
-                                   memory::Aperture* pLeafApertures,
-                                   std::uint64_t     pageCount) const;
+    // Return the BAR selected by bar. Caller holds m_mutex. bar must be BAR1 or BAR2.
+    bar::Bar* getBarLocked(GAMbar bar);
 
-    // Copy size bytes from virtual address virtAddr through the bound host window into pDst. Caller holds m_mutex.
-    GAMresult readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t size) const;
+    // Return the const BAR selected by bar. Caller holds m_mutex. bar must be BAR1 or BAR2.
+    const bar::Bar* getBarLocked(GAMbar bar) const;
 
-    // Copy size bytes from pSrc into virtual address virtAddr through the bound host window. Caller holds m_mutex.
-    GAMresult writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::size_t size);
+    // Copy size bytes from BAR offset through the selected BAR window into pDst. Caller holds m_mutex.
+    GAMresult readBarLocked(GAMbar bar, std::uint64_t offset, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into BAR offset through the selected BAR window. Caller holds m_mutex.
+    GAMresult writeBarLocked(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size);
 
     // Reset owned components. Caller holds m_mutex.
     void resetLocked();
@@ -251,6 +270,12 @@ private:
 
     // Owned command processor, or null when this GPU has no command processor.
     cp::CmdProcessor* m_pCmdProcessor;
+
+    // Owned BAR1 window, or null when this GPU has no BAR windows.
+    bar::Bar* m_pBar1;
+
+    // Owned BAR2 window, or null when this GPU has no BAR windows.
+    bar::Bar* m_pBar2;
 
     // Owned register file, or null when this GPU has no register file.
     mmio::RegisterFile* m_pRegisterFile;

@@ -32,6 +32,8 @@ constexpr const char kEnvGpcCount[]         = "OPENGAM_GPC_COUNT";
 constexpr const char kEnvTpcCountPerGpc[]   = "OPENGAM_TPC_COUNT_PER_GPC";
 constexpr const char kEnvSmCountPerTpc[]    = "OPENGAM_SM_COUNT_PER_TPC";
 constexpr const char kEnvDeviceMemorySize[] = "OPENGAM_DEVICE_MEMORY_SIZE";
+constexpr const char kEnvBar1Size[]         = "OPENGAM_BAR1_SIZE";
+constexpr const char kEnvBar2Size[]         = "OPENGAM_BAR2_SIZE";
 
 // =====================================================================================================================
 const char* skipSpaces(const char* pBegin)
@@ -154,6 +156,13 @@ bool isValidDeviceMemorySize(std::uint64_t size)
 {
     return (size >= kMinDeviceMemorySize) && (size <= kMaxDeviceMemorySize) &&
            ((size % kDeviceMemorySizeAlignment) == 0U);
+}
+
+// =====================================================================================================================
+bool isValidBarSize(std::uint64_t size)
+{
+    return (size >= kMinBarSize) && (size <= kMaxBarSize) && ((size % kBarSizeAlignment) == 0U) &&
+           ((size & (size - 1U)) == 0U);
 }
 
 // =====================================================================================================================
@@ -287,6 +296,12 @@ void initializeDefaults(Settings* pSettings)
 
     pSettings->deviceMemorySize       = kDefaultDeviceMemorySize;
     pSettings->deviceMemorySizeSource = Source::Default;
+
+    pSettings->bar1Size       = kDefaultBar1Size;
+    pSettings->bar1SizeSource = Source::Default;
+
+    pSettings->bar2Size       = kDefaultBar2Size;
+    pSettings->bar2SizeSource = Source::Default;
 }
 
 // =====================================================================================================================
@@ -423,6 +438,34 @@ void applyKeyValue(Settings*   pSettings,
 
         pSettings->deviceMemorySize       = value;
         pSettings->deviceMemorySizeSource = source;
+        return;
+    }
+
+    if (std::strcmp(key, "Bar1Size") == 0)
+    {
+        std::uint64_t value = 0;
+        if (!parseUint64(pBegin, pEnd, &value) || (!isValidBarSize(value)))
+        {
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'Bar1Size'");
+            return;
+        }
+
+        pSettings->bar1Size       = value;
+        pSettings->bar1SizeSource = source;
+        return;
+    }
+
+    if (std::strcmp(key, "Bar2Size") == 0)
+    {
+        std::uint64_t value = 0;
+        if (!parseUint64(pBegin, pEnd, &value) || (!isValidBarSize(value)))
+        {
+            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'Bar2Size'");
+            return;
+        }
+
+        pSettings->bar2Size       = value;
+        pSettings->bar2SizeSource = source;
         return;
     }
 
@@ -652,6 +695,10 @@ void applyEnvironment(Settings* pSettings)
                    isValidDeviceMemorySize,
                    &pSettings->deviceMemorySize,
                    &pSettings->deviceMemorySizeSource);
+    applyEnvUint64(
+        kEnvBar1Size, kMinBarSize, kMaxBarSize, isValidBarSize, &pSettings->bar1Size, &pSettings->bar1SizeSource);
+    applyEnvUint64(
+        kEnvBar2Size, kMinBarSize, kMaxBarSize, isValidBarSize, &pSettings->bar2Size, &pSettings->bar2SizeSource);
 }
 
 // =====================================================================================================================
@@ -800,6 +847,20 @@ void dumpEffective(const Settings& settings)
         "DeviceMemorySize=%llu (%s)",
         static_cast<unsigned long long>(settings.deviceMemorySize),
         sourceName(settings.deviceMemorySizeSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "Bar1Size=%llu (%s)",
+        static_cast<unsigned long long>(settings.bar1Size),
+        sourceName(settings.bar1SizeSource));
+    log(LogLevel::Info,
+        __FILE__,
+        __LINE__,
+        __func__,
+        "Bar2Size=%llu (%s)",
+        static_cast<unsigned long long>(settings.bar2Size),
+        sourceName(settings.bar2SizeSource));
 }
 
 } // namespace settings
