@@ -18,8 +18,8 @@
  *
  * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
  * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory,
- * ::gamGpuWritePhysicalMemory, ::gamGpuReadRegister, ::gamGpuWriteRegister, ::gamGpuReadMemory,
- * ::gamGpuWriteMemory, and ::gamGpuSetSystemMemoryInterface. Register offsets and fields are declared in
+ * ::gamGpuWritePhysicalMemory, ::gamGpuReadRegister, ::gamGpuWriteRegister, ::gamGpuReadBar,
+ * ::gamGpuWriteBar, and ::gamGpuSetSystemMemoryInterface. Register offsets and fields are declared in
  * `opengam_registers.h`, which this header does not include. Additional functions will be added to this header without
  * changing the meaning of existing symbols, result codes, or version encoding. New public functions must also be added
  * to `opengam.def`, to `opengam_macos.exports`, and to the function-pointer types in `opengam_typedefs.h`.
@@ -103,9 +103,8 @@ typedef enum GAMresult_enum
     /**
      * One or more parameters are not within an acceptable range of values. This includes a required pointer that is
      * null, a non-zero flags value passed to ::gamInit or ::gamGpuCreate, an out-of-range ordinal passed to
-     * ::gamGpuGet, a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered, a host window binding that
-     * cannot be committed, a virtual range outside the implemented 48-bit space, and a ::gamGpuReadMemory or
-     * ::gamGpuWriteMemory call while the host window is not in virtual mode.
+     * ::gamGpuGet, a ::gamGpuCreate call when ::GAM_MAX_GPUS GPUs are already registered, a BAR binding that
+     * cannot be committed, and a BAR offset range that lies outside the BAR size.
      */
     GAM_ERROR_INVALID_VALUE = 1,
 
@@ -144,7 +143,7 @@ typedef enum GAMresult_enum
     GAM_ERROR_ALREADY_MAPPED = 208,
 
     /**
-     * This indicates that a resource is not mapped. ::gamGpuReadMemory and ::gamGpuWriteMemory return this code when a
+     * This indicates that a resource is not mapped. ::gamGpuReadBar and ::gamGpuWriteBar return this code when a
      * page of the access does not translate, because the valid bit of a page-table entry is clear or a page-table
      * entry lies outside device memory, or when a translated byte lies outside device memory.
      */
@@ -189,6 +188,26 @@ typedef enum GAMresult_enum
 typedef int GAMgpu;
 
 /**
+ * @brief BAR memory window selected by ::gamGpuReadBar and ::gamGpuWriteBar.
+ *
+ * In C++ this enumeration has a fixed 32-bit underlying type, so a value that does not name a published BAR is still a
+ * defined input. ::gamGpuReadBar and ::gamGpuWriteBar return ::GAM_ERROR_INVALID_VALUE for such a value.
+ */
+#if defined(__cplusplus)
+enum GAMbar_enum : uint32_t
+#else
+enum GAMbar_enum
+#endif
+{
+    /** BAR1 memory window. */
+    GAM_BAR_1 = 1,
+
+    /** BAR2 memory window. */
+    GAM_BAR_2 = 2
+};
+typedef enum GAMbar_enum GAMbar;
+
+/**
  * @brief Read-only hardware attributes of a physical GPU, queried with ::gamGpuGetAttribute.
  *
  * In C++ this enumeration has a fixed 32-bit underlying type, so a value that does not name a published attribute is
@@ -205,10 +224,16 @@ enum GAMgpuAttribute_enum
 
     /* Identifier 2 is reserved. It is not a queryable attribute. */
 
+    /** Size in bytes of the BAR1 memory window. */
+    GAM_GPU_ATTRIBUTE_BAR1_SIZE = 3,
+
+    /** Size in bytes of the BAR2 memory window. */
+    GAM_GPU_ATTRIBUTE_BAR2_SIZE = 4,
+
     /**
      * Exclusive upper bound of published attribute identifiers. This value is not itself a queryable attribute.
      */
-    GAM_GPU_ATTRIBUTE_MAX = 3
+    GAM_GPU_ATTRIBUTE_MAX = 5
 };
 typedef enum GAMgpuAttribute_enum GAMgpuAttribute;
 
@@ -378,7 +403,7 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  * An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already destroyed,
  * returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * This call first restores every register to its reset value, which returns the host window to physical mode, then
+ * This call first restores every register to its reset value, which returns BAR1 and BAR2 to physical mode, then
  * resets command-processor, translation, and device-memory state owned by the GPU. It does not destroy the GPU or
  * change its handle.
  *
@@ -529,33 +554,31 @@ GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value
 GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value);
 
 /**
- * @brief Reads bytes from a virtual address range through the host window of a registered GPU.
+ * @brief Reads bytes from a BAR memory window of a registered GPU.
  *
- * Copies \p size bytes from virtual address \p virtAddr into \p dst. The host window must be in virtual mode: software
- * first writes an instance block and its page tables with ::gamGpuWritePhysicalMemory, and then commits a virtual-mode
- * binding with ::GAM_REG_BUS_HOST_WINDOW_BIND_LO and ::GAM_REG_BUS_HOST_WINDOW_BIND_HI in `opengam_registers.h`. The
- * address space is the one described by the bound instance block; the call does not select an address space.
+ * Copies \p size bytes from BAR offset \p offset into \p dst. Software first commits a BAR bind by writing the low word
+ * and then the high word of ::GAM_REG_FUNC_BAR1_BIND_LO / ::GAM_REG_FUNC_BAR1_BIND_HI or the BAR2 pair in
+ * `opengam_registers.h`. In virtual mode the offset is a virtual address in the address space of the bound instance
+ * block. In physical mode the offset is a physical address in the committed TARGET aperture.
  *
- * Every page of the range is translated from the committed page directory base before any byte is copied. Bytes are
- * copied only when every page translates and every translated byte lies in device memory. Otherwise the call returns
- * ::GAM_ERROR_NOT_MAPPED and does not modify \p dst. Page-table entries are read on every call, so a page-table change
- * made with ::gamGpuWritePhysicalMemory is seen by the next call. Accesses may be unaligned and may cross page
+ * Every page of a virtual-mode range is translated from the committed page directory base before any byte is copied.
+ * Bytes are copied only when every page translates. Otherwise the call returns ::GAM_ERROR_NOT_MAPPED and does not
+ * modify \p dst. Page-table entries are read on every virtual-mode call. Accesses may be unaligned and may cross page
  * boundaries; each page is translated separately.
  *
- * The range `[virtAddr, virtAddr + size)` must lie in the implemented 48-bit virtual address space `[0, 2^48)`; the
- * check does not compute `virtAddr + size`. A window that is not in virtual mode, including the physical mode set at
- * creation and by ::gamGpuReset, returns ::GAM_ERROR_INVALID_VALUE. A zero \p size succeeds without translating when
- * \p dst is non-null, \p virtAddr is below 2^48, and the window is in virtual mode. A null \p dst returns
- * ::GAM_ERROR_INVALID_VALUE regardless of \p size.
+ * The range `[offset, offset + size)` must lie in the BAR size reported by ::gamGpuGetAttribute. A zero \p size
+ * succeeds without accessing memory when \p dst is non-null and \p offset is within the BAR size. A null \p dst, or a
+ * \p bar that is not ::GAM_BAR_1 or ::GAM_BAR_2, returns ::GAM_ERROR_INVALID_VALUE regardless of \p size.
  *
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
  * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported, and no
- * permission checks are applied.
+ * permission checks are applied. A BAR TLB is not modeled yet.
  *
  * @param gpu Handle of the GPU to read.
- * @param virtAddr Starting virtual address in the address space of the bound instance block.
+ * @param bar BAR memory window to read.
+ * @param offset Starting offset in the selected BAR window.
  * @param dst Destination buffer. Must be non-null.
  * @param size Number of bytes to read.
  *
@@ -568,31 +591,23 @@ GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
  */
-GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, uint64_t virtAddr, void* dst, size_t size);
+GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* dst, size_t size);
 
 /**
- * @brief Writes bytes to a virtual address range through the host window of a registered GPU.
+ * @brief Writes bytes to a BAR memory window of a registered GPU.
  *
- * Copies \p size bytes from \p src into virtual address \p virtAddr. The host window must be in virtual mode, as
- * described for ::gamGpuReadMemory.
- *
- * Every page of the range is translated from the committed page directory base before any byte is written. Bytes are
- * written only when every page translates and every translated byte lies in device memory. Otherwise the call returns
- * ::GAM_ERROR_NOT_MAPPED and does not modify device memory. The translations made before the copy are used for the
- * whole call, even when the written bytes overwrite page-table entries. Accesses may be unaligned and may cross page
- * boundaries.
- *
- * The range, window-mode, zero-size, and null-pointer rules are the same as for ::gamGpuReadMemory, with \p src in
- * place of \p dst.
+ * Copies \p size bytes from \p src into BAR offset \p offset. Bind mode, translation, range, zero-size, and
+ * null-pointer rules are the same as for ::gamGpuReadBar, with \p src in place of \p dst.
  *
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
  * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported, and no
- * permission checks are applied.
+ * permission checks are applied. A BAR TLB is not modeled yet.
  *
  * @param gpu Handle of the GPU to write.
- * @param virtAddr Starting virtual address in the address space of the bound instance block.
+ * @param bar BAR memory window to write.
+ * @param offset Starting offset in the selected BAR window.
  * @param src Source buffer. Must be non-null.
  * @param size Number of bytes to write.
  *
@@ -605,7 +620,7 @@ GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, uint64_t virtAddr, void* dst, size
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
  */
-GAMresult GAMAPI gamGpuWriteMemory(GAMgpu gpu, uint64_t virtAddr, const void* src, size_t size);
+GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offset, const void* src, size_t size);
 
 /**
  * @def GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT

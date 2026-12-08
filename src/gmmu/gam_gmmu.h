@@ -16,8 +16,8 @@
  * general-purpose memory and does not expose a public handle, a public map or unmap interface, a public TLB handle,
  * public invalidate entry points, page-fault interrupts, or a `gamMmu*` C ABI.
  *
- * The GMMU keeps no page-table root of its own. A page directory base comes from an instance block: the host window
- * uses the base committed by the host window bind registers, and a channel uses the base held by the instance block
+ * The GMMU keeps no page-table root of its own. A page directory base comes from an instance block: a BAR window
+ * uses the base committed by a BAR window bind registers, and a channel uses the base held by the instance block
  * that its runlist entry points at. Both translate through `translateFromPageDirectoryBase`, which looks up the TLB and
  * walks on a miss. Invalidate programming is through the MMU register bank.
  */

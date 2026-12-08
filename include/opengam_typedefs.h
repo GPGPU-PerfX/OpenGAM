@@ -219,32 +219,33 @@ typedef GAMresult GAMAPI (*PFN_gamGpuReadRegister_v20)(GAMgpu gpu, uint32_t offs
 typedef GAMresult GAMAPI (*PFN_gamGpuWriteRegister_v20)(GAMgpu gpu, uint32_t offset, uint32_t value);
 
 /**
- * @def PFN_gamGpuReadMemory
- * @brief Latest function-pointer type for ::gamGpuReadMemory.
+ * @def PFN_gamGpuReadBar
+ * @brief Latest function-pointer type for ::gamGpuReadBar.
  */
-#define PFN_gamGpuReadMemory PFN_gamGpuReadMemory_v20
+#define PFN_gamGpuReadBar PFN_gamGpuReadBar_v20
 
 /**
- * @brief Function pointer for ::gamGpuReadMemory, introduced in OpenGAM 0.2.
+ * @brief Function pointer for ::gamGpuReadBar, introduced in OpenGAM 0.2.
+ *
+ * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from BAR
+ * offset \p offset through BAR \p bar of \p gpu into \p dst after a successful ::gamInit.
+ */
+typedef GAMresult GAMAPI (*PFN_gamGpuReadBar_v20)(GAMgpu gpu, GAMbar bar, uint64_t offset, void* dst, size_t size);
+
+/**
+ * @def PFN_gamGpuWriteBar
+ * @brief Latest function-pointer type for ::gamGpuWriteBar.
+ */
+#define PFN_gamGpuWriteBar PFN_gamGpuWriteBar_v20
+
+/**
+ * @brief Function pointer for ::gamGpuWriteBar, introduced in OpenGAM 0.2.
  *
  * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
- * virtual address \p virtAddr through the bound host window of \p gpu into \p dst after a successful ::gamInit.
+ * \p src into BAR offset \p offset through BAR \p bar of \p gpu after a successful ::gamInit.
  */
-typedef GAMresult GAMAPI (*PFN_gamGpuReadMemory_v20)(GAMgpu gpu, uint64_t virtAddr, void* dst, size_t size);
-
-/**
- * @def PFN_gamGpuWriteMemory
- * @brief Latest function-pointer type for ::gamGpuWriteMemory.
- */
-#define PFN_gamGpuWriteMemory PFN_gamGpuWriteMemory_v20
-
-/**
- * @brief Function pointer for ::gamGpuWriteMemory, introduced in OpenGAM 0.2.
- *
- * The pointed-to function has the same contract as the declaration in `opengam.h`: it copies \p size bytes from
- * \p src into virtual address \p virtAddr through the bound host window of \p gpu after a successful ::gamInit.
- */
-typedef GAMresult GAMAPI (*PFN_gamGpuWriteMemory_v20)(GAMgpu gpu, uint64_t virtAddr, const void* src, size_t size);
+typedef GAMresult GAMAPI (
+    *PFN_gamGpuWriteBar_v20)(GAMgpu gpu, GAMbar bar, uint64_t offset, const void* src, size_t size);
 
 /**
  * @def PFN_gamGpuSetSystemMemoryInterface

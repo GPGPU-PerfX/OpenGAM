@@ -5,11 +5,11 @@
 
 /**
  * @file gam_test_instance_block.h
- * @brief Test-only helpers that write instance blocks and bind the host window through the public C ABI.
+ * @brief Test-only helpers that write instance blocks and bind BAR windows through the public C ABI.
  *
  * `GamTestInstanceBlock` writes the page directory base words (at bytes 0x200 and 0x204) of an instance block with
- * ::gamGpuWritePhysicalMemory, encoded with the internal format in `gam_instance_block.h`, and commits host window
- * bindings with
+ * ::gamGpuWritePhysicalMemory, encoded with the internal format in `gam_instance_block.h`, and commits BAR bindings
+ * with
  * ::gamGpuWriteRegister in the documented low-then-high order. This type is linked only into `gamUnittests`.
  */
 
@@ -37,11 +37,14 @@ public:
     // Return the GAM_INST_PAGE_DIRECTORY_BASE_HI word for pageDirectoryBase.
     static std::uint32_t makePageDirectoryBaseHi(std::uint64_t pageDirectoryBase);
 
-    // Return the GAM_REG_BUS_HOST_WINDOW_BIND_LO value for mode, aperture, and the instance block at instBlockPhysAddr.
-    static std::uint32_t makeBindLo(std::uint32_t mode, std::uint32_t aperture, std::uint64_t instBlockPhysAddr);
+    // Return a BAR bind low word for mode, target, and the instance block at instBlockPhysAddr.
+    static std::uint32_t makeBindLo(std::uint32_t mode, std::uint32_t target, std::uint64_t instBlockPhysAddr);
 
-    // Return the GAM_REG_BUS_HOST_WINDOW_BIND_HI value for the instance block at instBlockPhysAddr.
+    // Return the BAR1 bind high word for the instance block at instBlockPhysAddr.
     static std::uint32_t makeBindHi(std::uint64_t instBlockPhysAddr);
+
+    // Return the BAR2 bind high word for the instance block at instBlockPhysAddr (20-bit PTR).
+    static std::uint32_t makeBar2BindHi(std::uint64_t instBlockPhysAddr);
 
     // Write pageDirectoryBaseLo and pageDirectoryBaseHi to the page directory base words of the instance block at
     // instBlockPhysAddr on gpu.
@@ -54,10 +57,16 @@ public:
     // block at instBlockPhysAddr on gpu.
     static GAMresult write(GAMgpu gpu, std::uint64_t instBlockPhysAddr, std::uint64_t pageDirectoryBase);
 
-    // Commit a virtual-mode host window binding of gpu to the device-memory instance block at instBlockPhysAddr.
+    // Commit a virtual-mode binding of bar on gpu to the device-memory instance block at instBlockPhysAddr.
+    static GAMresult bindVirtual(GAMgpu gpu, GAMbar bar, std::uint64_t instBlockPhysAddr);
+
+    // Commit a virtual-mode BAR1 binding of gpu to the device-memory instance block at instBlockPhysAddr.
     static GAMresult bindVirtual(GAMgpu gpu, std::uint64_t instBlockPhysAddr);
 
-    // Commit a physical-mode host window binding of gpu.
+    // Commit a physical-mode binding of bar on gpu with a device-memory TARGET.
+    static GAMresult bindPhysical(GAMgpu gpu, GAMbar bar);
+
+    // Commit a physical-mode BAR1 binding of gpu with a device-memory TARGET.
     static GAMresult bindPhysical(GAMgpu gpu);
 };
 

@@ -707,7 +707,14 @@ TEST(GamGpuRegistryGmmuTest, SuccessfulCreateRegistersGpuWithGmmu)
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pGpu = nullptr;
-    ASSERT_EQ(registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
+    ASSERT_EQ(registry.create(&pGpu,
+                              1,
+                              1,
+                              1,
+                              gam::util::settings::kMinDeviceMemorySize,
+                              gam::util::settings::kDefaultBar1Size,
+                              gam::util::settings::kDefaultBar2Size),
+              GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->handle(), 1);
     expectGpuGmmu(pGpu);
@@ -717,13 +724,25 @@ TEST(GamGpuRegistryGmmuTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pRejected = reinterpret_cast<gam::core::Gpu*>(0x1);
-    GAMresult              result    = registry.create(&pRejected, 0, 1, 1, gam::util::settings::kMinDeviceMemorySize);
+    GAMresult              result    = registry.create(&pRejected,
+                                       0,
+                                       1,
+                                       1,
+                                       gam::util::settings::kMinDeviceMemorySize,
+                                       gam::util::settings::kDefaultBar1Size,
+                                       gam::util::settings::kDefaultBar2Size);
     EXPECT_EQ(result, GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::core::Gpu*>(0x1));
     EXPECT_EQ(registry.count(), 0);
 
     gam::core::Gpu* pGpu = nullptr;
-    result               = registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize);
+    result               = registry.create(&pGpu,
+                             1,
+                             1,
+                             1,
+                             gam::util::settings::kMinDeviceMemorySize,
+                             gam::util::settings::kDefaultBar1Size,
+                             gam::util::settings::kDefaultBar2Size);
     ASSERT_EQ(result, GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     EXPECT_EQ(pGpu->handle(), 1);

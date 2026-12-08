@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "gam_bar.h"
 #include "gam_cmd_processor.h"
 #include "gam_device_memory.h"
 #include "gam_field.h"
@@ -37,7 +38,9 @@ constexpr gam::mmio::ChipIdentity kTestChipIdentity = {0x12, 0x34, 0x56, 0x78};
 constexpr std::uint32_t kUnimplementedOffsets[] = {
     GAM_REG_MC_BOOT_0 + 4U,
     gam::mmio::kChipIdentificationBankBase + gam::mmio::kChipIdentificationBankSize - 4U,
-    GAM_REG_BUS_HOST_WINDOW_BIND_HI + 4U,
+    GAM_REG_FUNC_BAR1_BIND_HI + 4U,
+    GAM_REG_FUNC_BAR2_BIND_LO - 4U,
+    GAM_REG_FUNC_BAR2_BIND_HI + 4U,
     GAM_REG_BUS_SW_SCRATCH(0) - 4U,
     GAM_REG_BUS_SW_SCRATCH(GAM_REG_BUS_SW_SCRATCH__COUNT),
     gam::mmio::kBusBankBase + gam::mmio::kBusBankSize - 4U,
@@ -89,9 +92,12 @@ protected:
         ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::mmio::RegisterFile::create(
-                      &m_pRegisterFile, kTestChipIdentity, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor),
-                  GAM_SUCCESS);
+        m_pBar1 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar1Size);
+        m_pBar2 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar2Size);
+        ASSERT_EQ(
+            gam::mmio::RegisterFile::create(
+                &m_pRegisterFile, kTestChipIdentity, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor, m_pBar1, m_pBar2),
+            GAM_SUCCESS);
         ASSERT_NE(m_pRegisterFile, nullptr);
     }
 
@@ -99,6 +105,10 @@ protected:
     {
         delete m_pRegisterFile;
         m_pRegisterFile = nullptr;
+        delete m_pBar1;
+        m_pBar1 = nullptr;
+        delete m_pBar2;
+        m_pBar2 = nullptr;
         delete m_pCmdProcessor;
         m_pCmdProcessor = nullptr;
         delete m_pGmmu;
@@ -110,6 +120,8 @@ protected:
     gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
     gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
+    gam::bar::Bar*               m_pBar1           = nullptr;
+    gam::bar::Bar*               m_pBar2           = nullptr;
     gam::mmio::RegisterFile*     m_pRegisterFile   = nullptr;
 };
 
@@ -189,8 +201,11 @@ TEST_F(GamRegisterFileTest, LayoutPlacesBoot0AtZeroAndScratchInTheBusBank)
 {
     EXPECT_EQ(GAM_REG_MC_BOOT_0, 0U);
     EXPECT_EQ(gam::mmio::kBusBankBase, 0x1000U);
-    EXPECT_EQ(GAM_REG_BUS_HOST_WINDOW_BIND_LO, 0x1000U);
-    EXPECT_EQ(GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0x1004U);
+    EXPECT_EQ(GAM_REG_FUNC_BAR1_BIND_LO, 0x00B80F60U);
+    EXPECT_EQ(GAM_REG_FUNC_BAR1_BIND_HI, 0x00B80F64U);
+    EXPECT_EQ(GAM_REG_FUNC_BAR2_BIND_LO, 0x00B80F70U);
+    EXPECT_EQ(GAM_REG_FUNC_BAR2_BIND_HI, 0x00B80F74U);
+    EXPECT_EQ(gam::mmio::kFunctionBankBase, 0x00B80000U);
     EXPECT_EQ(GAM_REG_BUS_SW_SCRATCH(0), 0x1100U);
     EXPECT_EQ(GAM_REG_BUS_SW_SCRATCH(GAM_REG_BUS_SW_SCRATCH__COUNT - 1U), 0x11FCU);
     EXPECT_EQ(gam::mmio::kRegisterSpaceSize, 16U * 1024U * 1024U);
@@ -200,7 +215,14 @@ TEST(GamGpuRegistryRegisterFileTest, SuccessfulCreateRegistersGpuWithRegisterFil
 {
     gam::core::GpuRegistry registry;
     gam::core::Gpu*        pGpu = nullptr;
-    ASSERT_EQ(registry.create(&pGpu, 1, 1, 1, gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
+    ASSERT_EQ(registry.create(&pGpu,
+                              1,
+                              1,
+                              1,
+                              gam::util::settings::kMinDeviceMemorySize,
+                              gam::util::settings::kDefaultBar1Size,
+                              gam::util::settings::kDefaultBar2Size),
+              GAM_SUCCESS);
     ASSERT_NE(pGpu, nullptr);
     ASSERT_NE(pGpu->getRegisterFile(), nullptr);
     EXPECT_EQ(pGpu->createRegisterFile(), GAM_ERROR_INVALID_VALUE);

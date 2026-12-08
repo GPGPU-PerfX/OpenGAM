@@ -16,6 +16,21 @@ namespace tests
 namespace helper
 {
 
+namespace
+{
+
+std::uint32_t bindLoRegister(GAMbar bar)
+{
+    return (bar == GAM_BAR_2) ? GAM_REG_FUNC_BAR2_BIND_LO : GAM_REG_FUNC_BAR1_BIND_LO;
+}
+
+std::uint32_t bindHiRegister(GAMbar bar)
+{
+    return (bar == GAM_BAR_2) ? GAM_REG_FUNC_BAR2_BIND_HI : GAM_REG_FUNC_BAR1_BIND_HI;
+}
+
+} // namespace
+
 // =====================================================================================================================
 std::uint32_t GamTestInstanceBlock::makePageDirectoryBaseLo(std::uint64_t pageDirectoryBase,
                                                             std::uint32_t aperture,
@@ -38,13 +53,13 @@ std::uint32_t GamTestInstanceBlock::makePageDirectoryBaseHi(std::uint64_t pageDi
 
 // =====================================================================================================================
 std::uint32_t GamTestInstanceBlock::makeBindLo(std::uint32_t mode,
-                                               std::uint32_t aperture,
+                                               std::uint32_t target,
                                                std::uint64_t instBlockPhysAddr)
 {
     std::uint32_t value = 0;
-    value               = GAM_FIELD_SET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE, value, mode);
-    value               = GAM_FIELD_SET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE, value, aperture);
-    value               = GAM_FIELD_SET(GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR,
+    value               = GAM_FIELD_SET(GAM_REG_FUNC_BAR_BIND_LO_MODE, value, mode);
+    value               = GAM_FIELD_SET(GAM_REG_FUNC_BAR_BIND_LO_TARGET, value, target);
+    value               = GAM_FIELD_SET(GAM_REG_FUNC_BAR_BIND_LO_PTR,
                           value,
                           static_cast<std::uint32_t>(instBlockPhysAddr >> gam::gmmu::kInstanceBlockShift));
     return value;
@@ -54,6 +69,12 @@ std::uint32_t GamTestInstanceBlock::makeBindLo(std::uint32_t mode,
 std::uint32_t GamTestInstanceBlock::makeBindHi(std::uint64_t instBlockPhysAddr)
 {
     return static_cast<std::uint32_t>(instBlockPhysAddr >> 32);
+}
+
+// =====================================================================================================================
+std::uint32_t GamTestInstanceBlock::makeBar2BindHi(std::uint64_t instBlockPhysAddr)
+{
+    return GAM_FIELD_SET(GAM_REG_FUNC_BAR2_BIND_HI_PTR, 0U, static_cast<std::uint32_t>(instBlockPhysAddr >> 32));
 }
 
 // =====================================================================================================================
@@ -104,25 +125,57 @@ GAMresult GamTestInstanceBlock::write(GAMgpu gpu, std::uint64_t instBlockPhysAdd
 }
 
 // =====================================================================================================================
-GAMresult GamTestInstanceBlock::bindVirtual(GAMgpu gpu, std::uint64_t instBlockPhysAddr)
+GAMresult GamTestInstanceBlock::bindVirtual(GAMgpu gpu, GAMbar bar, std::uint64_t instBlockPhysAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
-    result = gamGpuWriteRegister(gpu,
-                                 GAM_REG_BUS_HOST_WINDOW_BIND_LO,
-                                 makeBindLo(GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL,
-                                            GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY,
-                                            instBlockPhysAddr));
+    result = gamGpuWriteRegister(
+        gpu,
+        bindLoRegister(bar),
+        makeBindLo(
+            GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY, instBlockPhysAddr));
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to bind test host window, result=%d", result);
+        GAM_LOG_ERROR("failed to bind test bar, result=%d", result);
         return result;
     }
 
-    result = gamGpuWriteRegister(gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, makeBindHi(instBlockPhysAddr));
+    const std::uint32_t bindHi = (bar == GAM_BAR_2) ? makeBar2BindHi(instBlockPhysAddr) : makeBindHi(instBlockPhysAddr);
+    result                     = gamGpuWriteRegister(gpu, bindHiRegister(bar), bindHi);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to bind test host window, result=%d", result);
+        GAM_LOG_ERROR("failed to bind test bar, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult GamTestInstanceBlock::bindVirtual(GAMgpu gpu, std::uint64_t instBlockPhysAddr)
+{
+    return bindVirtual(gpu, GAM_BAR_1, instBlockPhysAddr);
+}
+
+// =====================================================================================================================
+GAMresult GamTestInstanceBlock::bindPhysical(GAMgpu gpu, GAMbar bar)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    result = gamGpuWriteRegister(
+        gpu,
+        bindLoRegister(bar),
+        makeBindLo(GAM_REG_FUNC_BAR_BIND_LO_MODE_PHYSICAL, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY, 0U));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to bind test bar, result=%d", result);
+        return result;
+    }
+
+    result = gamGpuWriteRegister(gpu, bindHiRegister(bar), 0U);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to bind test bar, result=%d", result);
         return result;
     }
 
@@ -132,27 +185,7 @@ GAMresult GamTestInstanceBlock::bindVirtual(GAMgpu gpu, std::uint64_t instBlockP
 // =====================================================================================================================
 GAMresult GamTestInstanceBlock::bindPhysical(GAMgpu gpu)
 {
-    GAMresult result = GAM_SUCCESS;
-
-    result = gamGpuWriteRegister(
-        gpu,
-        GAM_REG_BUS_HOST_WINDOW_BIND_LO,
-        makeBindLo(
-            GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_PHYSICAL, GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY, 0U));
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to bind test host window, result=%d", result);
-        return result;
-    }
-
-    result = gamGpuWriteRegister(gpu, GAM_REG_BUS_HOST_WINDOW_BIND_HI, 0U);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to bind test host window, result=%d", result);
-        return result;
-    }
-
-    return result;
+    return bindPhysical(gpu, GAM_BAR_1);
 }
 
 } // namespace helper

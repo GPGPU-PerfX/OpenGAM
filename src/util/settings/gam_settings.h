@@ -62,6 +62,21 @@ inline constexpr std::uint64_t kMaxDeviceMemorySize = 141ULL * 1024 * 1024 * 102
 /** Required alignment of DeviceMemorySize, in bytes. Matches the 4 KiB page size. */
 inline constexpr std::uint64_t kDeviceMemorySizeAlignment = 4096;
 
+/** Catalog default BAR1 size in bytes (256 MiB). Power of two. */
+inline constexpr std::uint64_t kDefaultBar1Size = 256ULL * 1024 * 1024;
+
+/** Catalog default BAR2 size in bytes (32 MiB). Power of two. */
+inline constexpr std::uint64_t kDefaultBar2Size = 32ULL * 1024 * 1024;
+
+/** Minimum allowed BAR size in bytes (4 KiB). */
+inline constexpr std::uint64_t kMinBarSize = 4096ULL;
+
+/** Maximum allowed BAR size in bytes (64 GiB). */
+inline constexpr std::uint64_t kMaxBarSize = 64ULL * 1024 * 1024 * 1024;
+
+/** Required alignment of Bar1Size and Bar2Size, in bytes. Matches the 4 KiB page size. */
+inline constexpr std::uint64_t kBarSizeAlignment = 4096;
+
 /**
  * Origin of an effective setting value, from lowest to highest precedence.
  */
@@ -127,6 +142,18 @@ struct Settings
 
     // Origin of deviceMemorySize.
     Source deviceMemorySizeSource;
+
+    // BAR1 size in bytes for each created GPU.
+    std::uint64_t bar1Size;
+
+    // Origin of bar1Size.
+    Source bar1SizeSource;
+
+    // BAR2 size in bytes for each created GPU.
+    std::uint64_t bar2Size;
+
+    // Origin of bar2Size.
+    Source bar2SizeSource;
 };
 
 /**

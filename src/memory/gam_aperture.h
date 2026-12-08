@@ -52,8 +52,8 @@ GAMresult decodeRunlistInstanceBlockAperture(std::uint32_t fieldValue, Aperture*
 // device memory in hardware) is rejected; it is not the PTE peer encoding.
 GAMresult decodeRunlistUserdAperture(std::uint32_t fieldValue, Aperture* pAperture);
 
-// Decode a host-window bind aperture field (0 device memory, 2/3 system memory).
-GAMresult decodeHostWindowBindAperture(std::uint32_t fieldValue, Aperture* pAperture);
+// Decode a bar bind aperture field (0 device memory, 2/3 system memory).
+GAMresult decodeBarBindTarget(std::uint32_t fieldValue, Aperture* pAperture);
 
 // Decode an instance-block page-directory aperture field (0 device memory, 1 invalid/unbind, 2/3 system memory). Peer
 // is not a page-directory encoding.

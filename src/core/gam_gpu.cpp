@@ -17,9 +17,6 @@ namespace gam
 namespace core
 {
 
-// Number of page translations a host window access keeps on the stack before it allocates a larger array.
-constexpr std::uint64_t kInlineTranslatedPageCount = 16;
-
 // =====================================================================================================================
 Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pciDeviceId, std::uint32_t pciClassCode)
     : m_ordinal(ordinal)
@@ -34,6 +31,8 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
     , m_pPhysicalMemory(nullptr)
     , m_pGmmu(nullptr)
     , m_pCmdProcessor(nullptr)
+    , m_pBar1(nullptr)
+    , m_pBar2(nullptr)
     , m_pRegisterFile(nullptr)
 {
     pthread_mutex_init(&m_mutex, nullptr);
@@ -43,6 +42,7 @@ Gpu::Gpu(int ordinal, GAMgpu handle, std::uint16_t pciVendorId, std::uint16_t pc
 Gpu::~Gpu()
 {
     destroyRegisterFile();
+    destroyBars();
     destroyCmdProcessor();
     destroyGmmu();
     destroyDeviceMemory();
@@ -380,6 +380,80 @@ cp::CmdProcessor* Gpu::getCmdProcessor()
 }
 
 // =====================================================================================================================
+GAMresult Gpu::createBars(std::uint64_t bar1Size, std::uint64_t bar2Size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((m_pBar1 != nullptr) || (m_pBar2 != nullptr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu bars, result=%d", result);
+        return result;
+    }
+
+    if ((m_pPhysicalMemory == nullptr) || (m_pGmmu == nullptr))
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to create gpu bars, result=%d", result);
+        return result;
+    }
+
+    bar::Bar* pBar1 = new (std::nothrow) bar::Bar(m_pPhysicalMemory, m_pGmmu, bar1Size);
+    if (pBar1 == nullptr)
+    {
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create gpu bars, result=%d", result);
+        return result;
+    }
+
+    bar::Bar* pBar2 = new (std::nothrow) bar::Bar(m_pPhysicalMemory, m_pGmmu, bar2Size);
+    if (pBar2 == nullptr)
+    {
+        delete pBar1;
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create gpu bars, result=%d", result);
+        return result;
+    }
+
+    m_pBar1 = pBar1;
+    m_pBar2 = pBar2;
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::destroyBars()
+{
+    delete m_pBar1;
+    m_pBar1 = nullptr;
+    delete m_pBar2;
+    m_pBar2 = nullptr;
+}
+
+// =====================================================================================================================
+const bar::Bar* Gpu::getBar1() const
+{
+    return m_pBar1;
+}
+
+// =====================================================================================================================
+bar::Bar* Gpu::getBar1()
+{
+    return const_cast<bar::Bar*>(static_cast<const Gpu*>(this)->getBar1());
+}
+
+// =====================================================================================================================
+const bar::Bar* Gpu::getBar2() const
+{
+    return m_pBar2;
+}
+
+// =====================================================================================================================
+bar::Bar* Gpu::getBar2()
+{
+    return const_cast<bar::Bar*>(static_cast<const Gpu*>(this)->getBar2());
+}
+
+// =====================================================================================================================
 GAMresult Gpu::createRegisterFile()
 {
     GAMresult result = GAM_SUCCESS;
@@ -391,7 +465,8 @@ GAMresult Gpu::createRegisterFile()
         return result;
     }
 
-    if ((m_pPhysicalMemory == nullptr) || (m_pGmmu == nullptr) || (m_pCmdProcessor == nullptr))
+    if ((m_pPhysicalMemory == nullptr) || (m_pGmmu == nullptr) || (m_pCmdProcessor == nullptr) ||
+        (m_pBar1 == nullptr) || (m_pBar2 == nullptr))
     {
         result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -399,8 +474,8 @@ GAMresult Gpu::createRegisterFile()
     }
 
     mmio::RegisterFile* pRegisterFile = nullptr;
-    result =
-        mmio::RegisterFile::create(&pRegisterFile, kSoftwareChipIdentity, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor);
+    result                            = mmio::RegisterFile::create(
+        &pRegisterFile, kSoftwareChipIdentity, m_pPhysicalMemory, m_pGmmu, m_pCmdProcessor, m_pBar1, m_pBar2);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu register file, result=%d", result);
@@ -470,6 +545,16 @@ GAMresult Gpu::getAttributeLocked(GAMgpuAttribute attribute, std::uint64_t* pVal
     case GAM_GPU_ATTRIBUTE_DEVICE_MEMORY_SIZE: {
         GAM_ASSERT(m_pPhysicalMemory != nullptr);
         *pValue = m_pPhysicalMemory->getDeviceMemorySize();
+        return result;
+    }
+    case GAM_GPU_ATTRIBUTE_BAR1_SIZE: {
+        GAM_ASSERT(m_pBar1 != nullptr);
+        *pValue = m_pBar1->getSize();
+        return result;
+    }
+    case GAM_GPU_ATTRIBUTE_BAR2_SIZE: {
+        GAM_ASSERT(m_pBar2 != nullptr);
+        *pValue = m_pBar2->getSize();
         return result;
     }
     default:
@@ -588,162 +673,62 @@ GAMresult Gpu::writeRegisterLocked(std::uint32_t offset, std::uint32_t value)
 }
 
 // =====================================================================================================================
-GAMresult Gpu::readMemory(std::uint64_t virtAddr, void* pDst, std::size_t size) const
+GAMresult Gpu::readBar(GAMbar bar, std::uint64_t offset, void* pDst, std::size_t size) const
 {
     GAMresult result = GAM_SUCCESS;
 
     pthread_mutex_lock(&m_mutex);
-    result = readMemoryLocked(virtAddr, pDst, size);
+    result = readBarLocked(bar, offset, pDst, size);
     pthread_mutex_unlock(&m_mutex);
     return result;
 }
 
 // =====================================================================================================================
-GAMresult Gpu::writeMemory(std::uint64_t virtAddr, const void* pSrc, std::size_t size)
+GAMresult Gpu::writeBar(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
     pthread_mutex_lock(&m_mutex);
-    result = writeMemoryLocked(virtAddr, pSrc, size);
+    result = writeBarLocked(bar, offset, pSrc, size);
     pthread_mutex_unlock(&m_mutex);
     return result;
 }
 
 // =====================================================================================================================
-GAMresult Gpu::translateRangeLocked(std::uint64_t     virtAddr,
-                                    std::size_t       size,
-                                    std::uint64_t*    pPhysAddrs,
-                                    memory::Aperture* pLeafApertures,
-                                    std::uint64_t     pageCount) const
+const bar::Bar* Gpu::getBarLocked(GAMbar bar) const
 {
-    GAMresult result = GAM_SUCCESS;
-
-    GAM_ASSERT(m_pGmmu != nullptr);
-    GAM_ASSERT(m_pPhysicalMemory != nullptr);
-    GAM_ASSERT(m_pRegisterFile != nullptr);
-    GAM_ASSERT(pPhysAddrs != nullptr);
-    GAM_ASSERT(pLeafApertures != nullptr);
-
-    const mmio::BusBank& busBank = m_pRegisterFile->getBusBank();
-    GAM_ASSERT(busBank.getHostWindowMode() == mmio::HostWindowMode::Virtual);
-
-    const memory::Aperture pageDirectoryAperture = busBank.getHostWindowPageDirectoryAperture();
-    const std::uint64_t    pageDirectoryBase     = busBank.getHostWindowPageDirectoryBase();
-    const std::uint64_t    memSize               = m_pPhysicalMemory->getDeviceMemorySize();
-    std::uint64_t          pageVirtAddr          = virtAddr & ~(gmmu::kPageSize - 1U);
-    std::uint64_t          offset                = virtAddr & (gmmu::kPageSize - 1U);
-    std::uint64_t          remaining             = static_cast<std::uint64_t>(size);
-    for (std::uint64_t page = 0; page < pageCount; ++page)
+    if (bar == GAM_BAR_1)
     {
-        const std::uint64_t chunkSize    = std::min(gmmu::kPageSize - offset, remaining);
-        std::uint64_t       physAddr     = 0;
-        memory::Aperture    leafAperture = memory::Aperture::DeviceMemory;
-        result                           = m_pGmmu->translateFromPageDirectoryBase(
-            pageDirectoryAperture, pageDirectoryBase, pageVirtAddr + offset, &physAddr, &leafAperture);
-        if (result != GAM_SUCCESS)
-        {
-            GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
-            return result;
-        }
-
-        // Device-memory leaves are range-checked here. System-memory leaves are checked by the bus port on access.
-        if (leafAperture == memory::Aperture::DeviceMemory)
-        {
-            if ((physAddr > memSize) || (chunkSize > (memSize - physAddr)))
-            {
-                result = GAM_ERROR_NOT_MAPPED;
-                GAM_LOG_ERROR("failed to translate virtual address range, result=%d", result);
-                return result;
-            }
-        }
-
-        pPhysAddrs[page]     = physAddr;
-        pLeafApertures[page] = leafAperture;
-        pageVirtAddr += gmmu::kPageSize;
-        remaining -= chunkSize;
-        offset = 0;
+        return m_pBar1;
     }
 
-    return result;
+    if (bar == GAM_BAR_2)
+    {
+        return m_pBar2;
+    }
+
+    return nullptr;
 }
 
 // =====================================================================================================================
-GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t size) const
+bar::Bar* Gpu::getBarLocked(GAMbar bar)
+{
+    return const_cast<bar::Bar*>(static_cast<const Gpu*>(this)->getBarLocked(bar));
+}
+
+// =====================================================================================================================
+GAMresult Gpu::readBarLocked(GAMbar bar, std::uint64_t offset, void* pDst, std::size_t size) const
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pPhysicalMemory != nullptr);
-    GAM_ASSERT(m_pRegisterFile != nullptr);
     GAM_ASSERT(pDst != nullptr);
-    GAM_ASSERT(gmmu::isVirtualAddressInRange(virtAddr));
 
-    // The host window translates only after a virtual-mode binding has been committed.
-    if (m_pRegisterFile->getBusBank().getHostWindowMode() != mmio::HostWindowMode::Virtual)
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
-        return result;
-    }
-
-    if (size == 0U)
-    {
-        return result;
-    }
-
-    const std::uint64_t offset = virtAddr & (gmmu::kPageSize - 1U);
-    const std::uint64_t pageCount =
-        (offset + static_cast<std::uint64_t>(size) + gmmu::kPageSize - 1U) / gmmu::kPageSize;
-    std::uint64_t     inlinePhysAddrs[kInlineTranslatedPageCount];
-    memory::Aperture  inlineLeafApertures[kInlineTranslatedPageCount];
-    std::uint64_t*    pPhysAddrs     = inlinePhysAddrs;
-    memory::Aperture* pLeafApertures = inlineLeafApertures;
-    if (pageCount > kInlineTranslatedPageCount)
-    {
-        pPhysAddrs = new (std::nothrow) std::uint64_t[pageCount];
-        if (pPhysAddrs == nullptr)
-        {
-            result = GAM_ERROR_OUT_OF_MEMORY;
-            GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
-            return result;
-        }
-
-        pLeafApertures = new (std::nothrow) memory::Aperture[pageCount];
-        if (pLeafApertures == nullptr)
-        {
-            delete[] pPhysAddrs;
-            result = GAM_ERROR_OUT_OF_MEMORY;
-            GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
-            return result;
-        }
-    }
-
-    // Translate every page before copying, so a failed translation leaves pDst unchanged.
-    result = translateRangeLocked(virtAddr, size, pPhysAddrs, pLeafApertures, pageCount);
-    if (result == GAM_SUCCESS)
-    {
-        std::uint8_t* pBytes     = static_cast<std::uint8_t*>(pDst);
-        std::uint64_t pageOffset = offset;
-        std::uint64_t remaining  = static_cast<std::uint64_t>(size);
-        for (std::uint64_t page = 0; (page < pageCount) && (result == GAM_SUCCESS); ++page)
-        {
-            const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
-            result                        = m_pPhysicalMemory->read(
-                pLeafApertures[page], pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
-            pBytes += chunkSize;
-            remaining -= chunkSize;
-            pageOffset = 0;
-        }
-    }
-
-    if (pPhysAddrs != inlinePhysAddrs)
-    {
-        delete[] pPhysAddrs;
-        delete[] pLeafApertures;
-    }
-
+    const bar::Bar* pBar = getBarLocked(bar);
+    GAM_ASSERT(pBar != nullptr);
+    result = pBar->read(offset, pDst, size);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to read bar, result=%d", result);
         return result;
     }
 
@@ -751,84 +736,18 @@ GAMresult Gpu::readMemoryLocked(std::uint64_t virtAddr, void* pDst, std::size_t 
 }
 
 // =====================================================================================================================
-GAMresult Gpu::writeMemoryLocked(std::uint64_t virtAddr, const void* pSrc, std::size_t size)
+GAMresult Gpu::writeBarLocked(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(m_pPhysicalMemory != nullptr);
-    GAM_ASSERT(m_pRegisterFile != nullptr);
     GAM_ASSERT(pSrc != nullptr);
-    GAM_ASSERT(gmmu::isVirtualAddressInRange(virtAddr));
 
-    // The host window translates only after a virtual-mode binding has been committed.
-    if (m_pRegisterFile->getBusBank().getHostWindowMode() != mmio::HostWindowMode::Virtual)
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
-        return result;
-    }
-
-    if (size == 0U)
-    {
-        return result;
-    }
-
-    const std::uint64_t offset = virtAddr & (gmmu::kPageSize - 1U);
-    const std::uint64_t pageCount =
-        (offset + static_cast<std::uint64_t>(size) + gmmu::kPageSize - 1U) / gmmu::kPageSize;
-    std::uint64_t     inlinePhysAddrs[kInlineTranslatedPageCount];
-    memory::Aperture  inlineLeafApertures[kInlineTranslatedPageCount];
-    std::uint64_t*    pPhysAddrs     = inlinePhysAddrs;
-    memory::Aperture* pLeafApertures = inlineLeafApertures;
-    if (pageCount > kInlineTranslatedPageCount)
-    {
-        pPhysAddrs = new (std::nothrow) std::uint64_t[pageCount];
-        if (pPhysAddrs == nullptr)
-        {
-            result = GAM_ERROR_OUT_OF_MEMORY;
-            GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
-            return result;
-        }
-
-        pLeafApertures = new (std::nothrow) memory::Aperture[pageCount];
-        if (pLeafApertures == nullptr)
-        {
-            delete[] pPhysAddrs;
-            result = GAM_ERROR_OUT_OF_MEMORY;
-            GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
-            return result;
-        }
-    }
-
-    // Translate every page before writing, so a failed translation leaves memory unchanged. The stored translations are
-    // used for the copy, so bytes written here that overwrite page-table entries do not change where the rest of this
-    // access goes.
-    result = translateRangeLocked(virtAddr, size, pPhysAddrs, pLeafApertures, pageCount);
-    if (result == GAM_SUCCESS)
-    {
-        const std::uint8_t* pBytes     = static_cast<const std::uint8_t*>(pSrc);
-        std::uint64_t       pageOffset = offset;
-        std::uint64_t       remaining  = static_cast<std::uint64_t>(size);
-        for (std::uint64_t page = 0; (page < pageCount) && (result == GAM_SUCCESS); ++page)
-        {
-            const std::uint64_t chunkSize = std::min(gmmu::kPageSize - pageOffset, remaining);
-            result                        = m_pPhysicalMemory->write(
-                pLeafApertures[page], pPhysAddrs[page], pBytes, static_cast<std::size_t>(chunkSize));
-            pBytes += chunkSize;
-            remaining -= chunkSize;
-            pageOffset = 0;
-        }
-    }
-
-    if (pPhysAddrs != inlinePhysAddrs)
-    {
-        delete[] pPhysAddrs;
-        delete[] pLeafApertures;
-    }
-
+    bar::Bar* pBar = const_cast<Gpu*>(this)->getBarLocked(bar);
+    GAM_ASSERT(pBar != nullptr);
+    result = pBar->write(offset, pSrc, size);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to write bar, result=%d", result);
         return result;
     }
 

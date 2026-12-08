@@ -19,6 +19,6 @@ _gamGpuReadPhysicalMemory
 _gamGpuWritePhysicalMemory
 _gamGpuReadRegister
 _gamGpuWriteRegister
-_gamGpuReadMemory
-_gamGpuWriteMemory
+_gamGpuReadBar
+_gamGpuWriteBar
 _gamGpuSetSystemMemoryInterface

@@ -29,6 +29,7 @@ add_subdirectory(src/gpc)
 add_subdirectory(src/memory)
 add_subdirectory(src/gmmu)
 add_subdirectory(src/cp)
+add_subdirectory(src/bar)
 add_subdirectory(src/mmio)
 add_subdirectory(src/core)
 
@@ -109,7 +110,7 @@ add_executable(gamUnittests
     tests/gam_data_path_concurrency_test.cpp
     tests/gam_field_test.cpp
     tests/gam_register_test.cpp
-    tests/gam_host_window_test.cpp
+    tests/gam_bar_test.cpp
     tests/gam_mmu_invalidate_test.cpp
     tests/gam_runlist_test.cpp
     tests/gam_instance_block_test.cpp
@@ -117,7 +118,7 @@ add_executable(gamUnittests
     tests/gam_system_memory_interface_test.cpp
     tests/gam_physical_memory_bus_test.cpp
     tests/gam_runlist_system_memory_test.cpp
-    tests/gam_host_window_system_memory_test.cpp
+    tests/gam_bar_system_memory_test.cpp
 )
 
 target_include_directories(gamUnittests PRIVATE

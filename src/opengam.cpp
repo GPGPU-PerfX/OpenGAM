@@ -8,24 +8,9 @@
 
 #include <opengam.h>
 
+#include <cstdint>
 #include "gam_global_manager.h"
 #include "gam_log.h"
-#include "gam_page_table.h"
-
-#include <cstdint>
-
-namespace
-{
-
-// Return true when [virtAddr, virtAddr + size) lies in the implemented virtual address space, without computing
-// virtAddr + size.
-bool isVirtualRangeInRange(std::uint64_t virtAddr, std::size_t size)
-{
-    const std::uint64_t limit = gam::gmmu::kVirtualAddressMask + 1U;
-    return gam::gmmu::isVirtualAddressInRange(virtAddr) && (static_cast<std::uint64_t>(size) <= (limit - virtAddr));
-}
-
-} // namespace
 
 // =====================================================================================================================
 extern "C" GAMresult GAMAPI gamModelGetVersion(int* version)
@@ -323,14 +308,21 @@ extern "C" GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uin
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, uint64_t virtAddr, void* dst, size_t size)
+extern "C" GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* dst, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
     if (dst == nullptr)
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to read bar, result=%d", result);
+        return result;
+    }
+
+    if ((bar != GAM_BAR_1) && (bar != GAM_BAR_2))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read bar, result=%d", result);
         return result;
     }
 
@@ -338,21 +330,14 @@ extern "C" GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, uint64_t virtAddr, void
     result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to read bar, result=%d", result);
         return result;
     }
 
-    if (!isVirtualRangeInRange(virtAddr, size))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
-        return result;
-    }
-
-    result = pGpu->readMemory(virtAddr, dst, size);
+    result = pGpu->readBar(bar, offset, dst, size);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to read virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to read bar, result=%d", result);
         return result;
     }
 
@@ -360,14 +345,21 @@ extern "C" GAMresult GAMAPI gamGpuReadMemory(GAMgpu gpu, uint64_t virtAddr, void
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuWriteMemory(GAMgpu gpu, uint64_t virtAddr, const void* src, size_t size)
+extern "C" GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offset, const void* src, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
     if (src == nullptr)
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to write bar, result=%d", result);
+        return result;
+    }
+
+    if ((bar != GAM_BAR_1) && (bar != GAM_BAR_2))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write bar, result=%d", result);
         return result;
     }
 
@@ -375,21 +367,14 @@ extern "C" GAMresult GAMAPI gamGpuWriteMemory(GAMgpu gpu, uint64_t virtAddr, con
     result               = gam::core::GlobalManager::getInstance().getGpuByHandle(gpu, &pGpu);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to write bar, result=%d", result);
         return result;
     }
 
-    if (!isVirtualRangeInRange(virtAddr, size))
-    {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
-        return result;
-    }
-
-    result = pGpu->writeMemory(virtAddr, src, size);
+    result = pGpu->writeBar(bar, offset, src, size);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to write virtual memory, result=%d", result);
+        GAM_LOG_ERROR("failed to write bar, result=%d", result);
         return result;
     }
 

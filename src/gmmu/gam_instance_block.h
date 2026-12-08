@@ -9,7 +9,7 @@
  *
  * An instance block is a 4 KiB, 4 KiB aligned structure in device memory or system memory that describes one virtual
  * address space. Software writes a device-memory instance block with the device-memory write interface, or a
- * system-memory instance block through the system-memory bus. The host window bind registers point at one instance
+ * system-memory instance block through the system-memory bus. The BAR bind registers point at one instance
  * block, and each channel entry of a submitted runlist points at one. Fields use the byte offset and `high:low`
  * notation of the register definitions, and are read with the `gam_field.h` helpers. This header is internal and is not
  * installed.

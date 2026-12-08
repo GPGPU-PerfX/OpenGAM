@@ -16,7 +16,7 @@ namespace memory
 namespace
 {
 
-// Field encodings shared by the runlist submit base, runlist channel-entry, and host-window bind apertures: 0 is
+// Field encodings shared by the runlist submit base, runlist channel-entry, and bar bind apertures: 0 is
 // device memory, 2 is coherent system memory, and 3 is non-coherent system memory.
 constexpr std::uint32_t kFieldApertureDeviceMemory            = 0U;
 constexpr std::uint32_t kFieldApertureSystemMemoryCoherent    = 2U;
@@ -94,9 +94,9 @@ GAMresult decodeRunlistUserdAperture(std::uint32_t fieldValue, Aperture* pApertu
 }
 
 // =====================================================================================================================
-GAMresult decodeHostWindowBindAperture(std::uint32_t fieldValue, Aperture* pAperture)
+GAMresult decodeBarBindTarget(std::uint32_t fieldValue, Aperture* pAperture)
 {
-    return decodeSystemMemoryCapableAperture(fieldValue, pAperture, "host window bind");
+    return decodeSystemMemoryCapableAperture(fieldValue, pAperture, "bar bind target");
 }
 
 // =====================================================================================================================

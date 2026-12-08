@@ -8,6 +8,7 @@
 add_library(mmio STATIC
     gam_bus_bank.cpp
     gam_chip_identification_bank.cpp
+    gam_function_bank.cpp
     gam_mmu_bank.cpp
     gam_register_file.cpp
     gam_runlist_bank.cpp
@@ -33,4 +34,4 @@ target_compile_options(mmio PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )
 
-target_link_libraries(mmio PUBLIC util memory gmmu cp)
+target_link_libraries(mmio PUBLIC util memory gmmu cp bar)

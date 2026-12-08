@@ -21,8 +21,8 @@ opengam {
         gamGpuWritePhysicalMemory;
         gamGpuReadRegister;
         gamGpuWriteRegister;
-        gamGpuReadMemory;
-        gamGpuWriteMemory;
+        gamGpuReadBar;
+        gamGpuWriteBar;
         gamGpuSetSystemMemoryInterface;
     local:
         *;

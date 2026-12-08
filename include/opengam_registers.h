@@ -69,83 +69,6 @@
  */
 
 /**
- * Host window bind register, low word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset.
- *
- * The host window is the path that ::gamGpuReadMemory and ::gamGpuWriteMemory use. Its binding is set by writing this
- * register and then ::GAM_REG_BUS_HOST_WINDOW_BIND_HI. A write to this register only stages its value; it does not
- * change the committed binding. A write to ::GAM_REG_BUS_HOST_WINDOW_BIND_HI commits a binding made of the staged low
- * word and the written high word. Every effect of the commit completes before ::gamGpuWriteRegister returns, so
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_PENDING always reads 0 afterward.
- *
- * Committing ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_PHYSICAL always succeeds. The window leaves virtual mode, and
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE and ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR are not checked. Physical mode
- * is the reset state and means that the window is not bound to an instance block; it does not open a second physical
- * access path, which stays with ::gamGpuReadPhysicalMemory and ::gamGpuWritePhysicalMemory.
- *
- * Committing ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL binds the window to the 4 KiB instance block at physical
- * address `(BIND_HI.PTR << 32) | (BIND_LO.PTR << 12)` in device memory. The instance block is 4 KiB aligned, and
- * software fills it with ::gamGpuWritePhysicalMemory. The instance block uses the hardware layout. Its first 128
- * double words (bytes 0x000 through 0x1FF) are reserved for channel host state and are ignored. The page directory base
- * is in the two 32-bit words at word 128 (byte 0x200):
- *
- *     Byte 0x200, bits 1:0   : page directory aperture. 0 is device memory; 1 unbinds / is invalid; 2 is coherent
- * system memory; 3 is non-coherent system memory. Byte 0x200, bit  10    : `USE_VER2_PT_FORMAT`. It must be 1; 0 is
- * rejected. OpenGAM models this format with its own four-level layout of 4 KiB pages with 8-byte entries. Byte 0x200,
- * bits 31:12 : bits 31:12 of the page directory physical address. Byte 0x204, bits 31:0  : bits 63:32 of the page
- * directory physical address.
- *
- * Other bits and bytes of the instance block are reserved and ignored. That includes the hardware volatile bit (byte
- * 0x200, bit 2), the fault-replay bits (bits 4 and 5), the big-page-size bit (bit 11), and the subcontext page
- * directory bases from byte 0x298. The commit fails with ::GAM_ERROR_INVALID_VALUE when
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE is not 0, 2, or 3, when a device-memory instance block or device-memory
- * page directory does not lie entirely in device memory, when the instance block names page-directory aperture 1, or
- * when the instance block does not set `USE_VER2_PT_FORMAT`. A failed commit changes neither
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_HI nor the committed binding; the staged low word keeps its value. A successful commit
- * copies the page directory address, so a later change to the instance block takes effect only at the next successful
- * commit. Page-table entries are read on every window access.
- *
- * @todo Publish the instance-block and page-table formats in an installed header when those layouts are stabilized.
- */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO 0x00001000U
-
-/** Read-only. 1 while a binding is being committed and 0 when idle. Writes ignore this bit. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_PENDING 0 : 0
-
-/** Window mode requested by the next commit. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE 1 : 1
-
-/** The window is not bound to an instance block. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_PHYSICAL 0U
-
-/** The window translates virtual addresses through the page directory of the bound instance block. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_MODE_VIRTUAL 1U
-
-/** Aperture that holds the instance block. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE 3 : 2
-
-/** The instance block is in device memory. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_DEVICE_MEMORY 0U
-
-/** The instance block is in coherent system memory. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
-
-/** The instance block is in non-coherent system memory. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
-
-/** Bits 31:12 of the instance block physical address. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_LO_PTR 31 : 12
-
-/**
- * Host window bind register, high word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. A write
- * commits a binding as described for ::GAM_REG_BUS_HOST_WINDOW_BIND_LO. The register keeps the written value only when
- * the commit succeeds.
- */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_HI 0x00001004U
-
-/** Bits 63:32 of the instance block physical address. */
-#define GAM_REG_BUS_HOST_WINDOW_BIND_HI_PTR 31 : 0
-
-/**
  * Software scratch registers. Read-write and free for software use; the GPU does not interpret them. Each register
  * resets to 0 when the GPU is created and on ::gamGpuReset. `i` must be in the range 0 ..
  * ::GAM_REG_BUS_SW_SCRATCH__COUNT - 1.
@@ -157,6 +80,107 @@
 
 /** Value stored by software. */
 #define GAM_REG_BUS_SW_SCRATCH_VALUE 31 : 0
+
+/** @} */
+
+/**
+ * @defgroup GAM_REG_FUNC Function-register window (FUNC)
+ *
+ * The function-register window holds the BAR1 and BAR2 bind registers. Its base is the published function-register
+ * physical offset of this GPU class in the BAR0 register space. Software binds a BAR by writing the low word and then
+ * the high word of that BAR. A write to a low word only stages its value. A write to a high word commits a binding made
+ * of the staged low word and the written high word. Every effect of the commit completes before ::gamGpuWriteRegister
+ * returns, so ::GAM_REG_FUNC_BAR_BIND_LO_PENDING and ::GAM_REG_FUNC_BAR_BIND_LO_OUTSTANDING always read 0 afterward.
+ *
+ * @{
+ */
+
+/**
+ * Shared field layout of a BAR bind low word. The same bit positions apply to ::GAM_REG_FUNC_BAR1_BIND_LO and
+ * ::GAM_REG_FUNC_BAR2_BIND_LO.
+ */
+
+/** Read-only. 1 while a binding is being committed and 0 when idle. Writes ignore this bit. */
+#define GAM_REG_FUNC_BAR_BIND_LO_PENDING 0 : 0
+
+/** Read-only. 1 while a prior bind still has outstanding BAR traffic and 0 when idle. Writes ignore this bit. */
+#define GAM_REG_FUNC_BAR_BIND_LO_OUTSTANDING 1 : 1
+
+/** Window mode requested by the next commit. */
+#define GAM_REG_FUNC_BAR_BIND_LO_MODE 9 : 9
+
+/** The BAR offset is a physical address in the TARGET aperture. */
+#define GAM_REG_FUNC_BAR_BIND_LO_MODE_PHYSICAL 0U
+
+/** The BAR offset is a virtual address translated through the page directory of the bound instance block. */
+#define GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL 1U
+
+/**
+ * TARGET aperture. In virtual mode this is the aperture that holds the instance block. In physical mode this is the
+ * aperture that the BAR offset addresses directly.
+ */
+#define GAM_REG_FUNC_BAR_BIND_LO_TARGET 11 : 10
+
+/** Device memory. */
+#define GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY 0U
+
+/** Coherent system memory. */
+#define GAM_REG_FUNC_BAR_BIND_LO_TARGET_SYSTEM_MEMORY_COHERENT 2U
+
+/** Non-coherent system memory. */
+#define GAM_REG_FUNC_BAR_BIND_LO_TARGET_SYSTEM_MEMORY_NONCOHERENT 3U
+
+/** Bits 31:12 of the instance block physical address. Used by a virtual-mode commit. */
+#define GAM_REG_FUNC_BAR_BIND_LO_PTR 31 : 12
+
+/**
+ * BAR1 bind register, low word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset.
+ *
+ * Committing ::GAM_REG_FUNC_BAR_BIND_LO_MODE_PHYSICAL always succeeds. The BAR leaves virtual mode. TARGET is stored
+ * and used as the physical aperture for later ::gamGpuReadBar and ::gamGpuWriteBar calls. PTR is stored but not
+ * checked.
+ *
+ * Committing ::GAM_REG_FUNC_BAR_BIND_LO_MODE_VIRTUAL binds BAR1 to the 4 KiB instance block at physical address
+ * `(BIND_HI.PTR << 32) | (BIND_LO.PTR << 12)` in the TARGET aperture. The instance block uses the hardware layout
+ * described below: bytes 0x000 through 0x1FF are reserved for channel host state; the page
+ * directory base is in the two 32-bit words at byte 0x200. A successful commit copies the page directory aperture and
+ * base, so a later change to the instance block takes effect only at the next successful commit. A failed commit
+ * changes neither the high word nor the committed binding; the staged low word keeps its value.
+ *
+ * Page-table entries are read on every BAR access. Physical mode treats the BAR offset as a physical address in
+ * TARGET. Virtual mode treats the BAR offset as a virtual address in the bound address space.
+ *
+ * @todo Publish the instance-block and page-table formats in an installed header when those layouts are stabilized.
+ * @todo Allow a virtual-mode bind that names an invalid instance block to succeed and fail later accesses, matching
+ * the hardware unreachable-BAR idiom.
+ */
+#define GAM_REG_FUNC_BAR1_BIND_LO 0x00B80F60U
+
+/**
+ * BAR1 bind register, high word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. A write commits
+ * a BAR1 binding as described for ::GAM_REG_FUNC_BAR1_BIND_LO. The register keeps the written value only when the
+ * commit succeeds.
+ */
+#define GAM_REG_FUNC_BAR1_BIND_HI 0x00B80F64U
+
+/** Bits 63:32 of the instance block physical address for BAR1. */
+#define GAM_REG_FUNC_BAR1_BIND_HI_PTR 31 : 0
+
+/**
+ * BAR2 bind register, low word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. Fields and commit
+ * rules match ::GAM_REG_FUNC_BAR1_BIND_LO. BAR2 has its own bind state and does not share BAR1's committed binding.
+ */
+#define GAM_REG_FUNC_BAR2_BIND_LO 0x00B80F70U
+
+/**
+ * BAR2 bind register, high word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. A write commits
+ * a BAR2 binding. Only bits 19:0 of the PTR field are stored; bits above that are ignored and read back as 0. The
+ * instance-block address is `(BIND_HI.PTR << 32) | (BIND_LO.PTR << 12)` with that 20-bit high PTR.
+ */
+#define GAM_REG_FUNC_BAR2_BIND_HI 0x00B80F74U
+
+/** Bits 51:32 of the instance block physical address for BAR2. */
+#define GAM_REG_FUNC_BAR2_BIND_HI_PTR 19 : 0
 
 /** @} */
 
@@ -272,7 +296,7 @@
  * TSG ID, 0 through 31.
  *
  * Other bits and bytes of an entry are reserved and ignored. The instance block uses the format described for
- * ::GAM_REG_BUS_HOST_WINDOW_BIND_LO; it gives the page directory that the channel translates through. A submit does not
+ * the page directory that the channel translates through. A submit does not
  * read instance blocks. A channel reads the page directory base from its instance block each time it translates, so
  * software must fill the instance block before the channel uses it.
  *
