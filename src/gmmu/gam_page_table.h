@@ -24,6 +24,9 @@
  *
  *     Bits 2:1   : aperture. 0 is invalid, 1 is device memory, 2 is coherent system memory, and 3 is non-coherent
  *                  system memory. The PDE is valid when the aperture is not 0.
+ *     Bits 5:3   : directory attributes. Bit 3 marks the next-level table as not cached (or a sparse range when
+ *                  the aperture is 0), bit 4 disallows a parallel lookup through host page tables, and bit 5 is not
+ *                  defined. These bits grant or remove no access rights and are ignored by the walker.
  *     Bits 51:12 : page-aligned physical address of the next 4 KiB table page.
  *
  * Each PTE is one 64-bit entry:
@@ -31,9 +34,17 @@
  *     Bit 0      : valid. If clear, the walk fails.
  *     Bits 2:1   : aperture. 0 is device memory, 1 is peer (rejected), 2 is coherent system memory, and 3 is
  *                  non-coherent system memory.
+ *     Bits 7:3   : attribute field of a valid PTE, one flag per bit:
+ *                  bit 3 not cached, bit 4 privileged, bit 5 read-only, bit 6 atomics disabled, and
+ *                  bit 7 access counting disabled. All clear is a regular, read-write, atomic, cached page.
+ *                  When the valid bit is clear these bits select an invalid-entry subtype, which is not modeled.
+ *     Bits 11:8  : memory kind. 0 is linear, 1 to 5 are depth and stencil formats, 6 is generic memory, 7 is
+ *                  invalid, 8 to 14 are compressible kinds, and 15 is a scheduler message kind.
  *     Bits 51:12 : page-aligned physical address of the translated leaf page.
  *
- * Huge pages and dual-PDE formats are not modeled.
+ * The access rights of a page come only from its leaf PTE; directory entries do not merge rights across levels.
+ * Only the read-only flag is enforced. The other attributes and the memory kind are decoded and kept with the
+ * cached translation for later stages. Huge pages and dual-PDE formats are not modeled.
  */
 
 #ifndef OPENGAM_GMMU_GAM_PAGE_TABLE_H
@@ -103,6 +114,62 @@ inline constexpr std::uint32_t kPteAperturePeer                    = 1U;
 inline constexpr std::uint32_t kPteApertureSystemMemoryCoherent    = 2U;
 inline constexpr std::uint32_t kPteApertureSystemMemoryNoncoherent = 3U;
 
+// Attribute field in bits 7:3 of a valid PTE.
+inline constexpr int           kPageTableEntryAttributeShift = 3;
+inline constexpr std::uint64_t kPageTableEntryAttributeMask  = 0x1FULL << kPageTableEntryAttributeShift;
+
+// Attribute-field flag: the page is not cached. Bit 0 of the field, bit 3 of the PTE.
+inline constexpr std::uint32_t kPageTableEntryAttributeUncached = 1U << 0;
+
+// Attribute-field flag: only privileged requesters may access the page. Bit 1 of the field, bit 4 of the PTE.
+inline constexpr std::uint32_t kPageTableEntryAttributePrivileged = 1U << 1;
+
+// Attribute-field flag: the page is read-only. Bit 2 of the field, bit 5 of the PTE.
+inline constexpr std::uint32_t kPageTableEntryAttributeReadOnly = 1U << 2;
+
+// Attribute-field flag: atomic accesses to the page are disabled. Bit 3 of the field, bit 6 of the PTE.
+inline constexpr std::uint32_t kPageTableEntryAttributeAtomicDisabled = 1U << 3;
+
+// Attribute-field flag: access counting is disabled for the page. Bit 4 of the field, bit 7 of the PTE.
+inline constexpr std::uint32_t kPageTableEntryAttributeAccessCountingDisabled = 1U << 4;
+
+// Memory kind field in bits 11:8 of a valid PTE.
+inline constexpr int           kPageTableEntryMemoryKindShift = 8;
+inline constexpr std::uint64_t kPageTableEntryMemoryKindMask  = 0xFULL << kPageTableEntryMemoryKindShift;
+
+// Directory attribute field in bits 5:3 of a PDE. The walker ignores it.
+inline constexpr int           kPageDirectoryEntryAttributeShift = 3;
+inline constexpr std::uint64_t kPageDirectoryEntryAttributeMask  = 0x7ULL << kPageDirectoryEntryAttributeShift;
+
+// Directory attribute flag: the next-level table is not cached. Bit 0 of the field, bit 3 of the PDE.
+inline constexpr std::uint32_t kPageDirectoryEntryAttributeUncached = 1U << 0;
+
+// Directory attribute flag: a parallel lookup through host page tables is not allowed. Bit 1 of the field, bit 4
+// of the PDE.
+inline constexpr std::uint32_t kPageDirectoryEntryAttributeAddressTranslationServiceDisallowed = 1U << 1;
+
+// Access attributes and memory kind decoded from a valid leaf page-table entry.
+struct PageAttributes
+{
+    // True when the page is read-only and a write access is not permitted.
+    bool readOnly;
+
+    // True when only privileged requesters may access the page. Not enforced yet.
+    bool privileged;
+
+    // True when atomic accesses to the page are disabled. Not enforced yet.
+    bool atomicDisabled;
+
+    // True when the page is not cached. Kept for a later cache model; it has no behavior yet.
+    bool uncached;
+
+    // True when access counting is disabled for the page. Kept only; access counters are not modeled.
+    bool accessCountingDisabled;
+
+    // Memory kind from PTE bits 11:8. Kept only; compression and memory-kind checks are not modeled.
+    std::uint32_t memoryKind;
+};
+
 // Return true if value is aligned to kPageSize.
 inline bool isPageAligned(std::uint64_t value)
 {
@@ -144,6 +211,23 @@ inline bool pageDirectoryEntryIsValid(std::uint64_t entry)
 inline bool pageTableEntryIsValid(std::uint64_t entry)
 {
     return (entry & kPageTableEntryValid) != 0U;
+}
+
+// Decode the attribute field and memory kind of a valid PTE.
+inline PageAttributes decodePageTableEntryAttributes(std::uint64_t entry)
+{
+    const std::uint32_t attributeField =
+        static_cast<std::uint32_t>((entry & kPageTableEntryAttributeMask) >> kPageTableEntryAttributeShift);
+
+    PageAttributes attributes         = {};
+    attributes.readOnly               = (attributeField & kPageTableEntryAttributeReadOnly) != 0U;
+    attributes.privileged             = (attributeField & kPageTableEntryAttributePrivileged) != 0U;
+    attributes.atomicDisabled         = (attributeField & kPageTableEntryAttributeAtomicDisabled) != 0U;
+    attributes.uncached               = (attributeField & kPageTableEntryAttributeUncached) != 0U;
+    attributes.accessCountingDisabled = (attributeField & kPageTableEntryAttributeAccessCountingDisabled) != 0U;
+    attributes.memoryKind =
+        static_cast<std::uint32_t>((entry & kPageTableEntryMemoryKindMask) >> kPageTableEntryMemoryKindShift);
+    return attributes;
 }
 
 // Encode aperture as the PDE bits 2:1 field, or return GAM_ERROR_INVALID_VALUE when aperture cannot be a PDE target.
@@ -302,18 +386,34 @@ inline std::uint64_t makePageDirectoryEntry(memory::Aperture aperture, std::uint
            (physicalAddress & kPageTableEntryAddressMask);
 }
 
-// Build a valid PTE that points at physicalAddress in aperture. Peer encodes cleanly; the walker still rejects it.
-inline std::uint64_t makePageTableEntry(memory::Aperture aperture, std::uint64_t physicalAddress)
+// Build a valid PTE that points at physicalAddress in aperture, with the given 5-bit attribute field and 4-bit memory
+// kind. Peer encodes cleanly; the walker still rejects it.
+inline std::uint64_t makePageTableEntry(memory::Aperture aperture,
+                                        std::uint64_t    physicalAddress,
+                                        std::uint32_t    attributeField,
+                                        std::uint32_t    memoryKind)
 {
     std::uint32_t   field        = 0;
+    std::uint64_t   entry        = 0;
     const GAMresult encodeResult = encodePageTableApertureField(aperture, &field);
-    if (encodeResult != GAM_SUCCESS)
+    if (encodeResult == GAM_SUCCESS)
     {
-        return 0;
+        entry = kPageTableEntryValid | (static_cast<std::uint64_t>(field) << kPageTableEntryApertureShift) |
+                ((static_cast<std::uint64_t>(attributeField) << kPageTableEntryAttributeShift) &
+                 kPageTableEntryAttributeMask) |
+                ((static_cast<std::uint64_t>(memoryKind) << kPageTableEntryMemoryKindShift) &
+                 kPageTableEntryMemoryKindMask) |
+                (physicalAddress & kPageTableEntryAddressMask);
     }
 
-    return kPageTableEntryValid | (static_cast<std::uint64_t>(field) << kPageTableEntryApertureShift) |
-           (physicalAddress & kPageTableEntryAddressMask);
+    return entry;
+}
+
+// Build a valid regular read-write PTE with memory kind 0 that points at physicalAddress in aperture. Peer encodes
+// cleanly; the walker still rejects it.
+inline std::uint64_t makePageTableEntry(memory::Aperture aperture, std::uint64_t physicalAddress)
+{
+    return makePageTableEntry(aperture, physicalAddress, 0U, 0U);
 }
 
 // Build a valid device-memory PTE for physicalAddress. Kept for call sites that map only device memory.

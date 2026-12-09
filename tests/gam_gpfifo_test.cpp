@@ -15,6 +15,7 @@
 #include "gam_gpfifo.h"
 #include "gam_gpu.h"
 #include "gam_instance_block.h"
+#include "gam_page_table.h"
 #include "gam_pushbuffer.h"
 #include "gam_userd.h"
 
@@ -234,6 +235,19 @@ protected:
         return value;
     }
 
+    // Rewrite the leaf PTE of virtAddr as a read-only device-memory PTE for page. Run before the first doorbell so no
+    // translation of virtAddr is cached yet.
+    void makePageReadOnly(std::uint64_t virtAddr, std::uint64_t page)
+    {
+        std::uint64_t pteAddr = 0;
+        ASSERT_EQ(m_builder.getEntryPhysAddr(m_root, virtAddr, 3, &pteAddr), GAM_SUCCESS);
+        ASSERT_EQ(m_builder.writeEntry(
+                      pteAddr,
+                      gam::gmmu::makePageTableEntry(
+                          gam::memory::Aperture::DeviceMemory, page, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U)),
+                  GAM_SUCCESS);
+    }
+
     GAMgpu                  m_gpu = 0;
     GamTestPageAllocator    m_allocator{kTestDeviceMemorySize};
     GamTestPageTableBuilder m_builder{0, &m_allocator};
@@ -400,6 +414,61 @@ TEST_F(GamGpfifoTest, UnmappedPushbufferReturnsNotMappedAndFaults)
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 9), GAM_ERROR_NOT_MAPPED);
     EXPECT_TRUE(getChannel(9)->isFaulted());
     EXPECT_EQ(readInstGet(), 0U); // stopped on failing entry
+}
+
+TEST_F(GamGpfifoTest, SemaphoreReleaseToReadOnlyPageReturnsNotPermittedAndStopsTheChannel)
+{
+    setupChannel(4, 2);
+    makePageReadOnly(kSemaphoreVirtBase, m_semaPage);
+
+    const std::vector<std::uint32_t> pbWords = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase >> 32),
+        0xA5A5A5A5U,
+        0U,
+        makeSemExecuteRelease(false),
+    };
+    writePushbuffer(pbWords);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
+    setUserdPut(1);
+
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_NOT_PERMITTED);
+    EXPECT_TRUE(getChannel(4)->isFaulted());
+    EXPECT_EQ(readInstGet(), 0U); // stopped on the failing entry
+
+    std::uint32_t seen = 0xFFFFFFFFU;
+    ASSERT_EQ(readPhys(m_semaPage, &seen, sizeof(seen)), GAM_SUCCESS);
+    EXPECT_EQ(seen, 0U);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_ILLEGAL_STATE);
+}
+
+TEST_F(GamGpfifoTest, ReadOnlyGpfifoAndPushbufferPagesStillExecute)
+{
+    setupChannel(5, 2);
+    makePageReadOnly(kGpfifoVirtBase, m_gpfifoPage);
+    makePageReadOnly(kPushbufferVirtBase, m_pbPage);
+
+    const std::uint32_t              payload = 0x5A5A5A5AU;
+    const std::vector<std::uint32_t> pbWords = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase >> 32),
+        payload,
+        0U,
+        makeSemExecuteRelease(false),
+    };
+    writePushbuffer(pbWords);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
+    setUserdPut(1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(5)->isFaulted());
+    EXPECT_EQ(readInstGet(), 1U);
+
+    std::uint32_t seen = 0;
+    ASSERT_EQ(readPhys(m_semaPage, &seen, sizeof(seen)), GAM_SUCCESS);
+    EXPECT_EQ(seen, payload);
 }
 
 TEST_F(GamGpfifoTest, UnbindClearsFault)

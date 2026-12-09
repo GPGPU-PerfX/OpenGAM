@@ -20,6 +20,10 @@
  * uses the base committed by a BAR window bind registers, and a channel uses the base held by the instance block
  * that its runlist entry points at. Both translate through `translateFromPageDirectoryBase`, which looks up the TLB and
  * walks on a miss. Invalidate programming is through the MMU register bank.
+ *
+ * Each requester states whether it reads or writes. After the lookup or walk, the GMMU checks that access against the
+ * attributes of the leaf PTE, on a TLB hit and on a miss alike. Only the read-only attribute is enforced: a write to a
+ * read-only page returns GAM_ERROR_NOT_PERMITTED. A fault record for the violation is not modeled yet.
  */
 
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
@@ -38,6 +42,16 @@ namespace gam
 {
 namespace gmmu
 {
+
+// Kind of a virtual access that a requester asks the GMMU to translate.
+enum class AccessType : std::uint32_t
+{
+    // A load that only reads the page.
+    Read,
+
+    // A store that modifies the page. A read-only page does not permit it.
+    Write,
+};
 
 class Gmmu
 {
@@ -61,13 +75,15 @@ public:
     // Return the mutable non-owning physical memory this GMMU walks, or null when this GMMU has none.
     memory::PhysicalMemory* getPhysicalMemory();
 
-    // Translate virtAddr from the given page directory, using the TLB on a hit and walking on a miss, and write the
-    // physical address and leaf aperture. A walk that meets an invalid PDE, a clear PTE valid bit, or a failed physical
-    // read returns GAM_ERROR_NOT_MAPPED. A peer PTE is decoded then rejected with GAM_ERROR_INVALID_VALUE until a peer
-    // path exists.
+    // Translate virtAddr from the given page directory for an access of accessType, using the TLB on a hit and walking
+    // on a miss, then check the access against the page attributes and write the physical address and leaf aperture.
+    // A walk that meets an invalid PDE, a clear PTE valid bit, or a failed physical read returns GAM_ERROR_NOT_MAPPED.
+    // A peer PTE is decoded then rejected with GAM_ERROR_INVALID_VALUE until a peer path exists. A write to a
+    // read-only page returns GAM_ERROR_NOT_PERMITTED; the translation is still filled into the TLB.
     GAMresult translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
                                              std::uint64_t     pageDirectoryBase,
                                              std::uint64_t     virtAddr,
+                                             AccessType        accessType,
                                              std::uint64_t*    pPhysAddr,
                                              memory::Aperture* pLeafAperture) const;
 
@@ -92,12 +108,14 @@ public:
     GAMresult readTableEntry(memory::Aperture aperture, std::uint64_t physAddr, std::uint64_t* pEntry) const;
 
     // Walk the page tables from the page-aligned page directory without the TLB, and write the leaf page physical
-    // address and aperture. Each level is read with that level's own aperture.
+    // address, aperture, and page attributes. Each level is read with that level's own aperture. The attributes come
+    // only from the leaf PTE; directory attributes are ignored. No access check is made.
     GAMresult walkFromPageDirectoryBase(memory::Aperture  pdbAperture,
                                         std::uint64_t     pageDirectoryBase,
                                         std::uint64_t     virtAddr,
                                         std::uint64_t*    pPhysAddrPage,
-                                        memory::Aperture* pLeafAperture) const;
+                                        memory::Aperture* pLeafAperture,
+                                        PageAttributes*   pAttributes) const;
 
     // Clear the TLB. The GMMU and physical memory remain valid.
     void reset();
@@ -105,6 +123,10 @@ public:
 private:
     // Construct a GMMU with no physical memory and an empty TLB.
     Gmmu();
+
+    // Check an access of accessType against the page attributes. A write to a read-only page returns
+    // GAM_ERROR_NOT_PERMITTED. Privilege, atomic, cache, access-counting, and memory-kind attributes are not enforced.
+    static GAMresult checkPageAccess(const PageAttributes& attributes, AccessType accessType);
 
     // Non-owning pointer to the GPU's physical memory, or null when this GMMU has none.
     memory::PhysicalMemory* m_pPhysicalMemory;

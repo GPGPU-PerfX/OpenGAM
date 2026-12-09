@@ -78,10 +78,12 @@ public:
     // Return the channel channelId in the range 0 .. kMaxChannelCount-1.
     const Channel* getChannel(std::uint32_t channelId) const;
 
-    // Translate virtAddr for the channel channelId through the page directory held by its bound instance block, and
-    // write the physical address and leaf aperture. The instance block is read on every call.
+    // Translate virtAddr for an access of accessType by the channel channelId through the page directory held by its
+    // bound instance block, and write the physical address and leaf aperture. The instance block is read on every
+    // call. A write to a read-only page returns GAM_ERROR_NOT_PERMITTED.
     GAMresult translate(std::uint32_t     channelId,
                         std::uint64_t     virtAddr,
+                        gmmu::AccessType  accessType,
                         std::uint64_t*    pPhysAddr,
                         memory::Aperture* pLeafAperture) const;
 
@@ -93,11 +95,23 @@ private:
     // Loaded channel host state used while servicing one channel.
     struct ChannelHostState
     {
+        // Virtual address of the GPFIFO ring, read from the instance block.
         std::uint64_t gpfifoBase;
+
+        // Base-2 logarithm of the GPFIFO ring entry count, read from the instance block.
         std::uint32_t log2EntryCount;
+
+        // Index of the next GPFIFO entry to fetch, read from the instance block and saved back after servicing.
         std::uint32_t gpfifoGet;
+
+        // Index one past the last GPFIFO entry that software submitted, read from USERD.
         std::uint32_t gpfifoPut;
+
+        // Virtual address that the next semaphore release writes, kept in the instance block between services.
         std::uint64_t semaphoreVirtAddr;
+
+        // Payload that the next semaphore release writes, kept in the instance block; a 32-bit release uses the low
+        // word.
         std::uint64_t semaphorePayload;
     };
 

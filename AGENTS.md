@@ -75,7 +75,9 @@ This file is the working guide for changes in this repository:
   - Virtual mode translates each 4 KiB of a BAR offset through
     `Gmmu::translateFromPageDirectoryBase`, then accesses physical memory by leaf
     aperture. Physical mode treats the BAR offset as a physical address in TARGET.
-  - Page-table entries are read on every virtual access. There is no shared BAR TLB yet.
+  - Virtual-mode translations use the GMMU's PDB-tagged TLB. There is no separate BAR TLB yet.
+  - A virtual-mode write fails with `GAM_ERROR_NOT_PERMITTED` and writes no byte when any page of the range is
+    mapped read-only.
   - Built as the static library `libbar.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -99,6 +101,13 @@ This file is the working guide for changes in this repository:
   - `walkFromPageDirectoryBase` walks from a given page directory base without the
     TLB. `translateFromPageDirectoryBase` looks up the TLB first and walks on a miss.
     BAR windows and channels use that translate path.
+  - Every translate names an `AccessType` (`Read` or `Write`). After the lookup or walk,
+    the private `checkPageAccess` checks it against the leaf PTE attributes on both the
+    TLB hit and miss paths. Only the read-only attribute is enforced: a write to a
+    read-only page returns `GAM_ERROR_NOT_PERMITTED`, and the translation is still cached.
+    Directory-entry attribute bits are ignored. Privileged, atomic-disabled, uncached,
+    access-counting-disabled, and memory kind are decoded into `PageAttributes` and cached
+    in the TLB but not checked.
   - `gam_instance_block.h` defines the 4 KiB instance-block format (the hardware
     layout,
     with the channel host state in bytes 0x000 to 0x1FF
@@ -364,6 +373,7 @@ The workflow:
   - `GAM_ERROR_NOT_MAPPED` is 211.
   - `GAM_ERROR_INVALID_HANDLE` is 400.
   - `GAM_ERROR_ILLEGAL_STATE` is 401.
+  - `GAM_ERROR_NOT_PERMITTED` is 800.
   - `GAM_ERROR_UNKNOWN` is 999.
 
 - The published entry points are `gamInit`, `gamDeinit`, `gamModelGetVersion`,
@@ -587,8 +597,9 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE`.
   - In virtual mode every page is translated from the committed page directory base before
     any byte is copied. A page that does not translate returns `GAM_ERROR_NOT_MAPPED` and
-    changes neither the destination nor memory. System-memory leaves are allowed and go
-    through the system-memory bus port.
+    changes neither the destination nor memory. A write to a range with any read-only page
+    returns `GAM_ERROR_NOT_PERMITTED` and writes no byte; reads of read-only pages succeed.
+    System-memory leaves are allowed and go through the system-memory bus port.
   - In physical mode the offset is a physical address in the committed `TARGET` aperture.
   - Virtual-mode accesses use the PDB-tagged TLB. After a page-table change, software must
     invalidate through the MMU registers, or a later access may return a stale

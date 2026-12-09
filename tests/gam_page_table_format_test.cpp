@@ -38,6 +38,54 @@ TEST(GamPageTableFormatTest, PdeApertureEncodesValidityAndAddress)
               GAM_ERROR_NOT_MAPPED);
 }
 
+TEST(GamPageTableFormatTest, PteAttributeFieldAndMemoryKindUseBits7To3And11To8)
+{
+    const std::uint64_t physAddr = 0x0000000123456000ULL;
+    const std::uint64_t entry    = gam::gmmu::makePageTableEntry(
+        gam::memory::Aperture::DeviceMemory, physAddr, gam::gmmu::kPageTableEntryAttributeReadOnly, 0xFU);
+    EXPECT_EQ(entry & 0x1U, 0x1U);
+    EXPECT_EQ(entry & 0xF8U, 1ULL << 5);
+    EXPECT_EQ(entry & 0xF00U, 0xFULL << 8);
+    EXPECT_EQ(gam::gmmu::pageTableEntryAddress(entry), physAddr);
+    EXPECT_EQ(gam::gmmu::makePageTableEntry(physAddr),
+              gam::gmmu::makePageTableEntry(gam::memory::Aperture::DeviceMemory, physAddr, 0U, 0U));
+
+    // Each attribute flag selects one bit of the field, starting at PTE bit 3.
+    const struct
+    {
+        std::uint32_t flag;
+        int           bit;
+    } kFlags[] = {
+        {gam::gmmu::kPageTableEntryAttributeUncached, 3},
+        {gam::gmmu::kPageTableEntryAttributePrivileged, 4},
+        {gam::gmmu::kPageTableEntryAttributeReadOnly, 5},
+        {gam::gmmu::kPageTableEntryAttributeAtomicDisabled, 6},
+        {gam::gmmu::kPageTableEntryAttributeAccessCountingDisabled, 7},
+    };
+    for (const auto& flag : kFlags)
+    {
+        const std::uint64_t flagEntry =
+            gam::gmmu::makePageTableEntry(gam::memory::Aperture::DeviceMemory, physAddr, flag.flag, 0U);
+        EXPECT_EQ(flagEntry & gam::gmmu::kPageTableEntryAttributeMask, 1ULL << flag.bit) << "bit=" << flag.bit;
+    }
+
+    const gam::gmmu::PageAttributes attributes = gam::gmmu::decodePageTableEntryAttributes(0xFFFULL);
+    EXPECT_TRUE(attributes.uncached);
+    EXPECT_TRUE(attributes.privileged);
+    EXPECT_TRUE(attributes.readOnly);
+    EXPECT_TRUE(attributes.atomicDisabled);
+    EXPECT_TRUE(attributes.accessCountingDisabled);
+    EXPECT_EQ(attributes.memoryKind, 0xFU);
+
+    const gam::gmmu::PageAttributes none = gam::gmmu::decodePageTableEntryAttributes(physAddr | 0x1U);
+    EXPECT_FALSE(none.uncached);
+    EXPECT_FALSE(none.privileged);
+    EXPECT_FALSE(none.readOnly);
+    EXPECT_FALSE(none.atomicDisabled);
+    EXPECT_FALSE(none.accessCountingDisabled);
+    EXPECT_EQ(none.memoryKind, 0U);
+}
+
 TEST(GamPageTableFormatTest, PtePeerDecodesAndIsRejectedByWalker)
 {
     const std::uint64_t peerPte = gam::gmmu::makePageTableEntry(gam::memory::Aperture::Peer, 0x1000ULL);
@@ -76,9 +124,11 @@ TEST(GamPageTableFormatTest, PtePeerDecodesAndIsRejectedByWalker)
                   gam::memory::Aperture::DeviceMemory, l3 + gam::gmmu::pageTableIndex(va, 3) * 8ULL, peerPte),
               GAM_SUCCESS);
 
-    std::uint64_t         physAddrPage = 0;
-    gam::memory::Aperture leaf         = gam::memory::Aperture::DeviceMemory;
-    EXPECT_EQ(pGmmu->walkFromPageDirectoryBase(gam::memory::Aperture::DeviceMemory, root, va, &physAddrPage, &leaf),
+    std::uint64_t             physAddrPage = 0;
+    gam::memory::Aperture     leaf         = gam::memory::Aperture::DeviceMemory;
+    gam::gmmu::PageAttributes attributes   = {};
+    EXPECT_EQ(pGmmu->walkFromPageDirectoryBase(
+                  gam::memory::Aperture::DeviceMemory, root, va, &physAddrPage, &leaf, &attributes),
               GAM_ERROR_INVALID_VALUE);
 
     EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
@@ -130,8 +180,12 @@ TEST(GamPageTableFormatTest, MixedApertureWalkUsesEachLevel)
 
     std::uint64_t         physAddr     = 0;
     gam::memory::Aperture leafAperture = gam::memory::Aperture::Peer;
-    ASSERT_EQ(pGmmu->translateFromPageDirectoryBase(
-                  gam::memory::Aperture::DeviceMemory, root, va + 0x10ULL, &physAddr, &leafAperture),
+    ASSERT_EQ(pGmmu->translateFromPageDirectoryBase(gam::memory::Aperture::DeviceMemory,
+                                                    root,
+                                                    va + 0x10ULL,
+                                                    gam::gmmu::AccessType::Read,
+                                                    &physAddr,
+                                                    &leafAperture),
               GAM_SUCCESS);
     EXPECT_EQ(physAddr, leaf + 0x10ULL);
     EXPECT_EQ(leafAperture, gam::memory::Aperture::DeviceMemory);

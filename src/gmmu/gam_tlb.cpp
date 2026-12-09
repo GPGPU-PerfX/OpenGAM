@@ -48,7 +48,8 @@ bool Tlb::lookup(memory::Aperture  pdbAperture,
                  std::uint64_t     pdbPhysAddr,
                  std::uint64_t     virtAddrPage,
                  std::uint64_t*    pPhysAddrPage,
-                 memory::Aperture* pLeafAperture) const
+                 memory::Aperture* pLeafAperture,
+                 PageAttributes*   pAttributes) const
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
@@ -58,6 +59,7 @@ bool Tlb::lookup(memory::Aperture  pdbAperture,
         {
             *pPhysAddrPage = entry.physAddrPage;
             *pLeafAperture = entry.leafAperture;
+            *pAttributes   = entry.attributes;
             return true;
         }
     }
@@ -66,11 +68,12 @@ bool Tlb::lookup(memory::Aperture  pdbAperture,
 }
 
 // =====================================================================================================================
-void Tlb::fill(memory::Aperture pdbAperture,
-               std::uint64_t    pdbPhysAddr,
-               std::uint64_t    virtAddrPage,
-               std::uint64_t    physAddrPage,
-               memory::Aperture leafAperture)
+void Tlb::fill(memory::Aperture      pdbAperture,
+               std::uint64_t         pdbPhysAddr,
+               std::uint64_t         virtAddrPage,
+               std::uint64_t         physAddrPage,
+               memory::Aperture      leafAperture,
+               const PageAttributes& attributes)
 {
     const int set = setIndex(virtAddrPage);
     for (int way = 0; way < kTlbWayCount; ++way)
@@ -80,6 +83,7 @@ void Tlb::fill(memory::Aperture pdbAperture,
         {
             entry.physAddrPage = physAddrPage;
             entry.leafAperture = leafAperture;
+            entry.attributes   = attributes;
             return;
         }
     }
@@ -106,6 +110,7 @@ void Tlb::fill(memory::Aperture pdbAperture,
     entry.virtAddrPage = virtAddrPage;
     entry.physAddrPage = physAddrPage;
     entry.leafAperture = leafAperture;
+    entry.attributes   = attributes;
     m_nextWay[set]     = (m_nextWay[set] + 1) % kTlbWayCount;
 }
 

@@ -38,7 +38,7 @@ GAMresult translateWithLeaf(gam::cp::CmdProcessor* pCmdProcessor,
                             std::uint64_t*         pPhysAddr)
 {
     gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
-    return pCmdProcessor->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
+    return pCmdProcessor->translate(channelId, virtAddr, gam::gmmu::AccessType::Read, pPhysAddr, &leafAperture);
 }
 
 constexpr char          kTestDeviceMemorySizeEnv[] = "268435456";
@@ -121,7 +121,7 @@ protected:
     GAMresult translate(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
     {
         gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
-        return getCmdProcessor()->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
+        return getCmdProcessor()->translate(channelId, virtAddr, gam::gmmu::AccessType::Read, pPhysAddr, &leafAperture);
     }
 
     GAMgpu                  m_gpu = 0;

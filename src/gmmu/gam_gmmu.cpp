@@ -63,9 +63,24 @@ memory::PhysicalMemory* Gmmu::getPhysicalMemory()
 }
 
 // =====================================================================================================================
+GAMresult Gmmu::checkPageAccess(const PageAttributes& attributes, AccessType accessType)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((accessType == AccessType::Write) && attributes.readOnly)
+    {
+        result = GAM_ERROR_NOT_PERMITTED;
+        GAM_LOG_ERROR("failed to check page access, a write targets a read-only page, result=%d", result);
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
 GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
                                                std::uint64_t     pageDirectoryBase,
                                                std::uint64_t     virtAddr,
+                                               AccessType        accessType,
                                                std::uint64_t*    pPhysAddr,
                                                memory::Aperture* pLeafAperture) const
 {
@@ -82,23 +97,33 @@ GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
     const std::uint64_t    offset       = virtAddr & (kPageSize - 1U);
     std::uint64_t          physAddrPage = 0;
     memory::Aperture       leafAperture = memory::Aperture::DeviceMemory;
-    if (m_tlb.lookup(tlbAperture, pageDirectoryBase, virtAddrPage, &physAddrPage, &leafAperture))
+    PageAttributes         attributes   = {};
+    if (!m_tlb.lookup(tlbAperture, pageDirectoryBase, virtAddrPage, &physAddrPage, &leafAperture, &attributes))
+    {
+        // The translation is filled even when the access check below fails; the walk itself succeeded.
+        result = walkFromPageDirectoryBase(
+            pdbAperture, pageDirectoryBase, virtAddr, &physAddrPage, &leafAperture, &attributes);
+        if (result == GAM_SUCCESS)
+        {
+            m_tlb.fill(tlbAperture, pageDirectoryBase, virtAddrPage, physAddrPage, leafAperture, attributes);
+        }
+    }
+
+    if (result == GAM_SUCCESS)
+    {
+        result = checkPageAccess(attributes, accessType);
+    }
+
+    if (result == GAM_SUCCESS)
     {
         *pPhysAddr     = physAddrPage + offset;
         *pLeafAperture = leafAperture;
-        return result;
     }
-
-    result = walkFromPageDirectoryBase(pdbAperture, pageDirectoryBase, virtAddr, &physAddrPage, &leafAperture);
-    if (result != GAM_SUCCESS)
+    else
     {
         GAM_LOG_ERROR("failed to translate from page directory base, result=%d", result);
-        return result;
     }
 
-    m_tlb.fill(tlbAperture, pageDirectoryBase, virtAddrPage, physAddrPage, leafAperture);
-    *pPhysAddr     = physAddrPage + offset;
-    *pLeafAperture = leafAperture;
     return result;
 }
 
@@ -107,96 +132,78 @@ GAMresult Gmmu::walkFromPageDirectoryBase(memory::Aperture  pdbAperture,
                                           std::uint64_t     pageDirectoryBase,
                                           std::uint64_t     virtAddr,
                                           std::uint64_t*    pPhysAddrPage,
-                                          memory::Aperture* pLeafAperture) const
+                                          memory::Aperture* pLeafAperture,
+                                          PageAttributes*   pAttributes) const
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(m_pPhysicalMemory != nullptr);
     GAM_ASSERT(pPhysAddrPage != nullptr);
     GAM_ASSERT(pLeafAperture != nullptr);
+    GAM_ASSERT(pAttributes != nullptr);
     GAM_ASSERT(isPageAligned(pageDirectoryBase));
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));
 
     memory::Aperture tableAperture = pdbAperture;
     std::uint64_t    tablePhysAddr = pageDirectoryBase;
-    for (int level = 0; level < kPageTableLevelCount; ++level)
+    std::uint64_t    entry         = 0;
+    for (int level = 0; (level < kPageTableLevelCount) && (result == GAM_SUCCESS); ++level)
     {
         const std::uint64_t entryPhysAddr =
             tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(virtAddr, level)) * kPageTableEntrySize);
 
-        std::uint64_t entry = 0;
-        result              = readTableEntry(tableAperture, entryPhysAddr, &entry);
+        result = readTableEntry(tableAperture, entryPhysAddr, &entry);
         if (result != GAM_SUCCESS)
         {
-            // A failed system-memory table read is a data-path bus failure.
-            if (result != GAM_ERROR_NOT_MAPPED)
-            {
-                result = GAM_ERROR_NOT_MAPPED;
-            }
-            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
-            return result;
+            // A failed table read, including a system-memory bus failure, is a data-path failure.
+            result = GAM_ERROR_NOT_MAPPED;
         }
-
-        const bool isLeaf = (level == (kPageTableLevelCount - 1));
-        if (!isLeaf)
+        else if (level < (kPageTableLevelCount - 1))
         {
-            if (!pageDirectoryEntryIsValid(entry))
-            {
-                result = GAM_ERROR_NOT_MAPPED;
-                GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
-                return result;
-            }
-
+            // A directory entry contributes only the aperture and address of the next table. Its attribute bits are
+            // ignored and grant or remove no access rights.
             memory::Aperture nextAperture = memory::Aperture::DeviceMemory;
             result = decodePageDirectoryApertureField(pageTableEntryApertureField(entry), &nextAperture);
-            if (result != GAM_SUCCESS)
+            if (result == GAM_SUCCESS)
             {
-                if (result != GAM_ERROR_NOT_MAPPED)
-                {
-                    result = GAM_ERROR_NOT_MAPPED;
-                }
-                GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
-                return result;
+                tableAperture = nextAperture;
+                tablePhysAddr = pageTableEntryAddress(entry);
+            }
+            else
+            {
+                // An invalid aperture (0) and any undecodable value both mean the walk cannot continue.
+                result = GAM_ERROR_NOT_MAPPED;
+            }
+        }
+        else if (!pageTableEntryIsValid(entry))
+        {
+            // Invalid-entry subtypes such as a sparse page are not modeled; every invalid PTE does not translate.
+            result = GAM_ERROR_NOT_MAPPED;
+        }
+        else
+        {
+            memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+            result = decodePageTableApertureField(pageTableEntryApertureField(entry), &leafAperture);
+            if ((result == GAM_SUCCESS) && memory::isPeerAperture(leafAperture))
+            {
+                // Peer is a distinct aperture. Do not invent peer routing; a later peer path can replace this reject.
+                result = GAM_ERROR_INVALID_VALUE;
             }
 
-            tableAperture = nextAperture;
-            tablePhysAddr = pageTableEntryAddress(entry);
-            continue;
+            if (result == GAM_SUCCESS)
+            {
+                *pPhysAddrPage = pageTableEntryAddress(entry);
+                *pLeafAperture = leafAperture;
+                *pAttributes   = decodePageTableEntryAttributes(entry);
+            }
         }
-
-        if (!pageTableEntryIsValid(entry))
-        {
-            result = GAM_ERROR_NOT_MAPPED;
-            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
-            return result;
-        }
-
-        memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
-        result                        = decodePageTableApertureField(pageTableEntryApertureField(entry), &leafAperture);
-        if (result != GAM_SUCCESS)
-        {
-            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
-            return result;
-        }
-
-        if (memory::isPeerAperture(leafAperture))
-        {
-            // Peer is a distinct aperture. Do not invent peer routing; a later peer path can replace this reject.
-            result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR(
-                "failed to walk page tables from page directory base, peer aperture is not supported, "
-                "result=%d",
-                result);
-            return result;
-        }
-
-        *pPhysAddrPage = pageTableEntryAddress(entry);
-        *pLeafAperture = leafAperture;
-        return result;
     }
 
-    result = GAM_ERROR_NOT_MAPPED;
-    GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+    }
+
     return result;
 }
 

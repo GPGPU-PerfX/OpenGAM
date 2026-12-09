@@ -164,6 +164,13 @@ typedef enum GAMresult_enum
     GAM_ERROR_ILLEGAL_STATE = 401,
 
     /**
+     * The attempted operation is not permitted. ::gamGpuWriteBar returns this code when a page of the access is
+     * mapped read-only, and a runlist doorbell write through ::gamGpuWriteRegister returns it when the serviced
+     * channel writes to a read-only page. Reads of a read-only page succeed.
+     */
+    GAM_ERROR_NOT_PERMITTED = 800,
+
+    /**
      * An unexpected internal failure occurred. ::gamInit returns this code when process-exit teardown cannot be
      * registered, and the library is left uninitialized. ::gamGpuCreate returns this code when a GPU cannot be created
      * due to an unexpected internal failure.
@@ -538,6 +545,11 @@ GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value
  * register, or an \p offset that names a read-only register returns ::GAM_ERROR_INVALID_VALUE. On failure no register
  * changes.
  *
+ * A write to the runlist doorbell services the selected channel before the call returns. When the channel fails, the
+ * call returns the channel error and the channel stops at the failing GPFIFO entry. A push-buffer read whose page does
+ * not translate returns ::GAM_ERROR_NOT_MAPPED, and a semaphore release to a read-only page returns
+ * ::GAM_ERROR_NOT_PERMITTED.
+ *
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
@@ -548,6 +560,8 @@ GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value
  * @return
  * ::GAM_SUCCESS,
  * ::GAM_ERROR_INVALID_VALUE,
+ * ::GAM_ERROR_NOT_MAPPED,
+ * ::GAM_ERROR_NOT_PERMITTED,
  * ::GAM_ERROR_INVALID_HANDLE,
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED
@@ -564,8 +578,9 @@ GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value
  *
  * Every page of a virtual-mode range is translated from the committed page directory base before any byte is copied.
  * Bytes are copied only when every page translates. Otherwise the call returns ::GAM_ERROR_NOT_MAPPED and does not
- * modify \p dst. Page-table entries are read on every virtual-mode call. Accesses may be unaligned and may cross page
- * boundaries; each page is translated separately.
+ * modify \p dst. A page mapped read-only can be read. Translations may be cached; after a page-table change, software
+ * invalidates through the MMU registers before the change is guaranteed to be seen. Accesses may be unaligned and may
+ * cross page boundaries; each page is translated separately.
  *
  * The range `[offset, offset + size)` must lie in the BAR size reported by ::gamGpuGetAttribute. A zero \p size
  * succeeds without accessing memory when \p dst is non-null and \p offset is within the BAR size. A null \p dst, or a
@@ -574,8 +589,8 @@ GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported, and no
- * permission checks are applied. A BAR TLB is not modeled yet.
+ * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported. Only
+ * the read-only page attribute is enforced; privilege, atomic, caching, and memory-kind attributes are not checked.
  *
  * @param gpu Handle of the GPU to read.
  * @param bar BAR memory window to read.
@@ -600,11 +615,14 @@ GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* ds
  * Copies \p size bytes from \p src into BAR offset \p offset. Bind mode, translation, range, zero-size, and
  * null-pointer rules are the same as for ::gamGpuReadBar, with \p src in place of \p dst.
  *
+ * In virtual mode every page of the range must also permit a write. When any page is mapped read-only, the call
+ * returns ::GAM_ERROR_NOT_PERMITTED and writes no byte, including bytes of earlier writable pages in the range.
+ *
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported, and no
- * permission checks are applied. A BAR TLB is not modeled yet.
+ * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported. Only
+ * the read-only page attribute is enforced; privilege, atomic, caching, and memory-kind attributes are not checked.
  *
  * @param gpu Handle of the GPU to write.
  * @param bar BAR memory window to write.
@@ -617,6 +635,7 @@ GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* ds
  * ::GAM_ERROR_INVALID_VALUE,
  * ::GAM_ERROR_OUT_OF_MEMORY,
  * ::GAM_ERROR_NOT_MAPPED,
+ * ::GAM_ERROR_NOT_PERMITTED,
  * ::GAM_ERROR_INVALID_HANDLE,
  * ::GAM_ERROR_NOT_INITIALIZED,
  * ::GAM_ERROR_DEINITIALIZED

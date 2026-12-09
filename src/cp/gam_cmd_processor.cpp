@@ -362,6 +362,7 @@ const Channel* CmdProcessor::getChannel(std::uint32_t channelId) const
 // =====================================================================================================================
 GAMresult CmdProcessor::translate(std::uint32_t     channelId,
                                   std::uint64_t     virtAddr,
+                                  gmmu::AccessType  accessType,
                                   std::uint64_t*    pPhysAddr,
                                   memory::Aperture* pLeafAperture) const
 {
@@ -371,33 +372,31 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
     GAM_ASSERT(pPhysAddr != nullptr);
     GAM_ASSERT(pLeafAperture != nullptr);
 
-    const Channel& channel = m_channels[channelId];
+    const Channel&   channel               = m_channels[channelId];
+    memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
+    std::uint64_t    pageDirectoryBase     = 0;
     if ((!channel.isBound()) || (!gmmu::isVirtualAddressInRange(virtAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
-        return result;
+    }
+    else
+    {
+        result = gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
+                                                          channel.getInstanceBlockAperture(),
+                                                          channel.getInstanceBlockPhysAddr(),
+                                                          &pageDirectoryAperture,
+                                                          &pageDirectoryBase);
     }
 
-    memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
-    std::uint64_t    pageDirectoryBase     = 0;
-    result                                 = gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
-                                                      channel.getInstanceBlockAperture(),
-                                                      channel.getInstanceBlockPhysAddr(),
-                                                      &pageDirectoryAperture,
-                                                      &pageDirectoryBase);
+    if (result == GAM_SUCCESS)
+    {
+        result = m_pGmmu->translateFromPageDirectoryBase(
+            pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture);
+    }
+
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
-        return result;
-    }
-
-    result = m_pGmmu->translateFromPageDirectoryBase(
-        pageDirectoryAperture, pageDirectoryBase, virtAddr, pPhysAddr, pLeafAperture);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
-        return result;
     }
 
     return result;
@@ -422,17 +421,15 @@ GAMresult CmdProcessor::readChannelWord(std::uint32_t channelId, std::uint64_t v
 
     std::uint64_t    physAddr     = 0;
     memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
-    result                        = translate(channelId, virtAddr, &physAddr, &leafAperture);
-    if (result != GAM_SUCCESS)
+    result                        = translate(channelId, virtAddr, gmmu::AccessType::Read, &physAddr, &leafAperture);
+    if (result == GAM_SUCCESS)
     {
-        return result;
+        result = m_pPhysicalMemory->read(leafAperture, physAddr, pValue, sizeof(*pValue));
     }
 
-    result = m_pPhysicalMemory->read(leafAperture, physAddr, pValue, sizeof(*pValue));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read channel word, result=%d", result);
-        return result;
     }
 
     return result;
@@ -451,17 +448,15 @@ GAMresult CmdProcessor::writeChannelBytes(std::uint32_t channelId,
 
     std::uint64_t    physAddr     = 0;
     memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
-    result                        = translate(channelId, virtAddr, &physAddr, &leafAperture);
-    if (result != GAM_SUCCESS)
+    result                        = translate(channelId, virtAddr, gmmu::AccessType::Write, &physAddr, &leafAperture);
+    if (result == GAM_SUCCESS)
     {
-        return result;
+        result = m_pPhysicalMemory->write(leafAperture, physAddr, pSrc, size);
     }
 
-    result = m_pPhysicalMemory->write(leafAperture, physAddr, pSrc, size);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write channel bytes, result=%d", result);
-        return result;
     }
 
     return result;

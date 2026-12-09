@@ -228,6 +228,33 @@ protected:
         return value;
     }
 
+    // Rewrite the leaf PTE of virtAddr under root as a device-memory PTE for page with attributeField. This does not
+    // invalidate the TLB.
+    void setLeafAttributes(std::uint64_t root, std::uint64_t virtAddr, std::uint64_t page, std::uint32_t attributeField)
+    {
+        std::uint64_t pteAddr = 0;
+        ASSERT_EQ(m_builder.getEntryPhysAddr(root, virtAddr, 3, &pteAddr), GAM_SUCCESS);
+        ASSERT_EQ(
+            m_builder.writeEntry(
+                pteAddr, gam::gmmu::makePageTableEntry(gam::memory::Aperture::DeviceMemory, page, attributeField, 0U)),
+            GAM_SUCCESS);
+    }
+
+    // Invalidate every TLB entry of the page directory at root through the MMU registers.
+    void invalidatePageDirectory(std::uint64_t root)
+    {
+        ASSERT_EQ(gamGpuWriteRegister(
+                      m_gpu,
+                      GAM_REG_MMU_INVALIDATE_PDB_LO,
+                      GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_PDB_LO_PTR, 0U, static_cast<std::uint32_t>(root >> 12))),
+                  GAM_SUCCESS);
+        ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE_PDB_HI, static_cast<std::uint32_t>(root >> 32)),
+                  GAM_SUCCESS);
+        std::uint32_t trigger = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_TRIGGER, 0U, 1U);
+        trigger               = GAM_FIELD_SET(GAM_REG_MMU_INVALIDATE_ALL_VA, trigger, 1U);
+        ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_INVALIDATE, trigger), GAM_SUCCESS);
+    }
+
     GAMgpu                  m_gpu = 0;
     GamTestPageAllocator    m_allocator{kTestDeviceMemorySize};
     GamTestPageTableBuilder m_builder{0, &m_allocator};
@@ -698,6 +725,124 @@ TEST_F(GamBarTest, PartialMissLeavesDestinationAndDeviceMemoryUnchanged)
     EXPECT_EQ(physical, getPatternByte(10, 0x100));
     ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, thirdPage, &physical, 1), GAM_SUCCESS);
     EXPECT_EQ(physical, getPatternByte(11, 0));
+}
+
+TEST_F(GamBarTest, ReadOnlyPageCanBeReadButAWriteIsNotPermittedAndWritesNothing)
+{
+    std::uint64_t root      = 0;
+    std::uint64_t instBlock = 0;
+    createAddressSpace(&root, &instBlock);
+    const std::uint64_t dataPage = allocatePage();
+    ASSERT_EQ(m_builder.mapPage(root, kTestVirtAddr, dataPage), GAM_SUCCESS);
+    setLeafAttributes(root, kTestVirtAddr, dataPage, gam::gmmu::kPageTableEntryAttributeReadOnly);
+    fillPhysicalPage(dataPage, 20);
+    ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
+
+    // The first access is a write, so it takes the TLB miss path.
+    const std::uint32_t payload = 0x12345678U;
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x40U, &payload, sizeof(payload)),
+              GAM_ERROR_NOT_PERMITTED);
+
+    std::vector<std::uint8_t> buffer(16, kSentinelByte);
+    ASSERT_EQ(gamGpuReadBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x40U, buffer.data(), buffer.size()), GAM_SUCCESS);
+    for (std::uint64_t i = 0; i < buffer.size(); ++i)
+    {
+        EXPECT_EQ(buffer[i], getPatternByte(20, 0x40U + i)) << "i=" << i;
+    }
+
+    // The translation is now cached, so this write takes the TLB hit path.
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x40U, &payload, sizeof(payload)),
+              GAM_ERROR_NOT_PERMITTED);
+
+    std::vector<std::uint8_t> physical(kPageSize);
+    ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, dataPage, physical.data(), physical.size()), GAM_SUCCESS);
+    for (std::uint64_t i = 0; i < kPageSize; ++i)
+    {
+        ASSERT_EQ(physical[i], getPatternByte(20, i)) << "i=" << i;
+    }
+}
+
+TEST_F(GamBarTest, WriteAcrossOneReadOnlyPageWritesNoByteOfTheRange)
+{
+    std::uint64_t root      = 0;
+    std::uint64_t instBlock = 0;
+    createAddressSpace(&root, &instBlock);
+    const std::uint64_t pages[3] = {allocatePage(), allocatePage(), allocatePage()};
+    for (std::uint64_t i = 0; i < 3U; ++i)
+    {
+        ASSERT_EQ(m_builder.mapPage(root, kTestVirtAddr + (i * kPageSize), pages[i]), GAM_SUCCESS);
+        fillPhysicalPage(pages[i], 30U + i);
+    }
+    setLeafAttributes(root, kTestVirtAddr + kPageSize, pages[1], gam::gmmu::kPageTableEntryAttributeReadOnly);
+    ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
+
+    const std::size_t               size = static_cast<std::size_t>(3U * kPageSize) - 0x200U;
+    const std::vector<std::uint8_t> source(size, 0x77U);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x100U, source.data(), size), GAM_ERROR_NOT_PERMITTED);
+
+    std::vector<std::uint8_t> physical(kPageSize);
+    for (std::uint64_t page = 0; page < 3U; ++page)
+    {
+        ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, pages[page], physical.data(), physical.size()), GAM_SUCCESS);
+        for (std::uint64_t i = 0; i < kPageSize; ++i)
+        {
+            ASSERT_EQ(physical[i], getPatternByte(30U + page, i)) << "page=" << page << " i=" << i;
+        }
+    }
+
+    // A write that stays on the writable first page succeeds.
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr + 0x100U, source.data(), 0x100U), GAM_SUCCESS);
+    std::uint8_t value = 0;
+    ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, pages[0] + 0x100U, &value, 1), GAM_SUCCESS);
+    EXPECT_EQ(value, 0x77U);
+}
+
+TEST_F(GamBarTest, ReadOnlyChangeTakesEffectOnlyAfterInvalidate)
+{
+    std::uint64_t root      = 0;
+    std::uint64_t instBlock = 0;
+    createAddressSpace(&root, &instBlock);
+    const std::uint64_t dataPage = allocatePage();
+    ASSERT_EQ(m_builder.mapPage(root, kTestVirtAddr, dataPage), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::bindVirtual(m_gpu, instBlock), GAM_SUCCESS);
+
+    std::uint8_t value = 0x11U;
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 1), GAM_SUCCESS);
+
+    setLeafAttributes(root, kTestVirtAddr, dataPage, gam::gmmu::kPageTableEntryAttributeReadOnly);
+    value = 0x22U;
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 1), GAM_SUCCESS);
+
+    invalidatePageDirectory(root);
+    value = 0x33U;
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 1), GAM_ERROR_NOT_PERMITTED);
+
+    // The failed write cached the read-only translation, so making the page writable also needs an invalidate.
+    setLeafAttributes(root, kTestVirtAddr, dataPage, 0U);
+    EXPECT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 1), GAM_ERROR_NOT_PERMITTED);
+    invalidatePageDirectory(root);
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, kTestVirtAddr, &value, 1), GAM_SUCCESS);
+
+    std::uint8_t physical = 0;
+    ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, dataPage, &physical, 1), GAM_SUCCESS);
+    EXPECT_EQ(physical, 0x33U);
+}
+
+TEST_F(GamBarTest, PhysicalModeIgnoresPageAttributes)
+{
+    std::uint64_t root      = 0;
+    std::uint64_t instBlock = 0;
+    createAddressSpace(&root, &instBlock);
+    const std::uint64_t dataPage = allocatePage();
+    ASSERT_EQ(m_builder.mapPage(root, kTestVirtAddr, dataPage), GAM_SUCCESS);
+    setLeafAttributes(root, kTestVirtAddr, dataPage, gam::gmmu::kPageTableEntryAttributeReadOnly);
+
+    // Reset state is physical mode, which does not translate and so applies no page attributes.
+    const std::uint8_t value = 0x5CU;
+    ASSERT_EQ(gamGpuWriteBar(m_gpu, GAM_BAR_1, dataPage, &value, 1), GAM_SUCCESS);
+    std::uint8_t physical = 0;
+    ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpu, dataPage, &physical, 1), GAM_SUCCESS);
+    EXPECT_EQ(physical, value);
 }
 
 TEST_F(GamBarTest, LeafPageOutsideDeviceMemoryLeavesDestinationAndDeviceMemoryUnchanged)
