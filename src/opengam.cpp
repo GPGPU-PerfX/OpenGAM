@@ -274,7 +274,10 @@ extern "C" GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint
         return result;
     }
 
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
+    fabric.lock();
     result = pGpu->readRegister(offset, value);
+    fabric.unlock();
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read gpu register, result=%d", result);
@@ -297,7 +300,10 @@ extern "C" GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uin
         return result;
     }
 
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
+    fabric.lock();
     result = pGpu->writeRegister(offset, value);
+    fabric.unlock();
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write gpu register, result=%d", result);
@@ -334,7 +340,10 @@ extern "C" GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offse
         return result;
     }
 
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
+    fabric.lock();
     result = pGpu->readBar(bar, offset, dst, size);
+    fabric.unlock();
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read bar, result=%d", result);
@@ -371,7 +380,10 @@ extern "C" GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offs
         return result;
     }
 
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
+    fabric.lock();
     result = pGpu->writeBar(bar, offset, src, size);
+    fabric.unlock();
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write bar, result=%d", result);
@@ -411,10 +423,35 @@ extern "C" GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu               
         return result;
     }
 
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
+    fabric.lock();
     result = pGpu->setSystemMemoryInterface(systemMemoryInterface);
+    fabric.unlock();
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to set system memory interface, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+extern "C" GAMresult GAMAPI gamGpuSetBarBusAddress(GAMgpu gpu, GAMbar bar, uint64_t busAddr)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((bar != GAM_BAR_1) && (bar != GAM_BAR_2))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to set bar bus address, result=%d", result);
+        return result;
+    }
+
+    result = gam::core::GlobalManager::getInstance().gpuSetBarBusAddress(gpu, bar, busAddr);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to set bar bus address, result=%d", result);
         return result;
     }
 

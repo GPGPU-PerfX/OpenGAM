@@ -33,13 +33,14 @@ GpuRegistry::~GpuRegistry()
 }
 
 // =====================================================================================================================
-GAMresult GpuRegistry::create(Gpu**         ppGpu,
-                              int           gpcCount,
-                              int           tpcCountPerGpc,
-                              int           smCountPerTpc,
-                              std::uint64_t deviceMemorySize,
-                              std::uint64_t bar1Size,
-                              std::uint64_t bar2Size)
+GAMresult GpuRegistry::create(Gpu**              ppGpu,
+                              int                gpcCount,
+                              int                tpcCountPerGpc,
+                              int                smCountPerTpc,
+                              std::uint64_t      deviceMemorySize,
+                              std::uint64_t      bar1Size,
+                              std::uint64_t      bar2Size,
+                              fabric::PciFabric* pPciFabric)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -74,7 +75,8 @@ GAMresult GpuRegistry::create(Gpu**         ppGpu,
                                                static_cast<GAMgpu>(m_gpuHandleCounter),
                                                kSoftwarePciVendorId,
                                                kSoftwarePciDeviceId,
-                                               kSoftwarePciClassCode);
+                                               kSoftwarePciClassCode,
+                                               pPciFabric);
             if (pGpu == nullptr)
             {
                 result = GAM_ERROR_OUT_OF_MEMORY;
@@ -129,6 +131,8 @@ GAMresult GpuRegistry::create(Gpu**         ppGpu,
                 GAM_LOG_ERROR("failed to create gpu, result=%d", result);
                 return result;
             }
+
+            pGpu->bindBusRouter();
 
             m_pGpus[i] = pGpu;
             ++m_count;

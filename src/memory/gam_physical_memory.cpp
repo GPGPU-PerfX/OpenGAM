@@ -29,6 +29,11 @@ PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
     : m_pDeviceMemory(pDeviceMemory)
     , m_systemMemoryInterface()
     , m_systemMemoryConnected(false)
+    , m_pBusRouterSelf(nullptr)
+    , m_pfnBusRouterRead(nullptr)
+    , m_pfnBusRouterWrite(nullptr)
+    , m_pInitiator(nullptr)
+    , m_busRoutingEnabled(true)
 {
     GAM_ASSERT(pDeviceMemory != nullptr);
     std::memset(&m_systemMemoryInterface, 0, sizeof(m_systemMemoryInterface));
@@ -123,6 +128,34 @@ void PhysicalMemory::setSystemMemoryInterface(const GAMsystemMemoryInterface* pI
 }
 
 // =====================================================================================================================
+void PhysicalMemory::setBusRouter(void*            pBusRouterSelf,
+                                  BusRouterReadFn  pRead,
+                                  BusRouterWriteFn pWrite,
+                                  const void*      pInitiator)
+{
+    if ((pBusRouterSelf == nullptr) || (pRead == nullptr) || (pWrite == nullptr))
+    {
+        m_pBusRouterSelf    = nullptr;
+        m_pfnBusRouterRead  = nullptr;
+        m_pfnBusRouterWrite = nullptr;
+        m_pInitiator        = nullptr;
+        return;
+    }
+
+    GAM_ASSERT(pInitiator != nullptr);
+    m_pBusRouterSelf    = pBusRouterSelf;
+    m_pfnBusRouterRead  = pRead;
+    m_pfnBusRouterWrite = pWrite;
+    m_pInitiator        = pInitiator;
+}
+
+// =====================================================================================================================
+void PhysicalMemory::setBusRoutingEnabled(bool enabled)
+{
+    m_busRoutingEnabled = enabled;
+}
+
+// =====================================================================================================================
 std::uint32_t PhysicalMemory::getSystemMemoryAccessFlags(Aperture aperture)
 {
     GAM_ASSERT(isSystemMemoryAperture(aperture));
@@ -143,15 +176,6 @@ GAMresult PhysicalMemory::readSystemMemory(std::uint64_t busAddr, void* pDst, st
     GAM_ASSERT(size > 0U);
     GAM_ASSERT(isSystemMemoryAperture(aperture));
 
-    if (!m_systemMemoryConnected)
-    {
-        result = GAM_ERROR_NOT_MAPPED;
-        GAM_LOG_ERROR("failed to read system memory, result=%d", result);
-        return result;
-    }
-
-    GAM_ASSERT(m_systemMemoryInterface.read != nullptr);
-
     const std::uint32_t accessFlags = getSystemMemoryAccessFlags(aperture);
     std::uint8_t*       pBytes      = static_cast<std::uint8_t*>(pDst);
     std::uint64_t       addr        = busAddr;
@@ -163,6 +187,33 @@ GAMresult PhysicalMemory::readSystemMemory(std::uint64_t busAddr, void* pDst, st
         const std::size_t   chunkSize =
             (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
 
+        if ((m_pfnBusRouterRead != nullptr) && m_busRoutingEnabled)
+        {
+            RouteResult route = RouteResult::Miss;
+            result            = m_pfnBusRouterRead(m_pBusRouterSelf, m_pInitiator, addr, pBytes, chunkSize, &route);
+            if (route == RouteResult::Routed)
+            {
+                if (result != GAM_SUCCESS)
+                {
+                    GAM_LOG_ERROR("failed to read system memory, result=%d", result);
+                    return result;
+                }
+
+                addr += chunkSize;
+                pBytes += chunkSize;
+                remaining -= chunkSize;
+                continue;
+            }
+        }
+
+        if (!m_systemMemoryConnected)
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to read system memory, result=%d", result);
+            return result;
+        }
+
+        GAM_ASSERT(m_systemMemoryInterface.read != nullptr);
         result = m_systemMemoryInterface.read(m_systemMemoryInterface.userData, addr, pBytes, chunkSize, accessFlags);
         if (result != GAM_SUCCESS)
         {
@@ -191,15 +242,6 @@ GAMresult PhysicalMemory::writeSystemMemory(std::uint64_t busAddr,
     GAM_ASSERT(size > 0U);
     GAM_ASSERT(isSystemMemoryAperture(aperture));
 
-    if (!m_systemMemoryConnected)
-    {
-        result = GAM_ERROR_NOT_MAPPED;
-        GAM_LOG_ERROR("failed to write system memory, result=%d", result);
-        return result;
-    }
-
-    GAM_ASSERT(m_systemMemoryInterface.write != nullptr);
-
     const std::uint32_t accessFlags = getSystemMemoryAccessFlags(aperture);
     const std::uint8_t* pBytes      = static_cast<const std::uint8_t*>(pSrc);
     std::uint64_t       addr        = busAddr;
@@ -211,6 +253,33 @@ GAMresult PhysicalMemory::writeSystemMemory(std::uint64_t busAddr,
         const std::size_t   chunkSize =
             (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
 
+        if ((m_pfnBusRouterWrite != nullptr) && m_busRoutingEnabled)
+        {
+            RouteResult route = RouteResult::Miss;
+            result            = m_pfnBusRouterWrite(m_pBusRouterSelf, m_pInitiator, addr, pBytes, chunkSize, &route);
+            if (route == RouteResult::Routed)
+            {
+                if (result != GAM_SUCCESS)
+                {
+                    GAM_LOG_ERROR("failed to write system memory, result=%d", result);
+                    return result;
+                }
+
+                addr += chunkSize;
+                pBytes += chunkSize;
+                remaining -= chunkSize;
+                continue;
+            }
+        }
+
+        if (!m_systemMemoryConnected)
+        {
+            result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to write system memory, result=%d", result);
+            return result;
+        }
+
+        GAM_ASSERT(m_systemMemoryInterface.write != nullptr);
         result = m_systemMemoryInterface.write(m_systemMemoryInterface.userData, addr, pBytes, chunkSize, accessFlags);
         if (result != GAM_SUCCESS)
         {

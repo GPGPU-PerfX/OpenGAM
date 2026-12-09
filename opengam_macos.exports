@@ -22,3 +22,4 @@ _gamGpuWriteRegister
 _gamGpuReadBar
 _gamGpuWriteBar
 _gamGpuSetSystemMemoryInterface
+_gamGpuSetBarBusAddress
