@@ -372,31 +372,33 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
     GAM_ASSERT(pPhysAddr != nullptr);
     GAM_ASSERT(pLeafAperture != nullptr);
 
-    const Channel&   channel               = m_channels[channelId];
-    memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
-    std::uint64_t    pageDirectoryBase     = 0;
+    const Channel& channel = m_channels[channelId];
     if ((!channel.isBound()) || (!gmmu::isVirtualAddressInRange(virtAddr)))
     {
         result = GAM_ERROR_INVALID_VALUE;
-    }
-    else
-    {
-        result = gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
-                                                          channel.getInstanceBlockAperture(),
-                                                          channel.getInstanceBlockPhysAddr(),
-                                                          &pageDirectoryAperture,
-                                                          &pageDirectoryBase);
+        GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
+        return result;
     }
 
-    if (result == GAM_SUCCESS)
-    {
-        result = m_pGmmu->translateFromPageDirectoryBase(
-            pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture);
-    }
-
+    memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
+    std::uint64_t    pageDirectoryBase     = 0;
+    result                                 = gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
+                                                      channel.getInstanceBlockAperture(),
+                                                      channel.getInstanceBlockPhysAddr(),
+                                                      &pageDirectoryAperture,
+                                                      &pageDirectoryBase);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
+        return result;
+    }
+
+    result = m_pGmmu->translateFromPageDirectoryBase(
+        pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
+        return result;
     }
 
     return result;
@@ -422,14 +424,17 @@ GAMresult CmdProcessor::readChannelWord(std::uint32_t channelId, std::uint64_t v
     std::uint64_t    physAddr     = 0;
     memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
     result                        = translate(channelId, virtAddr, gmmu::AccessType::Read, &physAddr, &leafAperture);
-    if (result == GAM_SUCCESS)
-    {
-        result = m_pPhysicalMemory->read(leafAperture, physAddr, pValue, sizeof(*pValue));
-    }
-
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read channel word, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(leafAperture, physAddr, pValue, sizeof(*pValue));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read channel word, result=%d", result);
+        return result;
     }
 
     return result;
@@ -449,14 +454,17 @@ GAMresult CmdProcessor::writeChannelBytes(std::uint32_t channelId,
     std::uint64_t    physAddr     = 0;
     memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
     result                        = translate(channelId, virtAddr, gmmu::AccessType::Write, &physAddr, &leafAperture);
-    if (result == GAM_SUCCESS)
-    {
-        result = m_pPhysicalMemory->write(leafAperture, physAddr, pSrc, size);
-    }
-
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write channel bytes, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->write(leafAperture, physAddr, pSrc, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write channel bytes, result=%d", result);
+        return result;
     }
 
     return result;

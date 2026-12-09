@@ -143,38 +143,38 @@ GAMresult Bar::translateRange(std::uint64_t     offset,
     std::uint64_t       pageVirtAddr = offset & ~(gmmu::kPageSize - 1U);
     std::uint64_t       pageOffset   = offset & (gmmu::kPageSize - 1U);
     std::uint64_t       remaining    = static_cast<std::uint64_t>(size);
-    for (std::uint64_t page = 0; (page < pageCount) && (result == GAM_SUCCESS); ++page)
+    for (std::uint64_t page = 0; page < pageCount; ++page)
     {
         const std::uint64_t chunkSize    = std::min(gmmu::kPageSize - pageOffset, remaining);
         std::uint64_t       physAddr     = 0;
         memory::Aperture    leafAperture = memory::Aperture::DeviceMemory;
-        result                           = m_pGmmu->translateFromPageDirectoryBase(m_pageDirectoryAperture,
+
+        result = m_pGmmu->translateFromPageDirectoryBase(m_pageDirectoryAperture,
                                                          m_pageDirectoryBase,
                                                          pageVirtAddr + pageOffset,
                                                          accessType,
                                                          &physAddr,
                                                          &leafAperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to translate bar virtual address range, result=%d", result);
+            return result;
+        }
 
         // Device-memory leaves are range-checked here. System-memory leaves are checked by the bus port on access.
-        if ((result == GAM_SUCCESS) && (leafAperture == memory::Aperture::DeviceMemory) &&
+        if ((leafAperture == memory::Aperture::DeviceMemory) &&
             ((physAddr > memSize) || (chunkSize > (memSize - physAddr))))
         {
             result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to translate bar virtual address range, result=%d", result);
+            return result;
         }
 
-        if (result == GAM_SUCCESS)
-        {
-            pPhysAddrs[page]     = physAddr;
-            pLeafApertures[page] = leafAperture;
-            pageVirtAddr += gmmu::kPageSize;
-            remaining -= chunkSize;
-            pageOffset = 0;
-        }
-    }
-
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to translate bar virtual address range, result=%d", result);
+        pPhysAddrs[page]     = physAddr;
+        pLeafApertures[page] = leafAperture;
+        pageVirtAddr += gmmu::kPageSize;
+        remaining -= chunkSize;
+        pageOffset = 0;
     }
 
     return result;

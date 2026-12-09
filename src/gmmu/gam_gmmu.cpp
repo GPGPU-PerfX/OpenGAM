@@ -100,30 +100,27 @@ GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
     PageAttributes         attributes   = {};
     if (!m_tlb.lookup(tlbAperture, pageDirectoryBase, virtAddrPage, &physAddrPage, &leafAperture, &attributes))
     {
-        // The translation is filled even when the access check below fails; the walk itself succeeded.
         result = walkFromPageDirectoryBase(
             pdbAperture, pageDirectoryBase, virtAddr, &physAddrPage, &leafAperture, &attributes);
-        if (result == GAM_SUCCESS)
+        if (result != GAM_SUCCESS)
         {
-            m_tlb.fill(tlbAperture, pageDirectoryBase, virtAddrPage, physAddrPage, leafAperture, attributes);
+            GAM_LOG_ERROR("failed to translate from page directory base, result=%d", result);
+            return result;
         }
+
+        // The translation is filled even when the access check below fails; the walk itself succeeded.
+        m_tlb.fill(tlbAperture, pageDirectoryBase, virtAddrPage, physAddrPage, leafAperture, attributes);
     }
 
-    if (result == GAM_SUCCESS)
-    {
-        result = checkPageAccess(attributes, accessType);
-    }
-
-    if (result == GAM_SUCCESS)
-    {
-        *pPhysAddr     = physAddrPage + offset;
-        *pLeafAperture = leafAperture;
-    }
-    else
+    result = checkPageAccess(attributes, accessType);
+    if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate from page directory base, result=%d", result);
+        return result;
     }
 
+    *pPhysAddr     = physAddrPage + offset;
+    *pLeafAperture = leafAperture;
     return result;
 }
 
@@ -147,7 +144,7 @@ GAMresult Gmmu::walkFromPageDirectoryBase(memory::Aperture  pdbAperture,
     memory::Aperture tableAperture = pdbAperture;
     std::uint64_t    tablePhysAddr = pageDirectoryBase;
     std::uint64_t    entry         = 0;
-    for (int level = 0; (level < kPageTableLevelCount) && (result == GAM_SUCCESS); ++level)
+    for (int level = 0; level < kPageTableLevelCount; ++level)
     {
         const std::uint64_t entryPhysAddr =
             tablePhysAddr + (static_cast<std::uint64_t>(pageTableIndex(virtAddr, level)) * kPageTableEntrySize);
@@ -157,53 +154,61 @@ GAMresult Gmmu::walkFromPageDirectoryBase(memory::Aperture  pdbAperture,
         {
             // A failed table read, including a system-memory bus failure, is a data-path failure.
             result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+            return result;
         }
-        else if (level < (kPageTableLevelCount - 1))
+
+        if (level < (kPageTableLevelCount - 1))
         {
             // A directory entry contributes only the aperture and address of the next table. Its attribute bits are
             // ignored and grant or remove no access rights.
             memory::Aperture nextAperture = memory::Aperture::DeviceMemory;
             result = decodePageDirectoryApertureField(pageTableEntryApertureField(entry), &nextAperture);
-            if (result == GAM_SUCCESS)
-            {
-                tableAperture = nextAperture;
-                tablePhysAddr = pageTableEntryAddress(entry);
-            }
-            else
+            if (result != GAM_SUCCESS)
             {
                 // An invalid aperture (0) and any undecodable value both mean the walk cannot continue.
                 result = GAM_ERROR_NOT_MAPPED;
+                GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+                return result;
             }
+
+            tableAperture = nextAperture;
+            tablePhysAddr = pageTableEntryAddress(entry);
+            continue;
         }
-        else if (!pageTableEntryIsValid(entry))
+
+        if (!pageTableEntryIsValid(entry))
         {
             // Invalid-entry subtypes such as a sparse page are not modeled; every invalid PTE does not translate.
             result = GAM_ERROR_NOT_MAPPED;
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+            return result;
         }
-        else
+
+        memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+        result                        = decodePageTableApertureField(pageTableEntryApertureField(entry), &leafAperture);
+        if (result != GAM_SUCCESS)
         {
-            memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
-            result = decodePageTableApertureField(pageTableEntryApertureField(entry), &leafAperture);
-            if ((result == GAM_SUCCESS) && memory::isPeerAperture(leafAperture))
-            {
-                // Peer is a distinct aperture. Do not invent peer routing; a later peer path can replace this reject.
-                result = GAM_ERROR_INVALID_VALUE;
-            }
-
-            if (result == GAM_SUCCESS)
-            {
-                *pPhysAddrPage = pageTableEntryAddress(entry);
-                *pLeafAperture = leafAperture;
-                *pAttributes   = decodePageTableEntryAttributes(entry);
-            }
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+            return result;
         }
+
+        if (memory::isPeerAperture(leafAperture))
+        {
+            // Peer is a distinct aperture. Do not invent peer routing; a later peer path can replace this reject.
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
+            return result;
+        }
+
+        *pPhysAddrPage = pageTableEntryAddress(entry);
+        *pLeafAperture = leafAperture;
+        *pAttributes   = decodePageTableEntryAttributes(entry);
+        return result;
     }
 
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
-    }
-
+    result = GAM_ERROR_NOT_MAPPED;
+    GAM_LOG_ERROR("failed to walk page tables from page directory base, result=%d", result);
     return result;
 }
 
