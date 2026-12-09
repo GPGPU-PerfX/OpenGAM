@@ -7,6 +7,7 @@
 
 #include "gam_aperture.h"
 #include "gam_assert.h"
+#include "gam_copy_engine_methods.h"
 #include "gam_field.h"
 #include "gam_gpfifo.h"
 #include "gam_instance_block.h"
@@ -37,14 +38,16 @@ std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
 } // namespace
 
 // =====================================================================================================================
-CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory)
+CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, ce::CopyEngine* pCopyEngine)
     : m_pGmmu(pGmmu)
     , m_pPhysicalMemory(pPhysicalMemory)
+    , m_pCopyEngine(pCopyEngine)
     , m_channels()
     , m_submitOrder()
     , m_submitOrderCount(0)
 {
     GAM_ASSERT(pPhysicalMemory != nullptr);
+    GAM_ASSERT(pCopyEngine != nullptr);
 }
 
 // =====================================================================================================================
@@ -53,18 +56,19 @@ CmdProcessor::~CmdProcessor() {}
 // =====================================================================================================================
 GAMresult CmdProcessor::create(CmdProcessor**          ppCmdProcessor,
                                gmmu::Gmmu*             pGmmu,
-                               memory::PhysicalMemory* pPhysicalMemory)
+                               memory::PhysicalMemory* pPhysicalMemory,
+                               ce::CopyEngine*         pCopyEngine)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr))
+    if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pCopyEngine == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create command processor, result=%d", result);
         return result;
     }
 
-    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory);
+    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory, pCopyEngine);
     if (pCmdProcessor == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -768,8 +772,9 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
             }
             else if (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE)
             {
-                const std::uint32_t data = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
-                result                   = executeMethod(channelId, pState, address << 2, data);
+                const std::uint32_t data       = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
+                const std::uint32_t subchannel = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, word);
+                result                         = executeMethod(channelId, pState, address << 2, data, subchannel);
                 if (result != GAM_SUCCESS)
                 {
                     channel.setPushbufferDecodeState(pbState);
@@ -799,6 +804,7 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
                 pbState.secondaryOp     = secondaryOp;
                 pbState.methodDwordAddr = address;
                 pbState.remainingCount  = count;
+                pbState.subchannel      = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, word);
                 continue;
             }
             else
@@ -810,7 +816,7 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
             }
         }
 
-        result = executeMethod(channelId, pState, pbState.methodDwordAddr << 2, word);
+        result = executeMethod(channelId, pState, pbState.methodDwordAddr << 2, word, pbState.subchannel);
         if (result != GAM_SUCCESS)
         {
             channel.setPushbufferDecodeState(pbState);
@@ -850,16 +856,51 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
 GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
                                       ChannelHostState* pState,
                                       std::uint32_t     methodByteAddr,
-                                      std::uint32_t     data)
+                                      std::uint32_t     data,
+                                      std::uint32_t     subchannel)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pState != nullptr);
+    GAM_ASSERT(m_pCopyEngine != nullptr);
+
+    if (methodByteAddr == GAM_HOST_METHOD_SET_OBJECT)
+    {
+        if (subchannel > 4U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute set object, result=%d", result);
+            return result;
+        }
+
+        const std::uint32_t classId = data & 0xFFFFU;
+        if (classId != GAM_COPY_ENGINE_CLASS_ID)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute set object, result=%d", result);
+            return result;
+        }
+        return result;
+    }
 
     if (methodByteAddr >= GAM_HOST_METHOD_RANGE)
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to execute method, result=%d", result);
+        if (subchannel > 4U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute method, result=%d", result);
+            return result;
+        }
+
+        Channel&                  channel     = m_channels[channelId];
+        ce::CopyEngineMethodState methodState = channel.getCopyEngineMethodState();
+        result                                = m_pCopyEngine->executeMethod(
+            channel.getInstanceBlockAperture(), channel.getInstanceBlockPhysAddr(), &methodState, methodByteAddr, data);
+        channel.setCopyEngineMethodState(methodState);
+        if (result != GAM_SUCCESS)
+        {
+            return result;
+        }
         return result;
     }
 
@@ -894,7 +935,6 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
     }
 }
 
-// =====================================================================================================================
 GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data)
 {
     GAMresult result = GAM_SUCCESS;

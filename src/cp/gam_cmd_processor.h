@@ -13,13 +13,15 @@
  * runlist entry. After a successful bind, already-pending channels are serviced in runlist order. A doorbell write
  * marks one channel as pending and, when the channel is bound, fetches GPFIFO entries and decodes push-buffer methods
  * in the same call. Host methods implemented here are NOP, WFI, semaphore address and payload, and semaphore release.
- * The command processor does not schedule timeslices, run a copy engine, or expose a public handle.
+ * Host SET_OBJECT checks the copy-engine class. Engine methods on subchannels 0 through 4 are forwarded to the GPU copy
+ * engine. The command processor does not schedule timeslices or expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
 #define OPENGAM_CP_GAM_CMD_PROCESSOR_H
 
 #include "gam_channel.h"
+#include "gam_copy_engine.h"
 #include "gam_gmmu.h"
 #include "gam_physical_memory.h"
 
@@ -46,9 +48,12 @@ inline constexpr std::uint32_t kMaxRunlistEntryCount = kMaxChannelCount + kMaxTs
 class CmdProcessor
 {
 public:
-    // Create a command processor bound to pGmmu and pPhysicalMemory, with every channel unbound and not pending, and
-    // write the object to *ppCmdProcessor.
-    static GAMresult create(CmdProcessor** ppCmdProcessor, gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
+    // Create a command processor bound to pGmmu, pPhysicalMemory, and pCopyEngine, with every channel unbound and not
+    // pending, and write the object to *ppCmdProcessor.
+    static GAMresult create(CmdProcessor**          ppCmdProcessor,
+                            gmmu::Gmmu*             pGmmu,
+                            memory::PhysicalMemory* pPhysicalMemory,
+                            ce::CopyEngine*         pCopyEngine);
 
     // Destroy this command processor. The GMMU is not owned and is not destroyed.
     ~CmdProcessor();
@@ -115,8 +120,9 @@ private:
         std::uint64_t semaphorePayload;
     };
 
-    // Construct a command processor bound to pGmmu and pPhysicalMemory, with every channel unbound and not pending.
-    CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
+    // Construct a command processor bound to pGmmu, pPhysicalMemory, and pCopyEngine, with every channel unbound and
+    // not pending.
+    CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, ce::CopyEngine* pCopyEngine);
 
     // Read the runlist entry at entryPhysAddr in aperture into pWords[0 .. kRunlistEntryWordCount-1].
     GAMresult readRunlistEntry(memory::Aperture aperture, std::uint64_t entryPhysAddr, std::uint32_t* pWords) const;
@@ -142,11 +148,13 @@ private:
                                        std::uint64_t     pbVirtAddr,
                                        std::uint32_t     lengthDwords);
 
-    // Execute one host or engine method at byte address methodByteAddr with data for channelId and *pState.
+    // Execute one host or engine method at byte address methodByteAddr with data for channelId, *pState, and
+    // subchannel.
     GAMresult executeMethod(std::uint32_t     channelId,
                             ChannelHostState* pState,
                             std::uint32_t     methodByteAddr,
-                            std::uint32_t     data);
+                            std::uint32_t     data,
+                            std::uint32_t     subchannel);
 
     // Execute a semaphore release for channelId using *pState and the SEMA_EXECUTE data word.
     GAMresult executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data);
@@ -156,6 +164,9 @@ private:
 
     // Physical memory used to read and write runlists, instance blocks, and USERD.
     memory::PhysicalMemory* m_pPhysicalMemory;
+
+    // Non-owning copy engine that receives engine methods on subchannels 0 through 4.
+    ce::CopyEngine* m_pCopyEngine;
 
     // Channel slots, indexed by channel ID.
     Channel m_channels[kMaxChannelCount];

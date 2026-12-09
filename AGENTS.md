@@ -145,6 +145,13 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
+
+- `src/ce/` — internal copy-engine type `gam::ce::CopyEngine`.
+  - Built as the static library `libce.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+
 - `src/mmio/` — internal register-space types, including `gam::mmio::RegisterFile`,
   `gam::mmio::ChipIdentificationBank`, `gam::mmio::BusBank`, `gam::mmio::MmuBank`, and
   `gam::mmio::RunlistBank`.
@@ -174,6 +181,7 @@ This file is the working guide for changes in this repository:
   - `gam::sm` in `src/sm/`.
   - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
+  - `gam::ce` in `src/ce/`.
   - `gam::cp` in `src/cp/`.
   - `gam::bar` in `src/bar/`.
   - `gam::fabric` in `src/fabric/`.
@@ -322,6 +330,7 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
   `GamDeviceMemoryCreateTest`, and `GamGpuDeviceMemoryTest`.
 - Command-processor coverage lives in `GamCmdProcessorTest`,
   `GamCmdProcessorCreateTest`, and `GamGpuRegistryCmdProcessorTest`.
+- Copy-engine coverage lives in `GamCopyEngineTest`.
 - Runlist register coverage lives in `GamRunlistTest`.
 - System-memory bus coverage lives in `GamSystemMemoryInterfaceTest`,
   `GamPhysicalMemoryBusTest`, `GamRunlistSystemMemoryTest`, and

@@ -5,6 +5,7 @@
 
 #include "gam_bar.h"
 #include "gam_cmd_processor.h"
+#include "gam_copy_engine.h"
 #include "gam_device_memory.h"
 #include "gam_field.h"
 #include "gam_gmmu.h"
@@ -91,7 +92,9 @@ protected:
                   GAM_SUCCESS);
         ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
+        ASSERT_EQ(gam::ce::CopyEngine::create(&m_pCopyEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
+        ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine),
+                  GAM_SUCCESS);
         m_pBar1 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar1Size);
         m_pBar2 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar2Size);
         ASSERT_EQ(
@@ -111,6 +114,8 @@ protected:
         m_pBar2 = nullptr;
         delete m_pCmdProcessor;
         m_pCmdProcessor = nullptr;
+        delete m_pCopyEngine;
+        m_pCopyEngine = nullptr;
         delete m_pGmmu;
         m_pGmmu = nullptr;
         delete m_pPhysicalMemory;
@@ -119,6 +124,7 @@ protected:
 
     gam::memory::PhysicalMemory* m_pPhysicalMemory = nullptr;
     gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
+    gam::ce::CopyEngine*         m_pCopyEngine     = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
     gam::bar::Bar*               m_pBar1           = nullptr;
     gam::bar::Bar*               m_pBar2           = nullptr;

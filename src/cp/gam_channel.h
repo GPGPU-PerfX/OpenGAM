@@ -12,7 +12,8 @@
  * and of the USERD block named by its runlist entry. The pending state records that a doorbell write announced new work
  * for the channel. The pending state is held per channel, not per runlist, so a runlist submit does not clear it. An
  * error state freezes the channel after a GPFIFO or push-buffer fault until the channel is unbound or the GPU is reset.
- * The channel also holds any open push-buffer method sequence that spans GPFIFO entries. The channel does not expose a
+ * The channel also holds any open push-buffer method sequence that spans GPFIFO entries and the copy-engine method
+ * shadow state for that channel. The channel does not expose a
  * public handle.
  */
 
@@ -20,6 +21,7 @@
 #define OPENGAM_CP_GAM_CHANNEL_H
 
 #include "gam_aperture.h"
+#include "gam_copy_engine.h"
 
 #include <cstdint>
 
@@ -42,6 +44,9 @@ struct PushbufferDecodeState
 
     // Number of method data words still expected.
     std::uint32_t remainingCount;
+
+    // Subchannel from the open method header. Ignored for host-only methods.
+    std::uint32_t subchannel;
 };
 
 class Channel
@@ -105,7 +110,16 @@ public:
     // Clear the open push-buffer decode state.
     void clearPushbufferDecodeState();
 
-    // Unbind this channel and clear its pending, faulted, and push-buffer state.
+    // Return the copy-engine method shadow state for this channel.
+    const ce::CopyEngineMethodState& getCopyEngineMethodState() const;
+
+    // Replace the copy-engine method shadow state.
+    void setCopyEngineMethodState(const ce::CopyEngineMethodState& state);
+
+    // Clear the copy-engine method shadow state to zeros.
+    void clearCopyEngineMethodState();
+
+    // Unbind this channel and clear its pending, faulted, push-buffer, and copy-engine state.
     void reset();
 
 private:
@@ -132,6 +146,9 @@ private:
 
     // Open push-buffer method sequence, if any.
     PushbufferDecodeState m_pbState;
+
+    // Copy-engine method shadow registers for this channel.
+    ce::CopyEngineMethodState m_copyEngineMethodState;
 };
 
 } // namespace cp
