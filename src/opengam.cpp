@@ -12,16 +12,6 @@
 #include "gam_global_manager.h"
 #include "gam_log.h"
 
-namespace
-{
-
-gam::fabric::PciFabric& pciFabric()
-{
-    return gam::core::GlobalManager::getInstance().getPciFabric();
-}
-
-} // namespace
-
 // =====================================================================================================================
 extern "C" GAMresult GAMAPI gamModelGetVersion(int* version)
 {
@@ -284,7 +274,7 @@ extern "C" GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint
         return result;
     }
 
-    gam::fabric::PciFabric& fabric = pciFabric();
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
     fabric.lock();
     result = pGpu->readRegister(offset, value);
     fabric.unlock();
@@ -310,7 +300,7 @@ extern "C" GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uin
         return result;
     }
 
-    gam::fabric::PciFabric& fabric = pciFabric();
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
     fabric.lock();
     result = pGpu->writeRegister(offset, value);
     fabric.unlock();
@@ -350,7 +340,7 @@ extern "C" GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offse
         return result;
     }
 
-    gam::fabric::PciFabric& fabric = pciFabric();
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
     fabric.lock();
     result = pGpu->readBar(bar, offset, dst, size);
     fabric.unlock();
@@ -390,7 +380,7 @@ extern "C" GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offs
         return result;
     }
 
-    gam::fabric::PciFabric& fabric = pciFabric();
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
     fabric.lock();
     result = pGpu->writeBar(bar, offset, src, size);
     fabric.unlock();
@@ -433,7 +423,7 @@ extern "C" GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu               
         return result;
     }
 
-    gam::fabric::PciFabric& fabric = pciFabric();
+    gam::fabric::PciFabric& fabric = gam::core::GlobalManager::getInstance().getPciFabric();
     fabric.lock();
     result = pGpu->setSystemMemoryInterface(systemMemoryInterface);
     fabric.unlock();
