@@ -64,8 +64,9 @@ public:
     // Replace the connected system-memory interface with a copy of *pInterface, or disconnect when pInterface is null.
     void setSystemMemoryInterface(const GAMsystemMemoryInterface* pInterface);
 
-    // Bind process bus-router callbacks and the opaque initiator identity used for loopback detection. A null
-    // pRead/pWrite pair disconnects routing. pInitiator may be null only when routing is disconnected.
+    // Bind the bus-router object pBusRouterSelf with its read and write callbacks and the opaque initiator identity
+    // used for loopback detection. If any of pBusRouterSelf, pRead, or pWrite is null, routing is disconnected.
+    // pInitiator may be null only when routing is disconnected.
     void setBusRouter(void* pBusRouterSelf, BusRouterReadFn pRead, BusRouterWriteFn pWrite, const void* pInitiator);
 
     // Enable or disable bus routing for subsequent system-memory accesses. Used to implement one-hop fabric inbound

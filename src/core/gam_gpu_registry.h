@@ -41,8 +41,8 @@ public:
     GpuRegistry& operator=(const GpuRegistry&) = delete;
 
     // Create a software GPU, build its topology, device memory, GMMU, command processor, and register file, issue a
-    // handle, and write the GPU to *ppGpu.
-    // pPciFabric is the process PCI fabric, or null when the caller constructs GPUs without bus routing.
+    // handle, and write the GPU to *ppGpu. pPciFabric is the process PCI fabric used for bus routing, or null when the
+    // caller constructs GPUs without bus routing.
     GAMresult create(Gpu**              ppGpu,
                      int                gpcCount,
                      int                tpcCountPerGpc,

@@ -8,9 +8,10 @@
  * @brief Process-level PCI fabric that maps bus addresses to GPU BAR windows.
  *
  * `gam::fabric::PciFabric` is owned by `GlobalManager`. It records each registered GPU's BAR1 and BAR2 bus bases and
- * sizes, implements `memory::BusRouter`, and serializes cross-GPU BAR routing under one outermost fabric mutex. A bus
- * base of 0 means the window is disabled. Inbound hits take the target GPU lock and call the BAR path with bus routing
- * disabled on the target so a system-memory leaf does not re-enter the fabric (one hop).
+ * sizes, supplies the bus-router callbacks that `PhysicalMemory` calls for system-memory accesses, and serializes
+ * cross-GPU BAR routing under one outermost fabric mutex. A bus base of 0 means the window is disabled. Inbound hits
+ * take the target GPU lock and call the BAR path with bus routing disabled on the target so a system-memory leaf does
+ * not re-enter the fabric (one hop).
  */
 
 #ifndef OPENGAM_FABRIC_GAM_PCI_FABRIC_H
@@ -86,13 +87,17 @@ public:
                        std::size_t          size,
                        memory::RouteResult* pRoute);
 
-    // Callback entry points used when binding this fabric as a bus router.
+    // Bus-router read callback for binding this fabric to a PhysicalMemory. pSelf must be a PciFabric. Forwards to
+    // readBus on that fabric.
     static GAMresult readBusCallback(void*                pSelf,
                                      const void*          pInitiator,
                                      std::uint64_t        busAddr,
                                      void*                pDst,
                                      std::size_t          size,
                                      memory::RouteResult* pRoute);
+
+    // Bus-router write callback for binding this fabric to a PhysicalMemory. pSelf must be a PciFabric. Forwards to
+    // writeBus on that fabric.
     static GAMresult writeBusCallback(void*                pSelf,
                                       const void*          pInitiator,
                                       std::uint64_t        busAddr,
@@ -101,31 +106,56 @@ public:
                                       memory::RouteResult* pRoute);
 
 private:
+    // One BAR1 or BAR2 bus window of one registered GPU.
     struct Window
     {
-        core::Gpu*    pGpu;
-        GAMbar        bar;
+        // Non-owning GPU that owns this BAR window.
+        core::Gpu* pGpu;
+
+        // BAR memory window, GAM_BAR_1 or GAM_BAR_2.
+        GAMbar bar;
+
+        // Bus base of the window, or 0 when the window is disabled.
         std::uint64_t base;
+
+        // Size in bytes of the BAR window, from settings.
         std::uint64_t size;
     };
 
+    // Maximum number of windows: BAR1 and BAR2 for each GPU, up to GAM_MAX_GPUS.
     static constexpr int kMaxWindows = GAM_MAX_GPUS * 2;
 
-    Window*       findWindowLocked(core::Gpu* pGpu, GAMbar bar);
-    const Window* findWindowLocked(const core::Gpu* pGpu, GAMbar bar) const;
-    const Window* findHitLocked(std::uint64_t busAddr, std::size_t size) const;
-    bool          overlapsEnabledLocked(std::uint64_t base, std::uint64_t size, const Window* pExclude) const;
-    GAMresult     routeHitLocked(const void*   pInitiator,
-                                 const Window& window,
-                                 std::uint64_t busAddr,
-                                 void*         pDst,
-                                 const void*   pSrc,
-                                 std::size_t   size,
-                                 bool          isWrite) const;
+    // Return the window slot for pGpu and bar, or null when pGpu is not registered.
+    Window* findWindowLocked(core::Gpu* pGpu, GAMbar bar);
 
+    // Return the window slot for pGpu and bar, or null when pGpu is not registered.
+    const Window* findWindowLocked(const core::Gpu* pGpu, GAMbar bar) const;
+
+    // Return the enabled window that fully contains [busAddr, busAddr + size), or null when none does.
+    const Window* findHitLocked(std::uint64_t busAddr, std::size_t size) const;
+
+    // Return true when [base, base + size) overlaps any enabled window other than pExclude.
+    bool overlapsEnabledLocked(std::uint64_t base, std::uint64_t size, const Window* pExclude) const;
+
+    // Deliver an inbound BAR access on the target of a hit window at offset busAddr - window.base. isWrite selects
+    // the write path. Loopback to the initiator fails with GAM_ERROR_NOT_MAPPED. Routing is disabled on the target for
+    // the access. Caller holds the fabric lock.
+    GAMresult routeHitLocked(const void*   pInitiator,
+                             const Window& window,
+                             std::uint64_t busAddr,
+                             void*         pDst,
+                             const void*   pSrc,
+                             std::size_t   size,
+                             bool          isWrite) const;
+
+    // Outermost fabric mutex. Not recursive. Taken before any per-GPU lock on paths that may route.
     mutable pthread_mutex_t m_mutex;
-    Window                  m_windows[kMaxWindows];
-    int                     m_windowCount;
+
+    // Registered windows, two per GPU, including disabled (base 0) slots.
+    Window m_windows[kMaxWindows];
+
+    // Number of valid entries in m_windows.
+    int m_windowCount;
 };
 
 } // namespace fabric
