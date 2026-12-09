@@ -134,8 +134,10 @@ This file is the working guide for changes in this repository:
     (`submitRunlist`), stores each channel's USERD address from the runlist entry,
     marks channels pending on doorbells, and on a doorbell (or after a successful
     submit for already-pending channels) fetches GPFIFO entries and decodes
-    push-buffer methods. Host methods implemented today are NOP, WFI, semaphore
-    address and payload, and semaphore release. It translates a channel's virtual
+    push-buffer methods. Host methods implemented today are SET_OBJECT (checks the
+    copy-engine class), NOP, WFI, semaphore address and payload, and semaphore
+    release. Engine methods on subchannels 0 through 4 are forwarded to the GPU's
+    copy engine. It translates a channel's virtual
     address through the page directory named by its bound instance block.
   - `gam_runlist.h` defines the internal 16-byte runlist entry format (TSG headers
     and channel entries). `gam_gpfifo.h`, `gam_pushbuffer.h`, and `gam_userd.h`
@@ -145,13 +147,11 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-
 - `src/ce/` — internal copy-engine type `gam::ce::CopyEngine`.
   - Built as the static library `libce.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-
 - `src/mmio/` — internal register-space types, including `gam::mmio::RegisterFile`,
   `gam::mmio::ChipIdentificationBank`, `gam::mmio::BusBank`, `gam::mmio::MmuBank`, and
   `gam::mmio::RunlistBank`.

@@ -774,7 +774,8 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
             {
                 const std::uint32_t data       = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
                 const std::uint32_t subchannel = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, word);
-                result                         = executeMethod(channelId, pState, address << 2, data, subchannel);
+
+                result = executeMethod(channelId, pState, address << 2, data, subchannel);
                 if (result != GAM_SUCCESS)
                 {
                     channel.setPushbufferDecodeState(pbState);
@@ -894,11 +895,13 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
 
         Channel&                  channel     = m_channels[channelId];
         ce::CopyEngineMethodState methodState = channel.getCopyEngineMethodState();
-        result                                = m_pCopyEngine->executeMethod(
+
+        result = m_pCopyEngine->executeMethod(
             channel.getInstanceBlockAperture(), channel.getInstanceBlockPhysAddr(), &methodState, methodByteAddr, data);
         channel.setCopyEngineMethodState(methodState);
         if (result != GAM_SUCCESS)
         {
+            GAM_LOG_ERROR("failed to execute copy engine method, result=%d", result);
             return result;
         }
         return result;
@@ -935,6 +938,7 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
     }
 }
 
+// =====================================================================================================================
 GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data)
 {
     GAMresult result = GAM_SUCCESS;

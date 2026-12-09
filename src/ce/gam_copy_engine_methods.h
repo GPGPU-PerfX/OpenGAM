@@ -14,6 +14,8 @@
 #ifndef OPENGAM_CE_GAM_COPY_ENGINE_METHODS_H
 #define OPENGAM_CE_GAM_COPY_ENGINE_METHODS_H
 
+#include "gam_field.h"
+
 #include <cstdint>
 
 /** Class identifier accepted by SET_OBJECT for the modeled copy engine. */
@@ -153,6 +155,23 @@
 
 /** Semaphore payload size: one 32-bit word. */
 #define GAM_CE_LAUNCH_DMA_SEMAPHORE_PAYLOAD_SIZE_ONE_WORD 0U
+
+/**
+ * LAUNCH_DMA: bits the model accepts as meaningful. These are exactly the fields that the model decodes and whose
+ * values are then checked or acted on: data-transfer type, flush enable, semaphore type, interrupt type, source and
+ * destination memory layout, multi-line enable, remap enable, source and destination address type, semaphore reduction
+ * enable, copy type, memory scrub enable, and semaphore payload size. A LAUNCH_DMA data word with any bit outside this
+ * mask set is rejected, so cache-control, reduction-operation, and reserved bits are never silently ignored. Flush
+ * enable is accepted and ignored because a copy completes synchronously and the model has no L2 to flush.
+ */
+#define GAM_CE_LAUNCH_DMA_ALLOWED_MASK                                                                                 \
+    (GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE) | GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_FLUSH_ENABLE) |           \
+     GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE) | GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_INTERRUPT_TYPE) |             \
+     GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_SRC_MEMORY_LAYOUT) | GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_DST_MEMORY_LAYOUT) |       \
+     GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_MULTI_LINE_ENABLE) | GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_REMAP_ENABLE) |            \
+     GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_SRC_TYPE) | GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_DST_TYPE) |                         \
+     GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_SEMAPHORE_REDUCTION_ENABLE) | GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_COPY_TYPE) |      \
+     GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_MEMORY_SCRUB_ENABLE) | GAM_FIELD_MASK(GAM_CE_LAUNCH_DMA_SEMAPHORE_PAYLOAD_SIZE))
 
 /** Copy-engine method: set source address bits 56:32. */
 #define GAM_CE_METHOD_OFFSET_IN_UPPER 0x00000400U

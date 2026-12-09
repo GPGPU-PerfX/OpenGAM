@@ -12,10 +12,10 @@
  * (device store and system-memory bus port), one GMMU, one copy engine, one command processor with its channels, BAR1
  * and BAR2 windows, and one register file. Inbound BAR1 and BAR2 accesses go through those windows after software
  * commits a bind in the function-register bank. Channels are bound by runlists submitted through the register file's
- * RUNLIST bank. It does not execute work. Boundary methods may be called concurrently from multiple threads. The caller
- * must guarantee that no call is in flight on this GPU during reset or destruction.
- *
- * @todo Execute work when that capability is part of the GPU representation.
+ * RUNLIST bank. A doorbell write drives the command processor, which decodes push-buffer methods and runs copy-engine
+ * methods synchronously in the same call; the GPU has no asynchronous engine or timeslice scheduling. Boundary methods
+ * may be called concurrently from multiple threads. The caller must guarantee that no call is in flight on this GPU
+ * during reset or destruction.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H

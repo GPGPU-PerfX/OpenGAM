@@ -115,7 +115,8 @@ GAMresult CopyEngine::translate(memory::Aperture  instBlockAperture,
 
     memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
     std::uint64_t    pageDirectoryBase     = 0;
-    result                                 = gmmu::readInstanceBlockPageDirectoryBase(
+
+    result = gmmu::readInstanceBlockPageDirectoryBase(
         m_pPhysicalMemory, instBlockAperture, instBlockPhysAddr, &pageDirectoryAperture, &pageDirectoryBase);
     if (result != GAM_SUCCESS)
     {
@@ -150,7 +151,8 @@ GAMresult CopyEngine::releaseSemaphore(memory::Aperture             instBlockApe
 
     std::uint64_t    physAddr     = 0;
     memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
-    result                        = translate(instBlockAperture,
+
+    result = translate(instBlockAperture,
                        instBlockPhysAddr,
                        methodState.semaphoreVirtAddr,
                        gmmu::AccessType::Write,
@@ -158,11 +160,13 @@ GAMresult CopyEngine::releaseSemaphore(memory::Aperture             instBlockApe
                        &leafAperture);
     if (result != GAM_SUCCESS)
     {
+        GAM_LOG_ERROR("failed to translate copy engine semaphore address, result=%d", result);
         return result;
     }
 
     const std::uint32_t payload = methodState.semaphorePayload;
-    result                      = m_pPhysicalMemory->write(leafAperture, physAddr, &payload, sizeof(payload));
+
+    result = m_pPhysicalMemory->write(leafAperture, physAddr, &payload, sizeof(payload));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to release copy engine semaphore, result=%d", result);
@@ -191,6 +195,7 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
         result = decodePhysTarget(methodState.srcPhysTarget, &srcPhysAperture);
         if (result != GAM_SUCCESS)
         {
+            GAM_LOG_ERROR("failed to decode copy engine source physical target, result=%d", result);
             return result;
         }
     }
@@ -199,6 +204,7 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
         result = decodePhysTarget(methodState.dstPhysTarget, &dstPhysAperture);
         if (result != GAM_SUCCESS)
         {
+            GAM_LOG_ERROR("failed to decode copy engine destination physical target, result=%d", result);
             return result;
         }
     }
@@ -234,6 +240,7 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
                 instBlockAperture, instBlockPhysAddr, srcCursor, gmmu::AccessType::Read, &srcPhys, &srcAperture);
             if (result != GAM_SUCCESS)
             {
+                GAM_LOG_ERROR("failed to translate copy engine source address, result=%d", result);
                 return result;
             }
         }
@@ -246,6 +253,7 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
                 instBlockAperture, instBlockPhysAddr, dstCursor, gmmu::AccessType::Write, &dstPhys, &dstAperture);
             if (result != GAM_SUCCESS)
             {
+                GAM_LOG_ERROR("failed to translate copy engine destination address, result=%d", result);
                 return result;
             }
         }
@@ -281,6 +289,13 @@ GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pMethodState != nullptr);
+
+    if ((data & ~GAM_CE_LAUNCH_DMA_ALLOWED_MASK) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported flag bits, result=%d", result);
+        return result;
+    }
 
     const std::uint32_t transferType    = GAM_FIELD_GET(GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE, data);
     const std::uint32_t semaphoreType   = GAM_FIELD_GET(GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE, data);
@@ -368,6 +383,7 @@ GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
                            length);
         if (result != GAM_SUCCESS)
         {
+            GAM_LOG_ERROR("failed to copy bytes for copy engine dma, result=%d", result);
             return result;
         }
     }
@@ -377,6 +393,7 @@ GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
         result = releaseSemaphore(instBlockAperture, instBlockPhysAddr, *pMethodState);
         if (result != GAM_SUCCESS)
         {
+            GAM_LOG_ERROR("failed to release copy engine dma semaphore, result=%d", result);
             return result;
         }
     }
@@ -441,9 +458,11 @@ GAMresult CopyEngine::executeMethod(memory::Aperture       instBlockAperture,
         }
 
         memory::Aperture aperture = memory::Aperture::DeviceMemory;
-        result                    = decodePhysTarget(target, &aperture);
+
+        result = decodePhysTarget(target, &aperture);
         if (result != GAM_SUCCESS)
         {
+            GAM_LOG_ERROR("failed to set copy engine source physical mode, result=%d", result);
             return result;
         }
         pMethodState->srcPhysTarget = target;
@@ -462,9 +481,11 @@ GAMresult CopyEngine::executeMethod(memory::Aperture       instBlockAperture,
         }
 
         memory::Aperture aperture = memory::Aperture::DeviceMemory;
-        result                    = decodePhysTarget(target, &aperture);
+
+        result = decodePhysTarget(target, &aperture);
         if (result != GAM_SUCCESS)
         {
+            GAM_LOG_ERROR("failed to set copy engine destination physical mode, result=%d", result);
             return result;
         }
         pMethodState->dstPhysTarget = target;

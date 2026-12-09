@@ -12,6 +12,7 @@
 
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
+#include "gam_copy_engine.h"
 #include "gam_copy_engine_methods.h"
 #include "gam_global_manager.h"
 #include "gam_gpfifo.h"
@@ -52,19 +53,21 @@ constexpr std::uint64_t kPageSize                  = 4096ULL;
 std::uint32_t makeIncrHeader(std::uint32_t methodByteAddr, std::uint32_t count, std::uint32_t subchannel)
 {
     std::uint32_t header = 0;
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING);
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING);
     return header;
 }
 
 std::uint32_t makeNonIncrHeader(std::uint32_t methodByteAddr, std::uint32_t count, std::uint32_t subchannel)
 {
     std::uint32_t header = 0;
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
     header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING);
     return header;
 }
@@ -72,10 +75,11 @@ std::uint32_t makeNonIncrHeader(std::uint32_t methodByteAddr, std::uint32_t coun
 std::uint32_t makeImmedHeader(std::uint32_t methodByteAddr, std::uint32_t data, std::uint32_t subchannel)
 {
     std::uint32_t header = 0;
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_IMMEDIATE_DATA, header, data);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE);
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_IMMEDIATE_DATA, header, data);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE);
     return header;
 }
 
@@ -87,6 +91,7 @@ std::uint32_t makeGpfifoWord0(std::uint64_t pbVirtAddr)
 std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwords)
 {
     std::uint32_t word1 = 0;
+
     word1 = GAM_FIELD_SET(GAM_GPFIFO_ENTRY_WORD_1_GET_HI, word1, static_cast<std::uint32_t>(pbVirtAddr >> 32));
     word1 = GAM_FIELD_SET(GAM_GPFIFO_ENTRY_WORD_1_LENGTH, word1, lengthDwords);
     return word1;
@@ -95,8 +100,9 @@ std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwor
 std::uint32_t makeLaunchDma(std::uint32_t transferType, bool srcVirtual, bool dstVirtual, std::uint32_t semaphoreType)
 {
     std::uint32_t data = 0;
-    data               = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE, data, transferType);
-    data               = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE, data, semaphoreType);
+
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE, data, transferType);
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE, data, semaphoreType);
     data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SRC_MEMORY_LAYOUT, data, GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH);
     data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DST_MEMORY_LAYOUT, data, GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH);
     data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SRC_TYPE,
@@ -225,15 +231,18 @@ protected:
                   GAM_SUCCESS);
     }
 
-    std::vector<std::uint32_t> makePitchCopyPb(std::uint64_t src,
-                                               std::uint64_t dst,
-                                               std::uint32_t length,
-                                               std::uint32_t subchannel,
-                                               bool          withSetObject,
-                                               bool          srcVirtual,
-                                               bool          dstVirtual,
-                                               std::uint32_t semaphoreType,
-                                               std::uint32_t semaPayload)
+    std::vector<std::uint32_t> makePitchCopyPb(
+        std::uint64_t src,
+        std::uint64_t dst,
+        std::uint32_t length,
+        std::uint32_t subchannel,
+        bool          withSetObject,
+        bool          srcVirtual,
+        bool          dstVirtual,
+        std::uint32_t semaphoreType,
+        std::uint32_t semaPayload,
+        std::uint32_t srcPhysTarget = GAM_CE_PHYS_MODE_TARGET_LOCAL_DEVICE_MEMORY,
+        std::uint32_t dstPhysTarget = GAM_CE_PHYS_MODE_TARGET_LOCAL_DEVICE_MEMORY)
     {
         std::vector<std::uint32_t> words;
         if (withSetObject)
@@ -252,12 +261,12 @@ protected:
         if (!srcVirtual)
         {
             words.push_back(makeNonIncrHeader(GAM_CE_METHOD_SET_SRC_PHYS_MODE, 1, subchannel));
-            words.push_back(GAM_CE_PHYS_MODE_TARGET_LOCAL_DEVICE_MEMORY);
+            words.push_back(srcPhysTarget);
         }
         if (!dstVirtual)
         {
             words.push_back(makeNonIncrHeader(GAM_CE_METHOD_SET_DST_PHYS_MODE, 1, subchannel));
-            words.push_back(GAM_CE_PHYS_MODE_TARGET_LOCAL_DEVICE_MEMORY);
+            words.push_back(dstPhysTarget);
         }
         if (semaphoreType != GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_NONE)
         {
@@ -271,6 +280,17 @@ protected:
         words.push_back(
             makeLaunchDma(GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NON_PIPELINED, srcVirtual, dstVirtual, semaphoreType));
         return words;
+    }
+
+    void expectMethodStateCleared(const gam::ce::CopyEngineMethodState& state)
+    {
+        EXPECT_EQ(state.offsetIn, 0U);
+        EXPECT_EQ(state.offsetOut, 0U);
+        EXPECT_EQ(state.lineLengthIn, 0U);
+        EXPECT_EQ(state.srcPhysTarget, 0U);
+        EXPECT_EQ(state.dstPhysTarget, 0U);
+        EXPECT_EQ(state.semaphoreVirtAddr, 0U);
+        EXPECT_EQ(state.semaphorePayload, 0U);
     }
 
     void submitAndRing(const std::vector<std::uint32_t>& pbWords)
@@ -296,7 +316,7 @@ protected:
     std::uint32_t           m_channelId  = 0;
 };
 
-TEST_F(GamCopyEngineTest, SetObjectAcceptsHopperClassOnSubchannelsZeroThroughFour)
+TEST_F(GamCopyEngineTest, SetObjectAcceptsCopyEngineClassOnSubchannelsZeroThroughFour)
 {
     for (std::uint32_t subchannel = 0; subchannel <= 4U; ++subchannel)
     {
@@ -596,4 +616,201 @@ TEST_F(GamCopyEngineTest, CrossGpuBarCopyViaSystemMemoryLeaf)
     std::vector<std::uint8_t> got(pattern.size(), 0);
     ASSERT_EQ(gamGpuReadPhysicalMemory(gpuB, 0, got.data(), got.size()), GAM_SUCCESS);
     EXPECT_EQ(got, pattern);
+}
+
+TEST_F(GamCopyEngineTest, EngineMethodsOnSoftwareSubchannelsAreRejected)
+{
+    for (std::uint32_t subchannel = 5; subchannel <= 7U; ++subchannel)
+    {
+        setupChannel(subchannel);
+        const std::vector<std::uint32_t> pbWords = {
+            makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, subchannel),
+            0U,
+        };
+        writePushbuffer(pbWords);
+        writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
+        setUserdPut(1);
+        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_ERROR_INVALID_VALUE)
+            << "subchannel=" << subchannel;
+        EXPECT_TRUE(getChannel(m_channelId)->isFaulted()) << "subchannel=" << subchannel;
+    }
+}
+
+TEST_F(GamCopyEngineTest, PhysicalSystemMemorySourceCopiesToDeviceMemory)
+{
+    GamTestSystemMemory       systemMemory;
+    std::vector<std::uint8_t> srcHost(kPageSize, 0);
+    const std::uint64_t       sysSrc = 0x10000;
+    systemMemory.map(sysSrc, srcHost.data(), srcHost.size());
+    GAMsystemMemoryInterface iface = systemMemory.makeInterface();
+    ASSERT_EQ(gamGpuSetSystemMemoryInterface(m_gpu, &iface, 0), GAM_SUCCESS);
+
+    setupChannel(1);
+    const std::vector<std::uint8_t> pattern(40, 0x6DU);
+    std::memcpy(srcHost.data(), pattern.data(), pattern.size());
+
+    submitAndRing(makePitchCopyPb(sysSrc,
+                                  m_dstPage,
+                                  static_cast<std::uint32_t>(pattern.size()),
+                                  4,
+                                  true,
+                                  false,
+                                  false,
+                                  GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_NONE,
+                                  0,
+                                  GAM_CE_PHYS_MODE_TARGET_SYSTEM_MEMORY_COHERENT,
+                                  GAM_CE_PHYS_MODE_TARGET_LOCAL_DEVICE_MEMORY));
+
+    std::vector<std::uint8_t> got(pattern.size(), 0);
+    ASSERT_EQ(readPhys(m_dstPage, got.data(), got.size()), GAM_SUCCESS);
+    EXPECT_EQ(got, pattern);
+}
+
+TEST_F(GamCopyEngineTest, PhysicalSystemMemoryDestinationReceivesDeviceMemoryCopy)
+{
+    GamTestSystemMemory       systemMemory;
+    std::vector<std::uint8_t> dstHost(kPageSize, 0);
+    const std::uint64_t       sysDst = 0x20000;
+    systemMemory.map(sysDst, dstHost.data(), dstHost.size());
+    GAMsystemMemoryInterface iface = systemMemory.makeInterface();
+    ASSERT_EQ(gamGpuSetSystemMemoryInterface(m_gpu, &iface, 0), GAM_SUCCESS);
+
+    setupChannel(1);
+    const std::vector<std::uint8_t> pattern(24, 0x2EU);
+    ASSERT_EQ(writePhys(m_srcPage, pattern.data(), pattern.size()), GAM_SUCCESS);
+
+    submitAndRing(makePitchCopyPb(m_srcPage,
+                                  sysDst,
+                                  static_cast<std::uint32_t>(pattern.size()),
+                                  4,
+                                  true,
+                                  false,
+                                  false,
+                                  GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_NONE,
+                                  0,
+                                  GAM_CE_PHYS_MODE_TARGET_LOCAL_DEVICE_MEMORY,
+                                  GAM_CE_PHYS_MODE_TARGET_SYSTEM_MEMORY_NONCOHERENT));
+
+    EXPECT_EQ(std::memcmp(dstHost.data(), pattern.data(), pattern.size()), 0);
+}
+
+TEST_F(GamCopyEngineTest, DataCopyFollowedByOneWordSemaphoreRelease)
+{
+    setupChannel(1);
+    const std::vector<std::uint8_t> pattern(32, 0x9CU);
+    const std::uint32_t             payload = 0x1234ABCDU;
+    ASSERT_EQ(writePhys(m_srcPage, pattern.data(), pattern.size()), GAM_SUCCESS);
+
+    submitAndRing(makePitchCopyPb(kSrcVirtBase,
+                                  kDstVirtBase,
+                                  static_cast<std::uint32_t>(pattern.size()),
+                                  4,
+                                  true,
+                                  true,
+                                  true,
+                                  GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD,
+                                  payload));
+
+    std::vector<std::uint8_t> got(pattern.size(), 0);
+    ASSERT_EQ(readPhys(m_dstPage, got.data(), got.size()), GAM_SUCCESS);
+    EXPECT_EQ(got, pattern);
+
+    std::uint32_t seen = 0;
+    ASSERT_EQ(readPhys(m_semaPage, &seen, sizeof(seen)), GAM_SUCCESS);
+    EXPECT_EQ(seen, payload);
+}
+
+TEST_F(GamCopyEngineTest, LaunchDmaAllowedMaskListsOnlyDecodedFields)
+{
+    EXPECT_EQ(GAM_CE_LAUNCH_DMA_ALLOWED_MASK, 0x08B837FFU);
+}
+
+TEST_F(GamCopyEngineTest, LaunchDmaRejectsEveryBitOutsideAllowedMask)
+{
+    std::uint32_t channelId = 0;
+    for (std::uint32_t bit = 0; bit < 32U; ++bit)
+    {
+        const std::uint32_t bitMask = 1U << bit;
+        if ((bitMask & GAM_CE_LAUNCH_DMA_ALLOWED_MASK) != 0U)
+        {
+            continue;
+        }
+
+        ++channelId;
+        setupChannel(channelId);
+        const std::uint32_t launch =
+            makeLaunchDma(
+                GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NONE, true, true, GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_NONE) |
+            bitMask;
+        const std::vector<std::uint32_t> pbWords = {
+            makeNonIncrHeader(GAM_CE_METHOD_LAUNCH_DMA, 1, 4),
+            launch,
+        };
+        writePushbuffer(pbWords);
+        writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
+        setUserdPut(1);
+        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_ERROR_INVALID_VALUE) << "bit=" << bit;
+        EXPECT_TRUE(getChannel(m_channelId)->isFaulted()) << "bit=" << bit;
+    }
+    EXPECT_EQ(channelId, 14U);
+}
+
+TEST_F(GamCopyEngineTest, LaunchDmaAcceptsFlushEnable)
+{
+    setupChannel(1);
+    const std::vector<std::uint8_t> pattern(16, 0x5BU);
+    ASSERT_EQ(writePhys(m_srcPage, pattern.data(), pattern.size()), GAM_SUCCESS);
+
+    std::vector<std::uint32_t> words =
+        makePitchCopyPb(kSrcVirtBase, kDstVirtBase, 16, 4, true, true, true, GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_NONE, 0);
+    words.back() = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_FLUSH_ENABLE, words.back(), 1U);
+    submitAndRing(words);
+
+    std::vector<std::uint8_t> got(pattern.size(), 0);
+    ASSERT_EQ(readPhys(m_dstPage, got.data(), got.size()), GAM_SUCCESS);
+    EXPECT_EQ(got, pattern);
+}
+
+TEST_F(GamCopyEngineTest, MethodStateClearsWhenChannelIsUnbound)
+{
+    setupChannel(1);
+    submitAndRing(makePitchCopyPb(kSrcVirtBase,
+                                  kDstVirtBase,
+                                  16,
+                                  4,
+                                  true,
+                                  true,
+                                  true,
+                                  GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD,
+                                  0xA5A5A5A5U));
+    const gam::ce::CopyEngineMethodState& programmed = getChannel(1)->getCopyEngineMethodState();
+    EXPECT_EQ(programmed.offsetIn, kSrcVirtBase);
+    EXPECT_EQ(programmed.offsetOut, kDstVirtBase);
+    EXPECT_EQ(programmed.lineLengthIn, 16U);
+    EXPECT_EQ(programmed.semaphoreVirtAddr, kSemaVirtBase);
+    EXPECT_EQ(programmed.semaphorePayload, 0xA5A5A5A5U);
+
+    // A runlist that no longer lists channel 1 unbinds it.
+    setupChannel(2);
+    EXPECT_FALSE(getChannel(1)->isBound());
+    expectMethodStateCleared(getChannel(1)->getCopyEngineMethodState());
+}
+
+TEST_F(GamCopyEngineTest, MethodStateClearsWhenGpuIsReset)
+{
+    setupChannel(1);
+    submitAndRing(makePitchCopyPb(kSrcVirtBase,
+                                  kDstVirtBase,
+                                  16,
+                                  4,
+                                  true,
+                                  true,
+                                  true,
+                                  GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD,
+                                  0x5A5A5A5AU));
+    EXPECT_EQ(getChannel(1)->getCopyEngineMethodState().lineLengthIn, 16U);
+
+    ASSERT_EQ(gamGpuReset(m_gpu), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(1)->isBound());
+    expectMethodStateCleared(getChannel(1)->getCopyEngineMethodState());
 }

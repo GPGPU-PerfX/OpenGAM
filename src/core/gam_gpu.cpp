@@ -357,7 +357,8 @@ GAMresult Gpu::createCopyEngine()
     }
 
     ce::CopyEngine* pCopyEngine = nullptr;
-    result                      = ce::CopyEngine::create(&pCopyEngine, m_pGmmu, m_pPhysicalMemory);
+
+    result = ce::CopyEngine::create(&pCopyEngine, m_pGmmu, m_pPhysicalMemory);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu copy engine, result=%d", result);
@@ -406,6 +407,7 @@ GAMresult Gpu::createCmdProcessor()
     }
 
     cp::CmdProcessor* pCmdProcessor = nullptr;
+
     result = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine);
     if (result != GAM_SUCCESS)
     {

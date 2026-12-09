@@ -13,8 +13,7 @@
  * for the channel. The pending state is held per channel, not per runlist, so a runlist submit does not clear it. An
  * error state freezes the channel after a GPFIFO or push-buffer fault until the channel is unbound or the GPU is reset.
  * The channel also holds any open push-buffer method sequence that spans GPFIFO entries and the copy-engine method
- * shadow state for that channel. The channel does not expose a
- * public handle.
+ * shadow state for that channel. The channel does not expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CHANNEL_H
