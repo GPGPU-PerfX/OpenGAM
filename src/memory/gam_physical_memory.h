@@ -105,10 +105,10 @@ private:
     void* m_pBusRouterSelf;
 
     // Bus-router read callback, or null when routing is unbound.
-    BusRouterReadFn m_pBusRouterRead;
+    BusRouterReadFn m_pfnBusRouterRead;
 
     // Bus-router write callback, or null when routing is unbound.
-    BusRouterWriteFn m_pBusRouterWrite;
+    BusRouterWriteFn m_pfnBusRouterWrite;
 
     // Opaque initiator identity passed to the bus router (the owning GPU), or null.
     const void* m_pInitiator;

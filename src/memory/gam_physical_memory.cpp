@@ -30,8 +30,8 @@ PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
     , m_systemMemoryInterface()
     , m_systemMemoryConnected(false)
     , m_pBusRouterSelf(nullptr)
-    , m_pBusRouterRead(nullptr)
-    , m_pBusRouterWrite(nullptr)
+    , m_pfnBusRouterRead(nullptr)
+    , m_pfnBusRouterWrite(nullptr)
     , m_pInitiator(nullptr)
     , m_busRoutingEnabled(true)
 {
@@ -135,18 +135,18 @@ void PhysicalMemory::setBusRouter(void*            pBusRouterSelf,
 {
     if ((pBusRouterSelf == nullptr) || (pRead == nullptr) || (pWrite == nullptr))
     {
-        m_pBusRouterSelf  = nullptr;
-        m_pBusRouterRead  = nullptr;
-        m_pBusRouterWrite = nullptr;
-        m_pInitiator      = nullptr;
+        m_pBusRouterSelf    = nullptr;
+        m_pfnBusRouterRead  = nullptr;
+        m_pfnBusRouterWrite = nullptr;
+        m_pInitiator        = nullptr;
         return;
     }
 
     GAM_ASSERT(pInitiator != nullptr);
-    m_pBusRouterSelf  = pBusRouterSelf;
-    m_pBusRouterRead  = pRead;
-    m_pBusRouterWrite = pWrite;
-    m_pInitiator      = pInitiator;
+    m_pBusRouterSelf    = pBusRouterSelf;
+    m_pfnBusRouterRead  = pRead;
+    m_pfnBusRouterWrite = pWrite;
+    m_pInitiator        = pInitiator;
 }
 
 // =====================================================================================================================
@@ -187,10 +187,10 @@ GAMresult PhysicalMemory::readSystemMemory(std::uint64_t busAddr, void* pDst, st
         const std::size_t   chunkSize =
             (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
 
-        if ((m_pBusRouterRead != nullptr) && m_busRoutingEnabled)
+        if ((m_pfnBusRouterRead != nullptr) && m_busRoutingEnabled)
         {
             RouteResult route = RouteResult::Miss;
-            result            = m_pBusRouterRead(m_pBusRouterSelf, m_pInitiator, addr, pBytes, chunkSize, &route);
+            result            = m_pfnBusRouterRead(m_pBusRouterSelf, m_pInitiator, addr, pBytes, chunkSize, &route);
             if (route == RouteResult::Routed)
             {
                 if (result != GAM_SUCCESS)
@@ -253,10 +253,10 @@ GAMresult PhysicalMemory::writeSystemMemory(std::uint64_t busAddr,
         const std::size_t   chunkSize =
             (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
 
-        if ((m_pBusRouterWrite != nullptr) && m_busRoutingEnabled)
+        if ((m_pfnBusRouterWrite != nullptr) && m_busRoutingEnabled)
         {
             RouteResult route = RouteResult::Miss;
-            result            = m_pBusRouterWrite(m_pBusRouterSelf, m_pInitiator, addr, pBytes, chunkSize, &route);
+            result            = m_pfnBusRouterWrite(m_pBusRouterSelf, m_pInitiator, addr, pBytes, chunkSize, &route);
             if (route == RouteResult::Routed)
             {
                 if (result != GAM_SUCCESS)
