@@ -362,6 +362,7 @@ const Channel* CmdProcessor::getChannel(std::uint32_t channelId) const
 // =====================================================================================================================
 GAMresult CmdProcessor::translate(std::uint32_t     channelId,
                                   std::uint64_t     virtAddr,
+                                  gmmu::AccessType  accessType,
                                   std::uint64_t*    pPhysAddr,
                                   memory::Aperture* pLeafAperture) const
 {
@@ -393,7 +394,7 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
     }
 
     result = m_pGmmu->translateFromPageDirectoryBase(
-        pageDirectoryAperture, pageDirectoryBase, virtAddr, pPhysAddr, pLeafAperture);
+        pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
@@ -422,9 +423,10 @@ GAMresult CmdProcessor::readChannelWord(std::uint32_t channelId, std::uint64_t v
 
     std::uint64_t    physAddr     = 0;
     memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
-    result                        = translate(channelId, virtAddr, &physAddr, &leafAperture);
+    result                        = translate(channelId, virtAddr, gmmu::AccessType::Read, &physAddr, &leafAperture);
     if (result != GAM_SUCCESS)
     {
+        GAM_LOG_ERROR("failed to read channel word, result=%d", result);
         return result;
     }
 
@@ -451,9 +453,10 @@ GAMresult CmdProcessor::writeChannelBytes(std::uint32_t channelId,
 
     std::uint64_t    physAddr     = 0;
     memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
-    result                        = translate(channelId, virtAddr, &physAddr, &leafAperture);
+    result                        = translate(channelId, virtAddr, gmmu::AccessType::Write, &physAddr, &leafAperture);
     if (result != GAM_SUCCESS)
     {
+        GAM_LOG_ERROR("failed to write channel bytes, result=%d", result);
         return result;
     }
 

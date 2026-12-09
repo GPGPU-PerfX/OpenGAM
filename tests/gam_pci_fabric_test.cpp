@@ -285,6 +285,50 @@ TEST_F(GamPciFabricTest, TargetPageTableMissReturnsNotMappedWithLogs)
 #endif
 }
 
+TEST_F(GamPciFabricTest, TargetReadOnlyPageReturnsNotPermittedToTheInitiator)
+{
+    // Target B maps BAR1 offset 0x1000 read-only.
+    std::uint64_t root     = 0;
+    std::uint64_t inst     = 0;
+    std::uint64_t dataPage = 0;
+    ASSERT_EQ(m_builderB.createRoot(&root), GAM_SUCCESS);
+    ASSERT_EQ(m_allocatorB.allocate(1, &inst), GAM_SUCCESS);
+    ASSERT_EQ(m_allocatorB.allocate(1, &dataPage), GAM_SUCCESS);
+    ASSERT_EQ(writeInstanceBlock(m_gpuB, inst, root, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY),
+              GAM_SUCCESS);
+    ASSERT_EQ(m_builderB.mapPage(root, 0x1000, dataPage), GAM_SUCCESS);
+    std::uint64_t pteAddr = 0;
+    ASSERT_EQ(m_builderB.getEntryPhysAddr(root, 0x1000, 3, &pteAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_builderB.writeEntry(
+                  pteAddr,
+                  gam::gmmu::makePageTableEntry(
+                      gam::memory::Aperture::DeviceMemory, dataPage, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U)),
+              GAM_SUCCESS);
+    const std::uint32_t original = 0x0BADF00DU;
+    ASSERT_EQ(gamGpuWritePhysicalMemory(m_gpuB, dataPage + 0x20U, &original, sizeof(original)), GAM_SUCCESS);
+    bindBar1Virtual(m_gpuB, inst, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY);
+    ASSERT_EQ(gamGpuSetBarBusAddress(m_gpuB, GAM_BAR_1, kBusBaseBar1B), GAM_SUCCESS);
+
+    // Initiator A maps its own writable page onto B's BAR1 bus address.
+    std::uint64_t rootA = 0;
+    std::uint64_t instA = 0;
+    ASSERT_EQ(m_builderA.createRoot(&rootA), GAM_SUCCESS);
+    ASSERT_EQ(m_allocatorA.allocate(1, &instA), GAM_SUCCESS);
+    ASSERT_EQ(writeInstanceBlock(m_gpuA, instA, rootA, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY),
+              GAM_SUCCESS);
+    ASSERT_EQ(mapSystemMemoryPage(&m_builderA, rootA, 0x1000, kBusBaseBar1B + 0x1000U), GAM_SUCCESS);
+    bindBar1Virtual(m_gpuA, instA, GAM_REG_FUNC_BAR_BIND_LO_TARGET_DEVICE_MEMORY);
+
+    const std::uint32_t payload = 0xA5A5A5A5U;
+    EXPECT_EQ(gamGpuWriteBar(m_gpuA, GAM_BAR_1, 0x1020U, &payload, sizeof(payload)), GAM_ERROR_NOT_PERMITTED);
+
+    std::uint32_t seen = 0;
+    ASSERT_EQ(gamGpuReadBar(m_gpuA, GAM_BAR_1, 0x1020U, &seen, sizeof(seen)), GAM_SUCCESS);
+    EXPECT_EQ(seen, original);
+    ASSERT_EQ(gamGpuReadPhysicalMemory(m_gpuB, dataPage + 0x20U, &seen, sizeof(seen)), GAM_SUCCESS);
+    EXPECT_EQ(seen, original);
+}
+
 TEST_F(GamPciFabricTest, DualGpuEndToEndVirtualMode)
 {
     bindBarPhysicalDevice(m_gpuB, false);

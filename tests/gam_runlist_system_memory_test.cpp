@@ -43,7 +43,7 @@ GAMresult translateWithLeaf(gam::cp::CmdProcessor* pCmdProcessor,
                             std::uint64_t*         pPhysAddr)
 {
     gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
-    return pCmdProcessor->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
+    return pCmdProcessor->translate(channelId, virtAddr, gam::gmmu::AccessType::Read, pPhysAddr, &leafAperture);
 }
 
 constexpr char          kTestDeviceMemorySizeEnv[] = "268435456";
@@ -164,7 +164,7 @@ TEST_F(GamRunlistSystemMemoryTest, BindsSystemMemoryInstanceAndUserdAndHonorsGap
     std::uint64_t         physAddr     = 0;
     gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
     EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu)->getCmdProcessor()->translate(
-                  5, 0, &physAddr, &leafAperture),
+                  5, 0, gam::gmmu::AccessType::Read, &physAddr, &leafAperture),
               GAM_SUCCESS);
     EXPECT_EQ(physAddr, m_leaf);
 
@@ -214,6 +214,6 @@ TEST_F(GamRunlistSystemMemoryTest, RejectsUserdOneAndUnmappedPageDirectorySystem
     std::uint64_t         physAddr     = 0;
     gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
     EXPECT_EQ(gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu)->getCmdProcessor()->translate(
-                  8, 0, &physAddr, &leafAperture),
+                  8, 0, gam::gmmu::AccessType::Read, &physAddr, &leafAperture),
               GAM_ERROR_NOT_MAPPED);
 }

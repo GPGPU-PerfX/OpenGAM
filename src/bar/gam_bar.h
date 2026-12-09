@@ -10,8 +10,8 @@
  * A `gam::bar::Bar` holds the committed bind state of one BAR memory window and serves inbound reads and writes by
  * BAR offset. Virtual mode translates each 4 KiB page from the page directory copied at the last successful bind
  * commit, then accesses physical memory by leaf aperture. Physical mode treats the BAR offset as a physical address
- * in the committed TARGET aperture. Page-table entries are read on every virtual access; there is no shared BAR TLB
- * yet.
+ * in the committed TARGET aperture. Virtual translations use the GMMU TLB; there is no separate BAR TLB yet. A
+ * virtual write is all-or-nothing: when any page of the range is read-only, no byte is written.
  *
  * @todo Add a BAR TLB when its hardware behavior is established.
  * @todo Allow a bind that names an invalid instance block to succeed and fail later accesses, matching the
@@ -91,9 +91,11 @@ private:
     // Return true when [offset, offset + size) lies in [0, m_size).
     bool isRangeInBar(std::uint64_t offset, std::size_t size) const;
 
-    // Translate every page of [offset, offset + size) from the committed page directory.
+    // Translate every page of [offset, offset + size) from the committed page directory for an access of accessType.
+    // The first page that does not translate or does not permit the access fails the whole range.
     GAMresult translateRange(std::uint64_t     offset,
                              std::size_t       size,
+                             gmmu::AccessType  accessType,
                              std::uint64_t*    pPhysAddrs,
                              memory::Aperture* pLeafApertures,
                              std::uint64_t     pageCount) const;

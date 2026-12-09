@@ -30,13 +30,15 @@ std::uint64_t pageDirectoryPhysAddr(int pdb)
 
 bool lookup(const gam::gmmu::Tlb& tlb, int pdb, std::uint64_t virtAddrPage, std::uint64_t* pPhysAddrPage)
 {
-    gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
-    return tlb.lookup(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, pPhysAddrPage, &leafAperture);
+    gam::memory::Aperture     leafAperture = gam::memory::Aperture::DeviceMemory;
+    gam::gmmu::PageAttributes attributes   = {};
+    return tlb.lookup(
+        kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, pPhysAddrPage, &leafAperture, &attributes);
 }
 
 void fill(gam::gmmu::Tlb& tlb, int pdb, std::uint64_t virtAddrPage, std::uint64_t physAddrPage)
 {
-    tlb.fill(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, physAddrPage, kLeafAperture);
+    tlb.fill(kDeviceAperture, pageDirectoryPhysAddr(pdb), virtAddrPage, physAddrPage, kLeafAperture, {});
 }
 
 void invalidatePageDirectory(gam::gmmu::Tlb& tlb, int pdb)
@@ -297,18 +299,56 @@ TEST(GamTlbTest, SystemMemoryCoherentAndNoncoherentShareTlbIdentity)
     const std::uint64_t pdb = pageDirectoryPhysAddr(1);
     const std::uint64_t va  = pageVirtAddr(3);
     tlb.fill(
-        gam::memory::Aperture::SystemMemoryCoherent, pdb, va, pageVirtAddr(9), gam::memory::Aperture::DeviceMemory);
+        gam::memory::Aperture::SystemMemoryCoherent, pdb, va, pageVirtAddr(9), gam::memory::Aperture::DeviceMemory, {});
 
-    std::uint64_t         physAddrPage = 0;
-    gam::memory::Aperture leaf         = gam::memory::Aperture::Peer;
+    std::uint64_t             physAddrPage = 0;
+    gam::memory::Aperture     leaf         = gam::memory::Aperture::Peer;
+    gam::gmmu::PageAttributes attributes   = {};
     ASSERT_TRUE(tlb.lookup(gam::memory::getPageDirectoryTlbAperture(gam::memory::Aperture::SystemMemoryNoncoherent),
                            pdb,
                            va,
                            &physAddrPage,
-                           &leaf));
+                           &leaf,
+                           &attributes));
     EXPECT_EQ(physAddrPage, pageVirtAddr(9));
     EXPECT_EQ(leaf, gam::memory::Aperture::DeviceMemory);
 
     // Peer stays a distinct tag and must not match the shared system-memory identity.
-    EXPECT_FALSE(tlb.lookup(gam::memory::Aperture::Peer, pdb, va, &physAddrPage, &leaf));
+    EXPECT_FALSE(tlb.lookup(gam::memory::Aperture::Peer, pdb, va, &physAddrPage, &leaf, &attributes));
+}
+
+TEST(GamTlbTest, FillStoresPageAttributesAndAnInPlaceUpdateReplacesThem)
+{
+    gam::gmmu::Tlb tlb;
+
+    const std::uint64_t pdb = pageDirectoryPhysAddr(1);
+    const std::uint64_t va  = pageVirtAddr(5);
+
+    gam::gmmu::PageAttributes readOnly = {};
+    readOnly.readOnly                  = true;
+    readOnly.privileged                = true;
+    readOnly.memoryKind                = 6U;
+    tlb.fill(kDeviceAperture, pdb, va, pageVirtAddr(9), kLeafAperture, readOnly);
+
+    std::uint64_t             physAddrPage = 0;
+    gam::memory::Aperture     leaf         = gam::memory::Aperture::Peer;
+    gam::gmmu::PageAttributes attributes   = {};
+    ASSERT_TRUE(tlb.lookup(kDeviceAperture, pdb, va, &physAddrPage, &leaf, &attributes));
+    EXPECT_EQ(physAddrPage, pageVirtAddr(9));
+    EXPECT_TRUE(attributes.readOnly);
+    EXPECT_TRUE(attributes.privileged);
+    EXPECT_FALSE(attributes.atomicDisabled);
+    EXPECT_FALSE(attributes.uncached);
+    EXPECT_FALSE(attributes.accessCountingDisabled);
+    EXPECT_EQ(attributes.memoryKind, 6U);
+
+    gam::gmmu::PageAttributes writable = {};
+    writable.uncached                  = true;
+    tlb.fill(kDeviceAperture, pdb, va, pageVirtAddr(10), kLeafAperture, writable);
+    ASSERT_TRUE(tlb.lookup(kDeviceAperture, pdb, va, &physAddrPage, &leaf, &attributes));
+    EXPECT_EQ(physAddrPage, pageVirtAddr(10));
+    EXPECT_FALSE(attributes.readOnly);
+    EXPECT_FALSE(attributes.privileged);
+    EXPECT_TRUE(attributes.uncached);
+    EXPECT_EQ(attributes.memoryKind, 0U);
 }

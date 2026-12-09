@@ -59,8 +59,12 @@ GAMresult translate(const gam::gmmu::Gmmu* pGmmu,
                     std::uint64_t*         pPhysAddr)
 {
     gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
-    return pGmmu->translateFromPageDirectoryBase(
-        gam::memory::Aperture::DeviceMemory, rootPhysAddr, virtAddr, pPhysAddr, &leafAperture);
+    return pGmmu->translateFromPageDirectoryBase(gam::memory::Aperture::DeviceMemory,
+                                                 rootPhysAddr,
+                                                 virtAddr,
+                                                 gam::gmmu::AccessType::Read,
+                                                 pPhysAddr,
+                                                 &leafAperture);
 }
 
 void invalidatePageDirectoryOf(gam::gmmu::Gmmu* pGmmu, std::uint64_t rootPhysAddr)
@@ -170,6 +174,40 @@ GAMresult writeLeaf(gam::gmmu::Gmmu* pGmmu, std::uint64_t rootPhysAddr, std::uin
 
     return pGmmu->writeTableEntry(
         gam::memory::Aperture::DeviceMemory, entryPhysAddr, gam::gmmu::makePageTableEntry(physAddr));
+}
+
+// Translate virtAddr for an access of accessType from the device-memory page directory at rootPhysAddr.
+GAMresult translateAccess(const gam::gmmu::Gmmu* pGmmu,
+                          std::uint64_t          rootPhysAddr,
+                          std::uint64_t          virtAddr,
+                          gam::gmmu::AccessType  accessType,
+                          std::uint64_t*         pPhysAddr)
+{
+    gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
+    return pGmmu->translateFromPageDirectoryBase(
+        gam::memory::Aperture::DeviceMemory, rootPhysAddr, virtAddr, accessType, pPhysAddr, &leafAperture);
+}
+
+// Overwrite the leaf PTE for virtAddr under the page directory at rootPhysAddr with a device-memory PTE that carries
+// attributeField and memoryKind. This does not invalidate the TLB.
+GAMresult writeLeafWithAttributes(gam::gmmu::Gmmu* pGmmu,
+                                  std::uint64_t    rootPhysAddr,
+                                  std::uint64_t    virtAddr,
+                                  std::uint64_t    physAddr,
+                                  std::uint32_t    attributeField,
+                                  std::uint32_t    memoryKind)
+{
+    std::uint64_t   entryPhysAddr = 0;
+    const GAMresult result        = leafEntryPhysAddr(pGmmu, rootPhysAddr, virtAddr, &entryPhysAddr);
+    if (result != GAM_SUCCESS)
+    {
+        return result;
+    }
+
+    return pGmmu->writeTableEntry(
+        gam::memory::Aperture::DeviceMemory,
+        entryPhysAddr,
+        gam::gmmu::makePageTableEntry(gam::memory::Aperture::DeviceMemory, physAddr, attributeField, memoryKind));
 }
 
 } // namespace
@@ -353,10 +391,15 @@ TEST_F(GamGmmuWalkTest, TranslateReturnsLeafPhysAddrPlusPageOffset)
     ASSERT_EQ(translate(m_pGmmu, rootPhysAddr, virtAddr & ~(gam::gmmu::kPageSize - 1U), &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, leafPhysAddr);
 
-    std::uint64_t         physAddrPage        = 0;
-    gam::memory::Aperture leafApertureForWalk = gam::memory::Aperture::DeviceMemory;
-    ASSERT_EQ(m_pGmmu->walkFromPageDirectoryBase(
-                  gam::memory::Aperture::DeviceMemory, rootPhysAddr, virtAddr, &physAddrPage, &leafApertureForWalk),
+    std::uint64_t             physAddrPage        = 0;
+    gam::memory::Aperture     leafApertureForWalk = gam::memory::Aperture::DeviceMemory;
+    gam::gmmu::PageAttributes attributes          = {};
+    ASSERT_EQ(m_pGmmu->walkFromPageDirectoryBase(gam::memory::Aperture::DeviceMemory,
+                                                 rootPhysAddr,
+                                                 virtAddr,
+                                                 &physAddrPage,
+                                                 &leafApertureForWalk,
+                                                 &attributes),
               GAM_SUCCESS);
     EXPECT_EQ(physAddrPage, leafPhysAddr);
 }
@@ -662,6 +705,178 @@ TEST_F(GamGmmuTlbTest, SwitchingPageDirectoriesDoesNotDropTheOldPageDirectory)
     invalidatePageDirectoryOf(m_pGmmu, m_root);
     ASSERT_EQ(translate(m_pGmmu, m_root, page, &physAddr), GAM_SUCCESS);
     EXPECT_EQ(physAddr, 9 * page);
+}
+
+class GamGmmuPageAccessTest : public GamGmmuTlbTest
+{
+};
+
+TEST_F(GamGmmuPageAccessTest, ReadOnlyPagePermitsReadAndRejectsWriteOnTheMissPath)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 2 * page, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U),
+              GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0xDEADU;
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Write, &physAddr),
+              GAM_ERROR_NOT_PERMITTED);
+    EXPECT_EQ(physAddr, 0xDEADU);
+
+    m_pGmmu->invalidateAll();
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 8);
+}
+
+TEST_F(GamGmmuPageAccessTest, ReadOnlyPageRejectsWriteOnTheHitPath)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 2 * page, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U),
+              GAM_SUCCESS);
+
+    // The read fills the TLB. Clearing the PTE afterwards proves the write below is served by the TLB entry.
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS);
+    std::uint64_t entryPhysAddr = 0;
+    ASSERT_EQ(leafEntryPhysAddr(m_pGmmu, m_root, page, &entryPhysAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_pGmmu->writeTableEntry(gam::memory::Aperture::DeviceMemory, entryPhysAddr, 0U), GAM_SUCCESS);
+
+    physAddr = 0xDEADU;
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 4, gam::gmmu::AccessType::Write, &physAddr),
+              GAM_ERROR_NOT_PERMITTED);
+    EXPECT_EQ(physAddr, 0xDEADU);
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, page + 4, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 4);
+}
+
+TEST_F(GamGmmuPageAccessTest, FailedWriteCheckStillFillsTheTlbAndInvalidateAppliesTheNewRights)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 2 * page, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U),
+              GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Write, &physAddr), GAM_ERROR_NOT_PERMITTED);
+
+    // Make the page writable without invalidating. The cached read-only translation still applies.
+    ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 3 * page, 0U, 0U), GAM_SUCCESS);
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Write, &physAddr), GAM_ERROR_NOT_PERMITTED);
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+
+    m_pGmmu->invalidatePage(gam::memory::Aperture::DeviceMemory, m_root, page);
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Write, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 3 * page);
+
+    // Making the page read-only again also takes effect only after an invalidate.
+    ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 3 * page, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U),
+              GAM_SUCCESS);
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Write, &physAddr), GAM_SUCCESS);
+    m_pGmmu->invalidatePageDirectory(gam::memory::Aperture::DeviceMemory, m_root);
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Write, &physAddr), GAM_ERROR_NOT_PERMITTED);
+}
+
+TEST_F(GamGmmuPageAccessTest, OnlyTheReadOnlyAttributeRestrictsAccess)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+
+    for (std::uint32_t attributeField = 0; attributeField < 32U; ++attributeField)
+    {
+        ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 2 * page, attributeField, 6U), GAM_SUCCESS);
+        m_pGmmu->invalidateAll();
+
+        const bool    readOnly = (attributeField & gam::gmmu::kPageTableEntryAttributeReadOnly) != 0U;
+        std::uint64_t physAddr = 0;
+        EXPECT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS)
+            << "attributeField=" << attributeField;
+        EXPECT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Write, &physAddr),
+                  readOnly ? GAM_ERROR_NOT_PERMITTED : GAM_SUCCESS)
+            << "attributeField=" << attributeField;
+    }
+}
+
+TEST_F(GamGmmuPageAccessTest, WalkDecodesEveryAttributeAndTheMemoryKind)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+
+    for (std::uint32_t attributeField = 0; attributeField < 32U; ++attributeField)
+    {
+        const std::uint32_t memoryKind = attributeField % 16U;
+        ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 2 * page, attributeField, memoryKind), GAM_SUCCESS);
+
+        std::uint64_t             physAddrPage = 0;
+        gam::memory::Aperture     leafAperture = gam::memory::Aperture::Peer;
+        gam::gmmu::PageAttributes attributes   = {};
+        ASSERT_EQ(m_pGmmu->walkFromPageDirectoryBase(
+                      gam::memory::Aperture::DeviceMemory, m_root, page, &physAddrPage, &leafAperture, &attributes),
+                  GAM_SUCCESS);
+        EXPECT_EQ(physAddrPage, 2 * page);
+        EXPECT_EQ(leafAperture, gam::memory::Aperture::DeviceMemory);
+        EXPECT_EQ(attributes.uncached, (attributeField & gam::gmmu::kPageTableEntryAttributeUncached) != 0U);
+        EXPECT_EQ(attributes.privileged, (attributeField & gam::gmmu::kPageTableEntryAttributePrivileged) != 0U);
+        EXPECT_EQ(attributes.readOnly, (attributeField & gam::gmmu::kPageTableEntryAttributeReadOnly) != 0U);
+        EXPECT_EQ(attributes.atomicDisabled,
+                  (attributeField & gam::gmmu::kPageTableEntryAttributeAtomicDisabled) != 0U);
+        EXPECT_EQ(attributes.accessCountingDisabled,
+                  (attributeField & gam::gmmu::kPageTableEntryAttributeAccessCountingDisabled) != 0U);
+        EXPECT_EQ(attributes.memoryKind, memoryKind);
+    }
+}
+
+TEST_F(GamGmmuPageAccessTest, InvalidPteWithAttributeBitsStillReturnsNotMapped)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+    std::uint64_t entryPhysAddr = 0;
+    ASSERT_EQ(leafEntryPhysAddr(m_pGmmu, m_root, page, &entryPhysAddr), GAM_SUCCESS);
+
+    // With the valid bit clear, the attribute field does not make the entry translate for either access.
+    for (std::uint64_t attributeField = 0; attributeField < 32U; ++attributeField)
+    {
+        const std::uint64_t entry = (gam::gmmu::makePageTableEntry(2 * page) & ~std::uint64_t{1}) |
+                                    (attributeField << gam::gmmu::kPageTableEntryAttributeShift);
+        ASSERT_EQ(m_pGmmu->writeTableEntry(gam::memory::Aperture::DeviceMemory, entryPhysAddr, entry), GAM_SUCCESS);
+        m_pGmmu->invalidateAll();
+
+        std::uint64_t physAddr = 0;
+        EXPECT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Read, &physAddr), GAM_ERROR_NOT_MAPPED)
+            << "attributeField=" << attributeField;
+        EXPECT_EQ(translateAccess(m_pGmmu, m_root, page, gam::gmmu::AccessType::Write, &physAddr), GAM_ERROR_NOT_MAPPED)
+            << "attributeField=" << attributeField;
+    }
+}
+
+TEST_F(GamGmmuPageAccessTest, DirectoryAttributeBitsDoNotChangeAccessRights)
+{
+    const std::uint64_t page     = gam::gmmu::kPageSize;
+    const std::uint64_t virtAddr = (1ULL << 39) | (2ULL << 30) | (3ULL << 21) | (4ULL << 12);
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, virtAddr, 2 * page), GAM_SUCCESS);
+
+    // Set every directory attribute bit on each directory level of the walk.
+    std::uint64_t tablePhysAddr = m_root;
+    for (int level = 0; level < (gam::gmmu::kPageTableLevelCount - 1); ++level)
+    {
+        const std::uint64_t entryPhysAddr =
+            tablePhysAddr +
+            (static_cast<std::uint64_t>(gam::gmmu::pageTableIndex(virtAddr, level)) * gam::gmmu::kPageTableEntrySize);
+        std::uint64_t entry = 0;
+        ASSERT_EQ(m_pGmmu->readTableEntry(gam::memory::Aperture::DeviceMemory, entryPhysAddr, &entry), GAM_SUCCESS);
+        ASSERT_EQ(m_pGmmu->writeTableEntry(gam::memory::Aperture::DeviceMemory,
+                                           entryPhysAddr,
+                                           entry | gam::gmmu::kPageDirectoryEntryAttributeMask),
+                  GAM_SUCCESS);
+        tablePhysAddr = gam::gmmu::pageTableEntryAddress(entry);
+    }
+
+    std::uint64_t physAddr = 0;
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, virtAddr, gam::gmmu::AccessType::Write, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
+    ASSERT_EQ(translateAccess(m_pGmmu, m_root, virtAddr, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, 2 * page);
 }
 
 TEST(GamGmmuCreateTest, RejectsNullOutPointerAndSecondCreateOnGpu)

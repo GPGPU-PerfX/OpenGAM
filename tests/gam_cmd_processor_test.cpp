@@ -152,7 +152,7 @@ protected:
     GAMresult translateChannel(std::uint32_t channelId, std::uint64_t virtAddr, std::uint64_t* pPhysAddr) const
     {
         gam::memory::Aperture leafAperture = gam::memory::Aperture::DeviceMemory;
-        return m_pCmdProcessor->translate(channelId, virtAddr, pPhysAddr, &leafAperture);
+        return m_pCmdProcessor->translate(channelId, virtAddr, gam::gmmu::AccessType::Read, pPhysAddr, &leafAperture);
     }
 };
 

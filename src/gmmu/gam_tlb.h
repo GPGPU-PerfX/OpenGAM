@@ -7,18 +7,20 @@
  * @file gam_tlb.h
  * @brief Internal shared PDB-tagged translation lookaside buffer.
  *
- * A `gam::gmmu::Tlb` is a value object owned by one `gam::gmmu::Gmmu`. It caches leaf-page translations tagged by
- * page-directory identity (normalized aperture and page-directory physical address) and virtual page. Coherent and
- * non-coherent system-memory page directories share one TLB identity. It is not coherent with page-table writes. After
- * a page-table change, the caller must invalidate, or a later lookup may return a stale translation. The TLB does not
- * validate aperture, page-directory range, or virtual-address range; the GMMU checks those before calling. These types
- * are internal and are not part of the public C ABI.
+ * A `gam::gmmu::Tlb` is a value object owned by one `gam::gmmu::Gmmu`. It caches leaf-page translations and their page
+ * attributes, tagged by page-directory identity (normalized aperture and page-directory physical address) and virtual
+ * page. Coherent and non-coherent system-memory page directories share one TLB identity. It is not coherent with
+ * page-table writes. After a page-table change, including a change of page attributes, the caller must invalidate, or a
+ * later lookup may return a stale translation. The TLB does not validate aperture, page-directory range, or
+ * virtual-address range; the GMMU checks those before calling. These types are internal and are not part of the public
+ * C ABI.
  */
 
 #ifndef OPENGAM_GMMU_GAM_TLB_H
 #define OPENGAM_GMMU_GAM_TLB_H
 
 #include "gam_aperture.h"
+#include "gam_page_table.h"
 
 #include <cstdint>
 
@@ -52,6 +54,9 @@ struct TlbEntry
 
     // Aperture of the cached leaf page.
     memory::Aperture leafAperture;
+
+    // Access attributes and memory kind decoded from the cached leaf PTE.
+    PageAttributes attributes;
 };
 
 class Tlb
@@ -60,19 +65,22 @@ public:
     // Construct a TLB with every entry invalid and every FIFO pointer at way 0.
     Tlb();
 
-    // Look up (pdbAperture, pdbPhysAddr, virtAddrPage) and write the cached leaf page and aperture on a hit.
+    // Look up (pdbAperture, pdbPhysAddr, virtAddrPage) and write the cached leaf page, aperture, and page attributes
+    // on a hit.
     bool lookup(memory::Aperture  pdbAperture,
                 std::uint64_t     pdbPhysAddr,
                 std::uint64_t     virtAddrPage,
                 std::uint64_t*    pPhysAddrPage,
-                memory::Aperture* pLeafAperture) const;
+                memory::Aperture* pLeafAperture,
+                PageAttributes*   pAttributes) const;
 
-    // Insert or update the translation of virtAddrPage for the given page directory.
-    void fill(memory::Aperture pdbAperture,
-              std::uint64_t    pdbPhysAddr,
-              std::uint64_t    virtAddrPage,
-              std::uint64_t    physAddrPage,
-              memory::Aperture leafAperture);
+    // Insert or update the translation and page attributes of virtAddrPage for the given page directory.
+    void fill(memory::Aperture      pdbAperture,
+              std::uint64_t         pdbPhysAddr,
+              std::uint64_t         virtAddrPage,
+              std::uint64_t         physAddrPage,
+              memory::Aperture      leafAperture,
+              const PageAttributes& attributes);
 
     // Invalidate every entry whose page-directory identity equals (pdbAperture, pdbPhysAddr).
     void invalidatePageDirectory(memory::Aperture pdbAperture, std::uint64_t pdbPhysAddr);
