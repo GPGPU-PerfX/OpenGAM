@@ -12,9 +12,10 @@
  * channels with the channels it lists; each listed channel is bound to the instance block and USERD named by its
  * runlist entry. After a successful bind, already-pending channels are serviced in runlist order. A doorbell write
  * marks one channel as pending and, when the channel is bound, fetches GPFIFO entries and decodes push-buffer methods
- * in the same call. Host methods implemented here are NOP, WFI, semaphore address and payload, and semaphore release.
- * Host SET_OBJECT checks the copy-engine class. Engine methods on subchannels 0 through 4 are forwarded to the GPU copy
- * engine. The command processor does not schedule timeslices or expose a public handle.
+ * in the same call. Host methods implemented here are SET_OBJECT (checks the copy-engine class), NOP, WFI, semaphore
+ * address and payload, semaphore release, and memory-operation words A through D (TLB invalidate and targeted TLB
+ * invalidate). Engine methods on subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor
+ * does not schedule timeslices or expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -118,6 +119,15 @@ private:
         // Payload that the next semaphore release writes, kept in the instance block; a 32-bit release uses the low
         // word.
         std::uint64_t semaphorePayload;
+
+        // Latched MEM_OP_A data word, kept in the instance block between services.
+        std::uint32_t memoryOperationA;
+
+        // Latched MEM_OP_B data word, kept in the instance block between services.
+        std::uint32_t memoryOperationB;
+
+        // Latched MEM_OP_C data word, kept in the instance block between services.
+        std::uint32_t memoryOperationC;
     };
 
     // Construct a command processor bound to pGmmu, pPhysicalMemory, and pCopyEngine, with every channel unbound and
@@ -133,10 +143,10 @@ private:
     // Write size bytes from pSrc to the channel virtual address virtAddr.
     GAMresult writeChannelBytes(std::uint32_t channelId, std::uint64_t virtAddr, const void* pSrc, std::size_t size);
 
-    // Load GPFIFO and semaphore state from the instance block and USERD of channel.
+    // Load GPFIFO, semaphore, and memory-operation state from the instance block and USERD of channel.
     GAMresult loadChannelHostState(const Channel& channel, ChannelHostState* pState) const;
 
-    // Save GPFIFO and semaphore state of channel back to the instance block and USERD.
+    // Save GPFIFO, semaphore, and memory-operation state of channel back to the instance block and USERD.
     GAMresult saveChannelHostState(const Channel& channel, const ChannelHostState& state);
 
     // Process one GPFIFO entry at gpfifoGet for channelId, updating *pState and the channel's push-buffer decode state.
@@ -158,6 +168,12 @@ private:
 
     // Execute a semaphore release for channelId using *pState and the SEMA_EXECUTE data word.
     GAMresult executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data);
+
+    // Decode the MEM_OP_D data word and dispatch a supported memory operation for *pState.
+    GAMresult executeMemoryOperation(ChannelHostState* pState, std::uint32_t data);
+
+    // Decode latched MEM_OP_A/B/C with the MEM_OP_D data word and invalidate TLB entries through the GMMU.
+    GAMresult executeTlbInvalidate(const ChannelHostState& state, std::uint32_t data);
 
     // GMMU used to translate virtual addresses through page directories in device memory.
     gmmu::Gmmu* m_pGmmu;

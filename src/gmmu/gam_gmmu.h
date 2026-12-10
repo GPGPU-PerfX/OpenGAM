@@ -94,6 +94,14 @@ public:
     // Invalidate the TLB entry for the 4 KiB page that contains virtAddr in the given page directory.
     void invalidatePage(memory::Aperture pdbAperture, std::uint64_t pageDirectoryBase, std::uint64_t virtAddr);
 
+    // Invalidate the TLB entries of the given page directory whose virtual page lies in
+    // [virtAddrBase, virtAddrBase + size). virtAddrBase and size must be page aligned, size must not be zero, and the
+    // range must lie inside the implemented virtual-address width.
+    void invalidatePageRange(memory::Aperture pdbAperture,
+                             std::uint64_t    pageDirectoryBase,
+                             std::uint64_t    virtAddrBase,
+                             std::uint64_t    size);
+
     // Invalidate the TLB entries for the 4 KiB page that contains virtAddr in every page directory.
     void invalidatePageAllPageDirectories(std::uint64_t virtAddr);
 

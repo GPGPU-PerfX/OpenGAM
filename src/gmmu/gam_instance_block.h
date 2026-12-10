@@ -19,13 +19,16 @@
  * layout; only the four-level page-table format that `USE_VER2_PT_FORMAT` selects is defined by OpenGAM.
  *
  *     0x000  GAM_INST_GPFIFO_PUT                 cached GPFIFO put index
+ *     0x004  GAM_INST_MEMORY_OPERATION_A         latched MEM_OP_A data word
  *     0x014  GAM_INST_GPFIFO_GET                 GPFIFO get index
  *     0x038  GAM_INST_SEMAPHORE_ADDRESS_HI       semaphore VA bits 39:32
  *     0x03C  GAM_INST_SEMAPHORE_ADDRESS_LO       semaphore VA bits 31:2
  *     0x040  GAM_INST_SEMAPHORE_PAYLOAD_LO       semaphore payload bits 31:0
  *     0x048  GAM_INST_GPFIFO_BASE_LO             GPFIFO VA bits 31:3
  *     0x04C  GAM_INST_GPFIFO_BASE_HI             GPFIFO VA bits 39:32, LOG2_ENTRY_COUNT 20:16
+ *     0x064  GAM_INST_MEMORY_OPERATION_B         latched MEM_OP_B data word
  *     0x09C  GAM_INST_SEMAPHORE_PAYLOAD_HI       semaphore payload bits 63:32
+ *     0x0A0  GAM_INST_MEMORY_OPERATION_C         latched MEM_OP_C data word
  *     other bytes in 0x000 .. 0x1FF              reserved and ignored
  *     0x200  GAM_INST_PAGE_DIRECTORY_BASE_LO  APERTURE 1:0, USE_VER2_PT_FORMAT 10:10, ADDR 31:12
  *     0x204  GAM_INST_PAGE_DIRECTORY_BASE_HI  ADDR 31:0 (page directory bits 63:32)
@@ -60,6 +63,9 @@
 /** Byte offset of the cached GPFIFO put index in the instance block. */
 #define GAM_INST_GPFIFO_PUT 0x00000000U
 
+/** Byte offset of the latched MEM_OP_A data word in the instance block. */
+#define GAM_INST_MEMORY_OPERATION_A 0x00000004U
+
 /** Byte offset of the GPFIFO get index in the instance block. */
 #define GAM_INST_GPFIFO_GET 0x00000014U
 
@@ -93,8 +99,14 @@
 /** Log2 of the number of GPFIFO entries in the circular buffer. */
 #define GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT 20 : 16
 
+/** Byte offset of the latched MEM_OP_B data word in the instance block. */
+#define GAM_INST_MEMORY_OPERATION_B 0x00000064U
+
 /** Byte offset of the high word of the semaphore payload in the instance block. */
 #define GAM_INST_SEMAPHORE_PAYLOAD_HI 0x0000009CU
+
+/** Byte offset of the latched MEM_OP_C data word in the instance block. */
+#define GAM_INST_MEMORY_OPERATION_C 0x000000A0U
 
 /** Byte offset of the low word of the page directory base in an instance block: word 128. */
 #define GAM_INST_PAGE_DIRECTORY_BASE_LO 0x00000200U

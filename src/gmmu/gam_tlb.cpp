@@ -146,6 +146,26 @@ void Tlb::invalidatePage(memory::Aperture pdbAperture, std::uint64_t pdbPhysAddr
 }
 
 // =====================================================================================================================
+void Tlb::invalidatePageRange(memory::Aperture pdbAperture,
+                              std::uint64_t    pdbPhysAddr,
+                              std::uint64_t    virtAddrPageBase,
+                              std::uint64_t    size)
+{
+    for (int set = 0; set < kTlbSetCount; ++set)
+    {
+        for (int way = 0; way < kTlbWayCount; ++way)
+        {
+            TlbEntry& entry = m_entries[set][way];
+            if (entry.valid && (entry.pdbAperture == pdbAperture) && (entry.pdbPhysAddr == pdbPhysAddr) &&
+                ((entry.virtAddrPage - virtAddrPageBase) < size))
+            {
+                entry.valid = false;
+            }
+        }
+    }
+}
+
+// =====================================================================================================================
 void Tlb::invalidatePageAllPageDirectories(std::uint64_t virtAddrPage)
 {
     const int set = setIndex(virtAddrPage);

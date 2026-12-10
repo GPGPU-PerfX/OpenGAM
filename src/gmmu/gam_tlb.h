@@ -88,6 +88,13 @@ public:
     // Invalidate the entry for (pdbAperture, pdbPhysAddr, virtAddrPage), if present.
     void invalidatePage(memory::Aperture pdbAperture, std::uint64_t pdbPhysAddr, std::uint64_t virtAddrPage);
 
+    // Invalidate every entry for (pdbAperture, pdbPhysAddr) whose virtual page lies in
+    // [virtAddrPageBase, virtAddrPageBase + size).
+    void invalidatePageRange(memory::Aperture pdbAperture,
+                             std::uint64_t    pdbPhysAddr,
+                             std::uint64_t    virtAddrPageBase,
+                             std::uint64_t    size);
+
     // Invalidate every entry for virtAddrPage, regardless of page-directory identity.
     void invalidatePageAllPageDirectories(std::uint64_t virtAddrPage);
 
