@@ -108,6 +108,14 @@ GAMresult GpuRegistry::create(Gpu**              ppGpu,
                 return result;
             }
 
+            result = pGpu->createCopyEngine();
+            if (result != GAM_SUCCESS)
+            {
+                delete pGpu;
+                GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+                return result;
+            }
+
             result = pGpu->createCmdProcessor();
             if (result != GAM_SUCCESS)
             {

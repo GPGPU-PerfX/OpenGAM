@@ -64,7 +64,7 @@
 /** Host methods use a byte address strictly less than this value. */
 #define GAM_HOST_METHOD_RANGE 0x00000100U
 
-/** Host method: bind an engine object. Rejected until a copy engine is modeled. */
+/** Host method: bind an engine object. Checks the copy-engine class on subchannels 0 through 4. */
 #define GAM_HOST_METHOD_SET_OBJECT 0x00000000U
 
 /** Host method: illegal method. Always rejected. */
@@ -121,7 +121,7 @@
 /** Host method: execute a semaphore operation. */
 #define GAM_HOST_METHOD_SEMA_EXECUTE 0x0000006CU
 
-/** Host method: wait for idle. Treated as NOP while engines are not modeled. */
+/** Host method: wait for idle. Treated as NOP in the synchronous service model. */
 #define GAM_HOST_METHOD_WFI 0x00000078U
 
 /** Host method: yield. Rejected. */

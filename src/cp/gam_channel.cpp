@@ -23,8 +23,10 @@ Channel::Channel()
     , m_pending(false)
     , m_faulted(false)
     , m_pbState()
+    , m_copyEngineMethodState()
 {
     clearPushbufferDecodeState();
+    clearCopyEngineMethodState();
 }
 
 // =====================================================================================================================
@@ -103,6 +105,7 @@ void Channel::unbind()
     m_userdPhysAddr     = 0;
     m_faulted           = false;
     clearPushbufferDecodeState();
+    clearCopyEngineMethodState();
 }
 
 // =====================================================================================================================
@@ -137,6 +140,25 @@ void Channel::clearPushbufferDecodeState()
     m_pbState.secondaryOp     = 0;
     m_pbState.methodDwordAddr = 0;
     m_pbState.remainingCount  = 0;
+    m_pbState.subchannel      = 0;
+}
+
+// =====================================================================================================================
+const ce::CopyEngineMethodState& Channel::getCopyEngineMethodState() const
+{
+    return m_copyEngineMethodState;
+}
+
+// =====================================================================================================================
+void Channel::setCopyEngineMethodState(const ce::CopyEngineMethodState& state)
+{
+    m_copyEngineMethodState = state;
+}
+
+// =====================================================================================================================
+void Channel::clearCopyEngineMethodState()
+{
+    m_copyEngineMethodState = {};
 }
 
 // =====================================================================================================================

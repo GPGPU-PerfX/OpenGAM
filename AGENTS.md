@@ -134,14 +134,21 @@ This file is the working guide for changes in this repository:
     (`submitRunlist`), stores each channel's USERD address from the runlist entry,
     marks channels pending on doorbells, and on a doorbell (or after a successful
     submit for already-pending channels) fetches GPFIFO entries and decodes
-    push-buffer methods. Host methods implemented today are NOP, WFI, semaphore
-    address and payload, and semaphore release. It translates a channel's virtual
+    push-buffer methods. Host methods implemented today are SET_OBJECT (checks the
+    copy-engine class), NOP, WFI, semaphore address and payload, and semaphore
+    release. Engine methods on subchannels 0 through 4 are forwarded to the GPU's
+    copy engine. It translates a channel's virtual
     address through the page directory named by its bound instance block.
   - `gam_runlist.h` defines the internal 16-byte runlist entry format (TSG headers
     and channel entries). `gam_gpfifo.h`, `gam_pushbuffer.h`, and `gam_userd.h`
     define the GPFIFO entry, push-buffer header, and USERD layouts. A runlist holds
     at most 64 entries and at most 32 TSGs.
   - Built as the static library `libcp.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+- `src/ce/` — internal copy-engine type `gam::ce::CopyEngine`.
+  - Built as the static library `libce.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
@@ -174,6 +181,7 @@ This file is the working guide for changes in this repository:
   - `gam::sm` in `src/sm/`.
   - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
+  - `gam::ce` in `src/ce/`.
   - `gam::cp` in `src/cp/`.
   - `gam::bar` in `src/bar/`.
   - `gam::fabric` in `src/fabric/`.
@@ -322,6 +330,7 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
   `GamDeviceMemoryCreateTest`, and `GamGpuDeviceMemoryTest`.
 - Command-processor coverage lives in `GamCmdProcessorTest`,
   `GamCmdProcessorCreateTest`, and `GamGpuRegistryCmdProcessorTest`.
+- Copy-engine coverage lives in `GamCopyEngineTest`.
 - Runlist register coverage lives in `GamRunlistTest`.
 - System-memory bus coverage lives in `GamSystemMemoryInterfaceTest`,
   `GamPhysicalMemoryBusTest`, `GamRunlistSystemMemoryTest`, and

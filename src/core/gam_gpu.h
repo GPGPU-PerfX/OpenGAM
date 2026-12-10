@@ -9,13 +9,13 @@
  *
  * A `gam::core::Gpu` is a physical GPU and corresponds to a single PCIe function. It stores a stable ordinal, an
  * issued public handle, and a minimal PCI identity. It owns a uniform GPC, TPC, and SM tree, one physical-memory object
- * (device store and system-memory bus port), one GMMU, one command processor with its channels, BAR1 and BAR2 windows,
- * and one register file. Inbound BAR1 and BAR2 accesses go through those windows after software commits a bind in the
- * function-register bank. Channels are bound by runlists submitted through the register file's RUNLIST bank. It does
- * not execute work. Boundary methods may be called concurrently from multiple threads. The caller must guarantee that
- * no call is in flight on this GPU during reset or destruction.
- *
- * @todo Execute work when that capability is part of the GPU representation.
+ * (device store and system-memory bus port), one GMMU, one copy engine, one command processor with its channels, BAR1
+ * and BAR2 windows, and one register file. Inbound BAR1 and BAR2 accesses go through those windows after software
+ * commits a bind in the function-register bank. Channels are bound by runlists submitted through the register file's
+ * RUNLIST bank. A doorbell write drives the command processor, which decodes push-buffer methods and runs copy-engine
+ * methods synchronously in the same call; the GPU has no asynchronous engine or timeslice scheduling. Boundary methods
+ * may be called concurrently from multiple threads. The caller must guarantee that no call is in flight on this GPU
+ * during reset or destruction.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H
@@ -24,6 +24,7 @@
 #include "gam_aperture.h"
 #include "gam_bar.h"
 #include "gam_cmd_processor.h"
+#include "gam_copy_engine.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
 #include "gam_pci_fabric.h"
@@ -124,7 +125,18 @@ public:
     // Return the mutable GMMU owned by this GPU, or null if none has been created.
     gmmu::Gmmu* getGmmu();
 
-    // Create the command processor bound to this GPU's GMMU. On failure, leave this GPU with no command processor.
+    // Create the copy engine bound to this GPU's GMMU and physical memory. On failure, leave this GPU with no copy
+    // engine.
+    GAMresult createCopyEngine();
+
+    // Return the copy engine owned by this GPU, or null if none has been created.
+    const ce::CopyEngine* getCopyEngine() const;
+
+    // Return the mutable copy engine owned by this GPU, or null if none has been created.
+    ce::CopyEngine* getCopyEngine();
+
+    // Create the command processor bound to this GPU's GMMU, physical memory, and copy engine. On failure, leave this
+    // GPU with no command processor.
     GAMresult createCmdProcessor();
 
     // Return the command processor owned by this GPU, or null if none has been created.
@@ -200,9 +212,9 @@ public:
     // Copy size bytes from pSrc into BAR offset through the selected BAR window. Takes m_mutex once.
     GAMresult writeBar(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size);
 
-    // Reset the register file (and therefore the BAR bind state), the command processor, GMMU translation state, and
-    // device memory, then walk owned GPCs. The object, handle, topology, device memory, system-memory port, command
-    // processor, GMMU, BAR windows, and register file remain valid.
+    // Reset the register file (and therefore the BAR bind state), the command processor, copy engine, GMMU translation
+    // state, and device memory, then walk owned GPCs. The object, handle, topology, device memory, system-memory port,
+    // command processor, copy engine, GMMU, BAR windows, and register file remain valid.
     // Takes m_mutex once.
     void reset();
 
@@ -218,6 +230,9 @@ private:
 
     // Destroy the owned GMMU.
     void destroyGmmu();
+
+    // Destroy the owned copy engine.
+    void destroyCopyEngine();
 
     // Destroy the owned command processor.
     void destroyCmdProcessor();
@@ -290,6 +305,9 @@ private:
 
     // Owned GMMU, or null when this GPU has no GMMU.
     gmmu::Gmmu* m_pGmmu;
+
+    // Owned copy engine, or null when this GPU has no copy engine.
+    ce::CopyEngine* m_pCopyEngine;
 
     // Owned command processor, or null when this GPU has no command processor.
     cp::CmdProcessor* m_pCmdProcessor;
