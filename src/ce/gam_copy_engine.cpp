@@ -311,19 +311,83 @@ GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
     const std::uint32_t scrubEnable     = GAM_FIELD_GET(GAM_CE_LAUNCH_DMA_MEMORY_SCRUB_ENABLE, data);
     const std::uint32_t payloadSize     = GAM_FIELD_GET(GAM_CE_LAUNCH_DMA_SEMAPHORE_PAYLOAD_SIZE, data);
 
-    if ((interruptType != GAM_CE_LAUNCH_DMA_INTERRUPT_TYPE_NONE) ||
-        (srcLayout != GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH) || (dstLayout != GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH) ||
-        (multiLine != 0U) || (remapEnable != 0U) || (reductionEnable != 0U) ||
-        (copyType != GAM_CE_LAUNCH_DMA_COPY_TYPE_DEFAULT) || (scrubEnable != 0U) ||
-        (payloadSize != GAM_CE_LAUNCH_DMA_SEMAPHORE_PAYLOAD_SIZE_ONE_WORD) ||
-        ((semaphoreType != GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_NONE) &&
-         (semaphoreType != GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD)) ||
-        ((transferType != GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NONE) &&
-         (transferType != GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_PIPELINED) &&
-         (transferType != GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NON_PIPELINED)))
+    if (interruptType != GAM_CE_LAUNCH_DMA_INTERRUPT_TYPE_NONE)
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to launch copy engine dma, result=%d", result);
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported interrupt type, result=%d", result);
+        return result;
+    }
+
+    if (srcLayout != GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported source memory layout, result=%d", result);
+        return result;
+    }
+
+    if (dstLayout != GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported destination memory layout, result=%d", result);
+        return result;
+    }
+
+    if (multiLine != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with multi-line copy enabled, result=%d", result);
+        return result;
+    }
+
+    if (remapEnable != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with remap enabled, result=%d", result);
+        return result;
+    }
+
+    if (reductionEnable != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with semaphore reduction enabled, result=%d", result);
+        return result;
+    }
+
+    if (copyType != GAM_CE_LAUNCH_DMA_COPY_TYPE_DEFAULT)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported copy type, result=%d", result);
+        return result;
+    }
+
+    if (scrubEnable != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with memory scrub enabled, result=%d", result);
+        return result;
+    }
+
+    if (payloadSize != GAM_CE_LAUNCH_DMA_SEMAPHORE_PAYLOAD_SIZE_ONE_WORD)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported semaphore payload size, result=%d", result);
+        return result;
+    }
+
+    if ((semaphoreType != GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_NONE) &&
+        (semaphoreType != GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported semaphore type, result=%d", result);
+        return result;
+    }
+
+    if ((transferType != GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NONE) &&
+        (transferType != GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_PIPELINED) &&
+        (transferType != GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NON_PIPELINED))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch copy engine dma with unsupported data transfer type, result=%d", result);
         return result;
     }
 
