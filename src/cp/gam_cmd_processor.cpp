@@ -1075,6 +1075,11 @@ GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::ui
     GAM_ASSERT(pState != nullptr);
 
     const std::uint32_t operation = GAM_FIELD_GET(GAM_HOST_MEM_OP_D_OPERATION, data);
+    if (operation == GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER)
+    {
+        return executeMemoryBarrier(*pState, data);
+    }
+
     if ((operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
         (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
     {
@@ -1083,6 +1088,55 @@ GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::ui
 
     result = GAM_ERROR_INVALID_VALUE;
     GAM_LOG_ERROR("failed to execute unsupported memory operation, result=%d", result);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeMemoryBarrier(const ChannelHostState& state, std::uint32_t data)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    // A memory barrier orders every earlier memory access of this channel before the accesses that follow. The model
+    // executes each method synchronously, so every earlier access has completed when this method runs and both barrier
+    // types are already satisfied. The method therefore only validates its fields; full barrier semantics come with L2.
+    if (state.memoryOperationA != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with a nonzero word a, result=%d", result);
+        return result;
+    }
+
+    if (state.memoryOperationB != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with a nonzero word b, result=%d", result);
+        return result;
+    }
+
+    const std::uint32_t barrierType = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE, state.memoryOperationC);
+    if (barrierType > GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_GPU)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with an undefined barrier type, result=%d", result);
+        return result;
+    }
+
+    if ((state.memoryOperationC & ~GAM_FIELD_MASK(GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE)) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with nonzero bits in word c above the barrier type, result=%d",
+                      result);
+        return result;
+    }
+
+    if ((data & ~GAM_FIELD_MASK(GAM_HOST_MEM_OP_D_OPERATION)) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with nonzero bits in word d below the operation, result=%d",
+                      result);
+        return result;
+    }
+
     return result;
 }
 
@@ -1112,16 +1166,22 @@ GAMresult CmdProcessor::executeTlbInvalidate(const ChannelHostState& state, std:
     const std::uint32_t gpcInvalidate = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_GPC_INVALIDATE, wordC);
     if (gpcInvalidate == GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE)
     {
+        // Acknowledge types none, global, and intranode are legal. Global and intranode ask the invalidate to wait
+        // until earlier memory accesses are visible, and the system-memory barrier bit adds a system-wide barrier after
+        // that. Both are no-ops here: the model is synchronous, so every earlier memory access has completed when the
+        // invalidate executes and the ordering is already satisfied. Full barrier semantics come with L2.
         const std::uint32_t acknowledgeType = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE, wordC);
-        if (acknowledgeType != GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_NONE)
+        if (acknowledgeType > GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE)
         {
             result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to execute tlb invalidate with unsupported acknowledge type, result=%d", result);
+            GAM_LOG_ERROR("failed to execute tlb invalidate with undefined acknowledge type, result=%d", result);
             return result;
         }
     }
     else
     {
+        // With the GPC invalidate disabled the acknowledge type is ignored. The system-memory barrier bit is also
+        // ignored by the hardware but is defined to be 0 in this case, so a nonzero value is rejected.
         const std::uint32_t systemMemoryBarrier = GAM_FIELD_GET(GAM_HOST_MEM_OP_A_SYSTEM_MEMORY_BARRIER, wordA);
         if (systemMemoryBarrier != 0U)
         {

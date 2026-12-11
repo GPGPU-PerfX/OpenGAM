@@ -13,9 +13,10 @@
  * runlist entry. After a successful bind, already-pending channels are serviced in runlist order. A doorbell write
  * marks one channel as pending and, when the channel is bound, fetches GPFIFO entries and decodes push-buffer methods
  * in the same call. Host methods implemented here are SET_OBJECT (checks the copy-engine class), NOP, WFI, semaphore
- * address and payload, semaphore release, and memory-operation words A through D (TLB invalidate and targeted TLB
- * invalidate). Engine methods on subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor
- * does not schedule timeslices or expose a public handle.
+ * address and payload, semaphore release, and memory-operation words A through D (TLB invalidate, targeted TLB
+ * invalidate, and memory barrier). A memory barrier is accepted as a no-op because command execution is synchronous:
+ * every earlier memory access has completed when the method runs. Engine methods on subchannels 0 through 4 are
+ * forwarded to the GPU copy engine. The command processor does not schedule timeslices or expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -174,6 +175,10 @@ private:
 
     // Decode latched MEM_OP_A/B/C with the MEM_OP_D data word and invalidate TLB entries through the GMMU.
     GAMresult executeTlbInvalidate(const ChannelHostState& state, std::uint32_t data);
+
+    // Check the latched MEM_OP_A/B/C words and the MEM_OP_D data word of a memory barrier. The barrier itself is a
+    // no-op: the model is synchronous, so every earlier memory access has completed when the method executes.
+    GAMresult executeMemoryBarrier(const ChannelHostState& state, std::uint32_t data);
 
     // GMMU used to translate virtual addresses through page directories in device memory.
     gmmu::Gmmu* m_pGmmu;

@@ -124,7 +124,11 @@
 /** MEM_OP_A: bits that a TLB invalidate may set. Bits outside this mask are rejected. */
 #define GAM_HOST_MEM_OP_A_TLB_INVALIDATE_ALLOWED_MASK 0xFFFFF8FFU
 
-/** MEM_OP_A: system-memory barrier after the invalidate. */
+/**
+ * MEM_OP_A: system-memory barrier after the invalidate. Accepted as a no-op: the model is synchronous, so every earlier
+ * memory access has completed when the invalidate executes. Only meaningful when the GPC invalidate is enabled; it must
+ * be 0 when the GPC invalidate is disabled.
+ */
 #define GAM_HOST_MEM_OP_A_SYSTEM_MEMORY_BARRIER 11 : 11
 
 /** MEM_OP_A: target virtual address bits 31:12. */
@@ -157,11 +161,30 @@
 /** MEM_OP_C replay: no replay or cancel. */
 #define GAM_HOST_MEM_OP_C_REPLAY_NONE 0U
 
-/** MEM_OP_C: acknowledge type after the invalidate. */
+/**
+ * MEM_OP_C: acknowledge type after the invalidate. Only used when the GPC invalidate is enabled; ignored otherwise.
+ * Global and intranode acknowledges are accepted as no-ops beyond the invalidate itself: the model is synchronous, so
+ * every earlier memory access has completed when the invalidate executes.
+ */
 #define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE 6 : 5
 
 /** MEM_OP_C acknowledge type: none. */
 #define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_NONE 0U
+
+/** MEM_OP_C acknowledge type: wait until earlier accesses are globally visible. Accepted as a no-op. */
+#define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_GLOBAL 1U
+
+/** MEM_OP_C acknowledge type: wait until earlier accesses are visible within the node. Accepted as a no-op. */
+#define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE 2U
+
+/** MEM_OP_C: barrier type of a memory barrier operation. All other bits of the word must be 0. */
+#define GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE 2 : 0
+
+/** MEM_OP_C memory barrier type: system-wide barrier, ordering against the host and peers as well. */
+#define GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_SYSTEM 0U
+
+/** MEM_OP_C memory barrier type: GPU-wide barrier. */
+#define GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_GPU 1U
 
 /** MEM_OP_C: page-table level to invalidate at and below. */
 #define GAM_HOST_MEM_OP_C_PAGE_TABLE_LEVEL 9 : 7
@@ -177,6 +200,12 @@
 
 /** MEM_OP_D: memory-operation opcode. */
 #define GAM_HOST_MEM_OP_D_OPERATION 31 : 27
+
+/**
+ * MEM_OP_D operation: memory barrier. Accepted as a no-op: the model is synchronous, so every earlier memory access has
+ * completed when the method executes and the ordering is already satisfied. Full barrier semantics come with L2.
+ */
+#define GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER 0x05U
 
 /** MEM_OP_D operation: invalidate the TLB for one or every page directory. */
 #define GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE 0x09U

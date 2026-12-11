@@ -136,8 +136,9 @@ This file is the working guide for changes in this repository:
     submit for already-pending channels) fetches GPFIFO entries and decodes
     push-buffer methods. Host methods implemented today are SET_OBJECT (checks the
     copy-engine class), NOP, WFI, semaphore address and payload, semaphore
-    release, and memory-operation words A through D (TLB invalidate and targeted
-    TLB invalidate). Engine methods on subchannels 0 through 4 are forwarded to the GPU's
+    release, and memory-operation words A through D (TLB invalidate, targeted
+    TLB invalidate, and memory barrier, which is a no-op because execution is
+    synchronous). Engine methods on subchannels 0 through 4 are forwarded to the GPU's
     copy engine. It translates a channel's virtual
     address through the page directory named by its bound instance block.
   - `gam_runlist.h` defines the internal 16-byte runlist entry format (TSG headers

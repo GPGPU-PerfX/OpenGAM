@@ -49,6 +49,7 @@ constexpr std::uint64_t kObserveVirtThird          = kObserveVirtBase + 0x2000UL
 constexpr std::uint64_t kObserveVirtFourth         = kObserveVirtBase + 0x3000ULL;
 constexpr std::uint64_t kCopySrcVirtBase           = 0x0000000000370000ULL;
 constexpr std::uint64_t kCopyDstVirtBase           = 0x0000000000380000ULL;
+constexpr std::uint64_t kSemaphoreVirtBase         = 0x0000000030000000ULL;
 constexpr std::uint8_t  kPatternOld                = 0x11U;
 constexpr std::uint8_t  kPatternNew                = 0x22U;
 constexpr std::uint8_t  kPatternOther              = 0x33U;
@@ -317,6 +318,27 @@ protected:
         writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(words.size()));
         setUserdPut(1);
         EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), expected);
+    }
+
+    // Unbind and rebind the channel with zeroed GPFIFO pointers so that the next push buffer runs from entry 0 again.
+    void restartChannel()
+    {
+        ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(0, 0)), GAM_SUCCESS);
+        const std::uint32_t zero = 0;
+        ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_PUT, &zero, sizeof(zero)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+        ASSERT_EQ(GamTestRunlist::submitChannels(m_gpu, m_runlist, &m_channelId, &m_inst, 1, &m_userd), GAM_SUCCESS);
+    }
+
+    // Return the four methods of a memory barrier operation with the given word A, B, and C and the operation in D.
+    std::vector<std::uint32_t> makeMemoryBarrier(std::uint32_t wordA,
+                                                 std::uint32_t wordB,
+                                                 std::uint32_t wordC,
+                                                 std::uint32_t wordDLowBits = 0)
+    {
+        return makeMemOpMethods(
+            wordA, wordB, wordC, makeWordD(GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER, 0) | wordDLowBits);
     }
 
     void expectFaultedAtEntryZero()
@@ -932,7 +954,8 @@ TEST_F(GamMemoryOperationTest, EveryUnsupportedOperationIsRejected)
 
     for (std::uint32_t operation = 0; operation < 32U; ++operation)
     {
-        if ((operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
+        if ((operation == GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER) ||
+            (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
             (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
         {
             continue;
@@ -995,7 +1018,43 @@ TEST_F(GamMemoryOperationTest, ReplayValuesAreRejected)
     }
 }
 
-TEST_F(GamMemoryOperationTest, AckTypeRejectedWhenGpcInvalidateEnabled)
+TEST_F(GamMemoryOperationTest, AckTypeGlobalAndIntranodeAreAcceptedWithAndWithoutSystemMemoryBarrier)
+{
+    setupChannel(1);
+    bindBarToChannelInstance();
+    std::uint32_t caseIndex = 0;
+    for (const std::uint32_t ack :
+         {GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_GLOBAL, GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE})
+    {
+        for (const std::uint32_t systemMemoryBarrier : {0U, 1U})
+        {
+            const std::uint64_t virtAddr = kObserveVirtBase + (static_cast<std::uint64_t>(caseIndex) << 12);
+            const std::uint64_t oldPage  = mapFreshPage(m_root, virtAddr);
+            const std::uint64_t newPage  = allocatePage();
+            fillPage(oldPage, kPatternOld);
+            fillPage(newPage, kPatternNew);
+            EXPECT_EQ(readBarByte(virtAddr), kPatternOld);
+            remapObservePage(virtAddr, newPage);
+
+            restartChannel();
+            runPushbuffer(makeTlbInvalidate(m_root,
+                                            false,
+                                            0,
+                                            0,
+                                            GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ONE,
+                                            GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
+                                            GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE,
+                                            ack,
+                                            systemMemoryBarrier),
+                          GAM_SUCCESS);
+            EXPECT_FALSE(getChannel(1)->isFaulted());
+            EXPECT_EQ(readBarByte(virtAddr), kPatternNew) << "ack=" << ack << " barrier=" << systemMemoryBarrier;
+            ++caseIndex;
+        }
+    }
+}
+
+TEST_F(GamMemoryOperationTest, UndefinedAckTypeIsRejectedWhenGpcInvalidateEnabled)
 {
     setupChannel(1);
     const std::uint64_t oldPage = mapFreshPage(m_root, kObserveVirtBase);
@@ -1006,27 +1065,17 @@ TEST_F(GamMemoryOperationTest, AckTypeRejectedWhenGpcInvalidateEnabled)
     EXPECT_EQ(readBarByte(kObserveVirtBase), kPatternOld);
     remapObservePage(kObserveVirtBase, newPage);
 
-    for (std::uint32_t ack : {1U, 2U, 3U})
-    {
-        ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(0, 0)), GAM_SUCCESS);
-        const std::uint32_t zero = 0;
-        ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
-        ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_PUT, &zero, sizeof(zero)), GAM_SUCCESS);
-        ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
-        ASSERT_EQ(GamTestRunlist::submitChannels(m_gpu, m_runlist, &m_channelId, &m_inst, 1, &m_userd), GAM_SUCCESS);
-
-        runPushbuffer(makeTlbInvalidate(m_root,
-                                        false,
-                                        0,
-                                        0,
-                                        GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ONE,
-                                        GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
-                                        GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE,
-                                        ack),
-                      GAM_ERROR_INVALID_VALUE);
-        expectFaultedAtEntryZero();
-        EXPECT_EQ(readBarByte(kObserveVirtBase), kPatternOld) << "ack=" << ack;
-    }
+    runPushbuffer(makeTlbInvalidate(m_root,
+                                    false,
+                                    0,
+                                    0,
+                                    GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ONE,
+                                    GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
+                                    GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE,
+                                    3U),
+                  GAM_ERROR_INVALID_VALUE);
+    expectFaultedAtEntryZero();
+    EXPECT_EQ(readBarByte(kObserveVirtBase), kPatternOld);
 }
 
 TEST_F(GamMemoryOperationTest, SystemMemoryBarrierRejectedWhenGpcInvalidateDisabled)
@@ -1278,4 +1327,159 @@ TEST_F(GamMemoryOperationTest, TargetAddressAbove48BitsIsRejected)
     runPushbuffer(makeTlbInvalidate(m_root, true, 0, above48), GAM_ERROR_INVALID_VALUE);
     expectFaultedAtEntryZero();
     EXPECT_EQ(readBarByte(kObserveVirtBase), kPatternOld);
+}
+
+TEST_F(GamMemoryOperationTest, MemoryBarrierTypesAreAcceptedAsNoOp)
+{
+    setupChannel(1);
+    const std::uint64_t oldPage = mapFreshPage(m_root, kObserveVirtBase);
+    const std::uint64_t newPage = allocatePage();
+    fillPage(oldPage, kPatternOld);
+    fillPage(newPage, kPatternNew);
+    bindBarToChannelInstance();
+    EXPECT_EQ(readBarByte(kObserveVirtBase), kPatternOld);
+    remapObservePage(kObserveVirtBase, newPage);
+
+    for (const std::uint32_t barrierType :
+         {GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_SYSTEM, GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_GPU})
+    {
+        restartChannel();
+        runPushbuffer(makeMemoryBarrier(0, 0, GAM_FIELD_SET(GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE, 0U, barrierType)),
+                      GAM_SUCCESS);
+        EXPECT_FALSE(getChannel(1)->isFaulted()) << "barrierType=" << barrierType;
+        EXPECT_EQ(readUserdGet(), 1U);
+
+        // A barrier is not an invalidate: the stale translation is still cached.
+        EXPECT_EQ(readBarByte(kObserveVirtBase), kPatternOld) << "barrierType=" << barrierType;
+    }
+}
+
+TEST_F(GamMemoryOperationTest, UndefinedMemoryBarrierTypesAreRejected)
+{
+    setupChannel(1);
+    for (std::uint32_t barrierType = 2; barrierType <= 7U; ++barrierType)
+    {
+        restartChannel();
+        runPushbuffer(makeMemoryBarrier(0, 0, GAM_FIELD_SET(GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE, 0U, barrierType)),
+                      GAM_ERROR_INVALID_VALUE);
+        expectFaultedAtEntryZero();
+    }
+}
+
+TEST_F(GamMemoryOperationTest, MemoryBarrierWithNonzeroOtherFieldsIsRejected)
+{
+    setupChannel(1);
+
+    const struct
+    {
+        std::uint32_t wordA;
+        std::uint32_t wordB;
+        std::uint32_t wordC;
+        std::uint32_t wordDLowBits;
+        const char*   label;
+    } cases[] = {
+        {0x00000001U, 0, 0, 0, "wordA bit 0"},
+        {0x00000800U, 0, 0, 0, "wordA bit 11"},
+        {0x80000000U, 0, 0, 0, "wordA bit 31"},
+        {0, 0x00000001U, 0, 0, "wordB bit 0"},
+        {0, 0x80000000U, 0, 0, "wordB bit 31"},
+        {0, 0, 0x00000008U, 0, "wordC bit 3"},
+        {0, 0, 0x00000020U, 0, "wordC bit 5"},
+        {0, 0, 0x80000000U, 0, "wordC bit 31"},
+        {0, 0, 0, 0x00000001U, "wordD bit 0"},
+        {0, 0, 0, 0x04000000U, "wordD bit 26"},
+    };
+
+    for (const auto& testCase : cases)
+    {
+        SCOPED_TRACE(testCase.label);
+        restartChannel();
+        runPushbuffer(makeMemoryBarrier(testCase.wordA, testCase.wordB, testCase.wordC, testCase.wordDLowBits),
+                      GAM_ERROR_INVALID_VALUE);
+        expectFaultedAtEntryZero();
+    }
+}
+
+TEST_F(GamMemoryOperationTest, DriverShapedInvalidateCopyBarrierAndSemaphoreSequence)
+{
+    constexpr std::uint32_t kCopyBytes        = 16;
+    constexpr std::uint32_t kSemaphorePayload = 0xC0FFEE42U;
+
+    setupChannel(1);
+    const std::uint64_t srcOldPage = mapFreshPage(m_root, kCopySrcVirtBase);
+    const std::uint64_t srcNewPage = allocatePage();
+    const std::uint64_t dstPage    = mapFreshPage(m_root, kCopyDstVirtBase);
+    const std::uint64_t semaPage   = mapFreshPage(m_root, kSemaphoreVirtBase);
+    fillPage(srcOldPage, kPatternOld);
+    fillPage(srcNewPage, kPatternNew);
+    fillPage(dstPage, 0);
+    fillPage(semaPage, 0);
+
+    // Cache the old source translation, then change the page table without invalidating.
+    bindBarToChannelInstance();
+    EXPECT_EQ(readBarByte(kCopySrcVirtBase), kPatternOld);
+    remapObservePage(kCopySrcVirtBase, srcNewPage);
+
+    // Targeted invalidate with a global acknowledge and a system-memory barrier, as a driver pushes it when a barrier
+    // is needed after the invalidate.
+    std::vector<std::uint32_t> words = makeTlbInvalidate(m_root,
+                                                         true,
+                                                         0,
+                                                         kCopySrcVirtBase,
+                                                         GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ONE,
+                                                         GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY,
+                                                         GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE,
+                                                         GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_GLOBAL,
+                                                         1);
+
+    // Copy from the remapped source page to the destination page.
+    words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
+    words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+    words.push_back(makeIncrHeader(GAM_CE_METHOD_OFFSET_IN_UPPER, 4, 0));
+    words.push_back(static_cast<std::uint32_t>(kCopySrcVirtBase >> 32));
+    words.push_back(static_cast<std::uint32_t>(kCopySrcVirtBase));
+    words.push_back(static_cast<std::uint32_t>(kCopyDstVirtBase >> 32));
+    words.push_back(static_cast<std::uint32_t>(kCopyDstVirtBase));
+    words.push_back(makeNonIncrHeader(GAM_CE_METHOD_LINE_LENGTH_IN, 1, 0));
+    words.push_back(kCopyBytes);
+    words.push_back(makeNonIncrHeader(GAM_CE_METHOD_LAUNCH_DMA, 1, 0));
+    std::uint32_t launch = 0;
+    launch =
+        GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE, launch, GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NON_PIPELINED);
+    launch = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SRC_MEMORY_LAYOUT, launch, GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH);
+    launch = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DST_MEMORY_LAYOUT, launch, GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH);
+    launch = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SRC_TYPE, launch, GAM_CE_LAUNCH_DMA_TYPE_VIRTUAL);
+    launch = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DST_TYPE, launch, GAM_CE_LAUNCH_DMA_TYPE_VIRTUAL);
+    words.push_back(launch);
+
+    // Wait for idle, then a system-wide memory barrier, before the semaphore release.
+    words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_WFI, 1));
+    words.push_back(0U);
+    const std::vector<std::uint32_t> barrier = makeMemoryBarrier(
+        0, 0, GAM_FIELD_SET(GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE, 0U, GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_SYSTEM));
+    words.insert(words.end(), barrier.begin(), barrier.end());
+
+    // Host semaphore release of a 32-bit payload.
+    words.push_back(makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5));
+    words.push_back(static_cast<std::uint32_t>(kSemaphoreVirtBase));
+    words.push_back(static_cast<std::uint32_t>(kSemaphoreVirtBase >> 32));
+    words.push_back(kSemaphorePayload);
+    words.push_back(0U);
+    std::uint32_t execute = 0;
+    execute = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, execute, GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE);
+    words.push_back(execute);
+
+    runPushbuffer(words, GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint8_t copied[kCopyBytes] = {};
+    ASSERT_EQ(readPhys(dstPage, copied, sizeof(copied)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < kCopyBytes; ++i)
+    {
+        EXPECT_EQ(copied[i], kPatternNew) << "byte=" << i;
+    }
+
+    std::uint32_t semaphore = 0;
+    ASSERT_EQ(readPhys(semaPage, &semaphore, sizeof(semaphore)), GAM_SUCCESS);
+    EXPECT_EQ(semaphore, kSemaphorePayload);
 }
