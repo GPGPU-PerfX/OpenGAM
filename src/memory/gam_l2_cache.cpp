@@ -141,17 +141,18 @@ void L2Cache::collectFillSectors(int sectorIndex, std::vector<int>* pSectorIndic
         addUnique(sectorIndex);
         return;
     }
-
-    if (m_fetchGranularity == L2CacheFetchGranularity::Bytes64)
+    else if (m_fetchGranularity == L2CacheFetchGranularity::Bytes64)
     {
         addUnique(sectorIndex);
         addUnique(sectorIndex ^ 1);
         return;
     }
-
-    for (int index = 0; index < kSectorsPerLine; ++index)
+    else
     {
-        addUnique(index);
+        for (int index = 0; index < kSectorsPerLine; ++index)
+        {
+            addUnique(index);
+        }
     }
 }
 
