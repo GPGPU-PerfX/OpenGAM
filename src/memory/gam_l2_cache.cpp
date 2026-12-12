@@ -87,7 +87,6 @@ L2Cache::LineApertureClass L2Cache::getApertureClass(Aperture aperture)
     {
         return LineApertureClass::DeviceMemory;
     }
-
     else if (isSystemMemoryAperture(aperture))
     {
         return LineApertureClass::SystemMemory;

@@ -338,7 +338,6 @@ GAMresult PhysicalMemory::readBacking(Aperture aperture, std::uint64_t physAddr,
 
         return result;
     }
-
     else if (isSystemMemoryAperture(aperture))
     {
         result = readSystemMemory(physAddr, pDst, size, aperture);
@@ -350,7 +349,6 @@ GAMresult PhysicalMemory::readBacking(Aperture aperture, std::uint64_t physAddr,
 
         return result;
     }
-
     else if (isPeerAperture(aperture))
     {
         // Peer is not routed yet. It needs its own physical path.
@@ -388,7 +386,6 @@ GAMresult PhysicalMemory::writeBacking(Aperture aperture, std::uint64_t physAddr
 
         return result;
     }
-
     else if (isSystemMemoryAperture(aperture))
     {
         result = writeSystemMemory(physAddr, pSrc, size, aperture);
@@ -400,7 +397,6 @@ GAMresult PhysicalMemory::writeBacking(Aperture aperture, std::uint64_t physAddr
 
         return result;
     }
-
     else if (isPeerAperture(aperture))
     {
         // Peer is not routed yet. It needs its own physical path.
@@ -451,7 +447,6 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
 
         return result;
     }
-
     else if (isSystemMemoryAperture(aperture))
     {
         // Discrete-GPU system memory is pinned or registered pageable host memory: uncached in L2, so every access
@@ -465,7 +460,6 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
 
         return result;
     }
-
     else if (isPeerAperture(aperture))
     {
         // Peer is not routed yet. It needs its own physical path.
@@ -516,7 +510,6 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
 
         return result;
     }
-
     else if (isSystemMemoryAperture(aperture))
     {
         // Discrete-GPU system memory is pinned or registered pageable host memory: uncached in L2, so every write
@@ -530,7 +523,6 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
 
         return result;
     }
-
     else if (isPeerAperture(aperture))
     {
         // Peer is not routed yet. It needs its own physical path.
