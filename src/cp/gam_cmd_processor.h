@@ -210,17 +210,29 @@ private:
     // Side effect of one completed Host method that the fetch-unit scheduler must apply after the method finishes.
     enum class MethodSchedulerEffect : std::uint32_t
     {
+        // The completed method does not request a yield.
         None = 0,
+
+        // YIELD asks to switch to the next pending channel in the same TSG.
         YieldWithinTsg,
+
+        // YIELD asks to leave the current TSG and end the rest of its timeslice.
         YieldLeaveTsg,
     };
 
     // Result of one fetch-unit scheduling attempt inside serviceFetchUnits.
     enum class FetchUnitStepStatus : std::uint32_t
     {
+        // One Host or engine method completed. This attempt counts as progress.
         CompletedMethod = 0,
+
+        // The fetch unit moved to another channel without completing a method. This attempt counts as progress.
         Switched,
+
+        // This attempt made no scheduling progress.
         Stalled,
+
+        // The attempt failed. *pResult holds the error.
         Error,
     };
 
