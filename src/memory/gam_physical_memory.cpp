@@ -27,7 +27,7 @@ constexpr std::uint64_t kSystemMemoryRequestBoundary = 4096U;
 // =====================================================================================================================
 PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
     : m_pDeviceMemory(pDeviceMemory)
-    , m_pL2(nullptr)
+    , m_pL2Cache(nullptr)
     , m_systemMemoryInterface()
     , m_systemMemoryConnected(false)
     , m_pBusRouterSelf(nullptr)
@@ -43,8 +43,8 @@ PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
 // =====================================================================================================================
 PhysicalMemory::~PhysicalMemory()
 {
-    delete m_pL2;
-    m_pL2 = nullptr;
+    delete m_pL2Cache;
+    m_pL2Cache = nullptr;
 
     delete m_pDeviceMemory;
     m_pDeviceMemory = nullptr;
@@ -79,8 +79,8 @@ GAMresult PhysicalMemory::create(PhysicalMemory** ppPhysicalMemory, std::uint64_
         return result;
     }
 
-    L2* pL2 = nullptr;
-    result  = L2::create(&pL2, pPhysicalMemory);
+    L2Cache* pL2Cache = nullptr;
+    result            = L2Cache::create(&pL2Cache, pPhysicalMemory);
     if (result != GAM_SUCCESS)
     {
         delete pPhysicalMemory;
@@ -88,8 +88,8 @@ GAMresult PhysicalMemory::create(PhysicalMemory** ppPhysicalMemory, std::uint64_
         return result;
     }
 
-    pPhysicalMemory->m_pL2 = pL2;
-    *ppPhysicalMemory      = pPhysicalMemory;
+    pPhysicalMemory->m_pL2Cache = pL2Cache;
+    *ppPhysicalMemory           = pPhysicalMemory;
     return result;
 }
 
@@ -124,9 +124,9 @@ bool PhysicalMemory::containsDeviceMemoryPage(std::uint64_t physAddr) const
 void PhysicalMemory::resetDeviceMemory()
 {
     GAM_ASSERT(m_pDeviceMemory != nullptr);
-    GAM_ASSERT(m_pL2 != nullptr);
+    GAM_ASSERT(m_pL2Cache != nullptr);
 
-    const GAMresult result = m_pL2->reset();
+    const GAMresult result = m_pL2Cache->reset();
     if (result != GAM_SUCCESS)
     {
         // Reset must still clear device memory even when a system-memory writeback fails.
@@ -401,7 +401,7 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pDst != nullptr);
-    GAM_ASSERT(m_pL2 != nullptr);
+    GAM_ASSERT(m_pL2Cache != nullptr);
 
     if (aperture == Aperture::DeviceMemory)
     {
@@ -418,7 +418,7 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
             return result;
         }
 
-        result = m_pL2->read(aperture, physAddr, pDst, size);
+        result = m_pL2Cache->read(aperture, physAddr, pDst, size);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
@@ -454,7 +454,7 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pSrc != nullptr);
-    GAM_ASSERT(m_pL2 != nullptr);
+    GAM_ASSERT(m_pL2Cache != nullptr);
 
     if (aperture == Aperture::DeviceMemory)
     {
@@ -471,7 +471,7 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
             return result;
         }
 
-        result = m_pL2->write(aperture, physAddr, pSrc, size);
+        result = m_pL2Cache->write(aperture, physAddr, pSrc, size);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
@@ -504,41 +504,41 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
 // =====================================================================================================================
 GAMresult PhysicalMemory::flushDirty()
 {
-    GAM_ASSERT(m_pL2 != nullptr);
-    return m_pL2->flushDirty();
+    GAM_ASSERT(m_pL2Cache != nullptr);
+    return m_pL2Cache->flushDirty();
 }
 
 // =====================================================================================================================
 void PhysicalMemory::invalidateSystemMemory()
 {
-    GAM_ASSERT(m_pL2 != nullptr);
-    m_pL2->invalidateSystemMemory();
+    GAM_ASSERT(m_pL2Cache != nullptr);
+    m_pL2Cache->invalidateSystemMemory();
 }
 
 // =====================================================================================================================
 void PhysicalMemory::invalidatePeerMemory()
 {
-    GAM_ASSERT(m_pL2 != nullptr);
-    m_pL2->invalidatePeerMemory();
+    GAM_ASSERT(m_pL2Cache != nullptr);
+    m_pL2Cache->invalidatePeerMemory();
 }
 
 // =====================================================================================================================
 void PhysicalMemory::waitForSystemMemoryPendingReads()
 {
-    GAM_ASSERT(m_pL2 != nullptr);
-    m_pL2->waitForSystemMemoryPendingReads();
+    GAM_ASSERT(m_pL2Cache != nullptr);
+    m_pL2Cache->waitForSystemMemoryPendingReads();
 }
 
 // =====================================================================================================================
-L2* PhysicalMemory::getL2()
+L2Cache* PhysicalMemory::getL2Cache()
 {
-    return m_pL2;
+    return m_pL2Cache;
 }
 
 // =====================================================================================================================
-const L2* PhysicalMemory::getL2() const
+const L2Cache* PhysicalMemory::getL2Cache() const
 {
-    return m_pL2;
+    return m_pL2Cache;
 }
 
 } // namespace memory

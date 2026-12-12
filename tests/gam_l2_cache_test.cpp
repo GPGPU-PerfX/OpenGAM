@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "gam_l2.h"
+#include "gam_l2_cache.h"
 #include "gam_aperture.h"
 #include "gam_cmd_processor.h"
 #include "gam_copy_engine_methods.h"
@@ -88,7 +88,7 @@ std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwor
 
 } // namespace
 
-class GamL2UnitTest : public ::testing::Test
+class GamL2CacheUnitTest : public ::testing::Test
 {
 protected:
     void SetUp() override
@@ -96,7 +96,7 @@ protected:
         ASSERT_EQ(gam::memory::PhysicalMemory::create(&m_pPhysicalMemory, gam::util::settings::kMinDeviceMemorySize),
                   GAM_SUCCESS);
         ASSERT_NE(m_pPhysicalMemory, nullptr);
-        ASSERT_NE(m_pPhysicalMemory->getL2(), nullptr);
+        ASSERT_NE(m_pPhysicalMemory->getL2Cache(), nullptr);
         m_lineBase = 0x1000;
     }
 
@@ -129,10 +129,11 @@ protected:
     std::uint64_t                m_lineBase        = 0;
 };
 
-TEST_F(GamL2UnitTest, Default64ByteFetchPromotesCompanionSectorOnly)
+TEST_F(GamL2CacheUnitTest, Default64ByteFetchPromotesCompanionSectorOnly)
 {
     fillBackingSectors(0x10, 0x11, 0x12, 0x13);
-    ASSERT_EQ(m_pPhysicalMemory->getL2()->setFetchGranularity(gam::memory::L2FetchGranularity::Bytes64), GAM_SUCCESS);
+    ASSERT_EQ(m_pPhysicalMemory->getL2Cache()->setFetchGranularity(gam::memory::L2CacheFetchGranularity::Bytes64),
+              GAM_SUCCESS);
 
     std::uint8_t byte = 0;
     ASSERT_EQ(m_pPhysicalMemory->read(gam::memory::Aperture::DeviceMemory, m_lineBase, &byte, 1), GAM_SUCCESS);
@@ -157,10 +158,11 @@ TEST_F(GamL2UnitTest, Default64ByteFetchPromotesCompanionSectorOnly)
     EXPECT_EQ(byte, 0xEE);
 }
 
-TEST_F(GamL2UnitTest, Fetch32FillsOnlyRequestedSector)
+TEST_F(GamL2CacheUnitTest, Fetch32FillsOnlyRequestedSector)
 {
     fillBackingSectors(0x20, 0x21, 0x22, 0x23);
-    ASSERT_EQ(m_pPhysicalMemory->getL2()->setFetchGranularity(gam::memory::L2FetchGranularity::Bytes32), GAM_SUCCESS);
+    ASSERT_EQ(m_pPhysicalMemory->getL2Cache()->setFetchGranularity(gam::memory::L2CacheFetchGranularity::Bytes32),
+              GAM_SUCCESS);
 
     std::uint8_t byte = 0;
     ASSERT_EQ(m_pPhysicalMemory->read(gam::memory::Aperture::DeviceMemory, m_lineBase, &byte, 1), GAM_SUCCESS);
@@ -176,10 +178,11 @@ TEST_F(GamL2UnitTest, Fetch32FillsOnlyRequestedSector)
     EXPECT_EQ(byte, 0xCC);
 }
 
-TEST_F(GamL2UnitTest, Fetch128FillsEntireLine)
+TEST_F(GamL2CacheUnitTest, Fetch128FillsEntireLine)
 {
     fillBackingSectors(0x30, 0x31, 0x32, 0x33);
-    ASSERT_EQ(m_pPhysicalMemory->getL2()->setFetchGranularity(gam::memory::L2FetchGranularity::Bytes128), GAM_SUCCESS);
+    ASSERT_EQ(m_pPhysicalMemory->getL2Cache()->setFetchGranularity(gam::memory::L2CacheFetchGranularity::Bytes128),
+              GAM_SUCCESS);
 
     std::uint8_t byte = 0;
     ASSERT_EQ(m_pPhysicalMemory->read(gam::memory::Aperture::DeviceMemory, m_lineBase, &byte, 1), GAM_SUCCESS);
@@ -203,10 +206,11 @@ TEST_F(GamL2UnitTest, Fetch128FillsEntireLine)
     }
 }
 
-TEST_F(GamL2UnitTest, PromotionDoesNotRefetchDirtyCompanion)
+TEST_F(GamL2CacheUnitTest, PromotionDoesNotRefetchDirtyCompanion)
 {
     fillBackingSectors(0x40, 0x41, 0x42, 0x43);
-    ASSERT_EQ(m_pPhysicalMemory->getL2()->setFetchGranularity(gam::memory::L2FetchGranularity::Bytes64), GAM_SUCCESS);
+    ASSERT_EQ(m_pPhysicalMemory->getL2Cache()->setFetchGranularity(gam::memory::L2CacheFetchGranularity::Bytes64),
+              GAM_SUCCESS);
 
     const std::uint8_t dirty = 0x5A;
     ASSERT_EQ(m_pPhysicalMemory->write(gam::memory::Aperture::DeviceMemory, m_lineBase + kSectorSize, &dirty, 1),
@@ -226,10 +230,11 @@ TEST_F(GamL2UnitTest, PromotionDoesNotRefetchDirtyCompanion)
     EXPECT_EQ(readBackingByte(kSectorSize), dirty);
 }
 
-TEST_F(GamL2UnitTest, FlushWritesBackOnlyDirtySectors)
+TEST_F(GamL2CacheUnitTest, FlushWritesBackOnlyDirtySectors)
 {
     fillBackingSectors(0x50, 0x51, 0x52, 0x53);
-    ASSERT_EQ(m_pPhysicalMemory->getL2()->setFetchGranularity(gam::memory::L2FetchGranularity::Bytes128), GAM_SUCCESS);
+    ASSERT_EQ(m_pPhysicalMemory->getL2Cache()->setFetchGranularity(gam::memory::L2CacheFetchGranularity::Bytes128),
+              GAM_SUCCESS);
 
     std::uint8_t byte = 0;
     ASSERT_EQ(m_pPhysicalMemory->read(gam::memory::Aperture::DeviceMemory, m_lineBase, &byte, 1), GAM_SUCCESS);
@@ -255,7 +260,7 @@ TEST_F(GamL2UnitTest, FlushWritesBackOnlyDirtySectors)
     EXPECT_EQ(readBackingByte(3 * kSectorSize), 0x22);
 }
 
-TEST_F(GamL2UnitTest, SystemMemoryBypassesL2Immediately)
+TEST_F(GamL2CacheUnitTest, SystemMemoryBypassesL2Immediately)
 {
     GamTestSystemMemory       host;
     std::vector<std::uint8_t> bytes(64, 0x00);
@@ -276,7 +281,7 @@ TEST_F(GamL2UnitTest, SystemMemoryBypassesL2Immediately)
     m_pPhysicalMemory->invalidateSystemMemory();
 }
 
-class GamL2GpuTest : public ::testing::Test
+class GamL2CacheGpuTest : public ::testing::Test
 {
 protected:
     void SetUp() override
@@ -410,7 +415,7 @@ protected:
     std::uint32_t           m_channelId  = 0;
 };
 
-TEST_F(GamL2GpuTest, DeviceMemoryClientsShareL2WithoutFlush)
+TEST_F(GamL2CacheGpuTest, DeviceMemoryClientsShareL2WithoutFlush)
 {
     setupChannel(1);
     const std::uint8_t pattern = 0x3C;
@@ -426,7 +431,7 @@ TEST_F(GamL2GpuTest, DeviceMemoryClientsShareL2WithoutFlush)
     EXPECT_EQ(viaBar, pattern);
 }
 
-TEST_F(GamL2GpuTest, DeviceDirtyStaysPrivateUntilFlush)
+TEST_F(GamL2CacheGpuTest, DeviceDirtyStaysPrivateUntilFlush)
 {
     setupChannel(1);
     gam::memory::PhysicalMemory* pPhysicalMemory = getPhysicalMemory();
@@ -450,7 +455,7 @@ TEST_F(GamL2GpuTest, DeviceDirtyStaysPrivateUntilFlush)
     EXPECT_EQ(backing, newValue);
 }
 
-TEST_F(GamL2GpuTest, SystemMemoryCopyIsVisibleOnHostWithoutFlush)
+TEST_F(GamL2CacheGpuTest, SystemMemoryCopyIsVisibleOnHostWithoutFlush)
 {
     GamTestSystemMemory       systemMemory;
     std::vector<std::uint8_t> dstHost(4096, 0);
@@ -492,7 +497,7 @@ TEST_F(GamL2GpuTest, SystemMemoryCopyIsVisibleOnHostWithoutFlush)
     EXPECT_EQ(std::memcmp(dstHost.data(), pattern.data(), pattern.size()), 0);
 }
 
-TEST_F(GamL2GpuTest, L2MaintenanceOpcodesSucceedWithZeroFields)
+TEST_F(GamL2CacheGpuTest, L2MaintenanceOpcodesSucceedWithZeroFields)
 {
     setupChannel(1);
     const std::uint32_t ops[] = {
@@ -517,7 +522,7 @@ TEST_F(GamL2GpuTest, L2MaintenanceOpcodesSucceedWithZeroFields)
     }
 }
 
-TEST_F(GamL2GpuTest, L2CleanCompressionTagsIsRejected)
+TEST_F(GamL2CacheGpuTest, L2CleanCompressionTagsIsRejected)
 {
     setupChannel(1);
     const std::uint32_t wordD =
@@ -526,7 +531,7 @@ TEST_F(GamL2GpuTest, L2CleanCompressionTagsIsRejected)
     EXPECT_TRUE(getChannel(m_channelId)->isFaulted());
 }
 
-TEST_F(GamL2GpuTest, L2MaintenanceRejectsNonzeroConfigurationFields)
+TEST_F(GamL2CacheGpuTest, L2MaintenanceRejectsNonzeroConfigurationFields)
 {
     setupChannel(1);
     const std::uint32_t wordD =
@@ -535,7 +540,7 @@ TEST_F(GamL2GpuTest, L2MaintenanceRejectsNonzeroConfigurationFields)
     EXPECT_TRUE(getChannel(m_channelId)->isFaulted());
 }
 
-TEST_F(GamL2GpuTest, SystemMemoryBarrierFlushesDeviceDirty)
+TEST_F(GamL2CacheGpuTest, SystemMemoryBarrierFlushesDeviceDirty)
 {
     setupChannel(1);
     gam::memory::PhysicalMemory* pPhysicalMemory = getPhysicalMemory();
@@ -557,7 +562,7 @@ TEST_F(GamL2GpuTest, SystemMemoryBarrierFlushesDeviceDirty)
     EXPECT_EQ(backing, newValue);
 }
 
-TEST_F(GamL2GpuTest, GpuMemoryBarrierDoesNotFlushDeviceDirty)
+TEST_F(GamL2CacheGpuTest, GpuMemoryBarrierDoesNotFlushDeviceDirty)
 {
     setupChannel(1);
     gam::memory::PhysicalMemory* pPhysicalMemory = getPhysicalMemory();

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "gam_l2.h"
+#include "gam_l2_cache.h"
 
 #include "gam_assert.h"
 #include "gam_log.h"
@@ -18,58 +18,58 @@ namespace memory
 {
 
 // =====================================================================================================================
-L2::L2(PhysicalMemory* pPhysicalMemory)
+L2Cache::L2Cache(PhysicalMemory* pPhysicalMemory)
     : m_pPhysicalMemory(pPhysicalMemory)
-    , m_fetchGranularity(L2FetchGranularity::Bytes64)
+    , m_fetchGranularity(L2CacheFetchGranularity::Bytes64)
     , m_lines()
 {
     GAM_ASSERT(pPhysicalMemory != nullptr);
 }
 
 // =====================================================================================================================
-L2::~L2()
+L2Cache::~L2Cache()
 {
     m_lines.clear();
     m_pPhysicalMemory = nullptr;
 }
 
 // =====================================================================================================================
-GAMresult L2::create(L2** ppL2, PhysicalMemory* pPhysicalMemory)
+GAMresult L2Cache::create(L2Cache** ppL2Cache, PhysicalMemory* pPhysicalMemory)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppL2 == nullptr) || (pPhysicalMemory == nullptr))
+    if ((ppL2Cache == nullptr) || (pPhysicalMemory == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create l2, result=%d", result);
         return result;
     }
 
-    L2* pL2 = new (std::nothrow) L2(pPhysicalMemory);
-    if (pL2 == nullptr)
+    L2Cache* pL2Cache = new (std::nothrow) L2Cache(pPhysicalMemory);
+    if (pL2Cache == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
         GAM_LOG_ERROR("failed to create l2, result=%d", result);
         return result;
     }
 
-    *ppL2 = pL2;
+    *ppL2Cache = pL2Cache;
     return result;
 }
 
 // =====================================================================================================================
-L2FetchGranularity L2::getFetchGranularity() const
+L2CacheFetchGranularity L2Cache::getFetchGranularity() const
 {
     return m_fetchGranularity;
 }
 
 // =====================================================================================================================
-GAMresult L2::setFetchGranularity(L2FetchGranularity granularity)
+GAMresult L2Cache::setFetchGranularity(L2CacheFetchGranularity granularity)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((granularity != L2FetchGranularity::Bytes32) && (granularity != L2FetchGranularity::Bytes64) &&
-        (granularity != L2FetchGranularity::Bytes128))
+    if ((granularity != L2CacheFetchGranularity::Bytes32) && (granularity != L2CacheFetchGranularity::Bytes64) &&
+        (granularity != L2CacheFetchGranularity::Bytes128))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to set l2 fetch granularity, result=%d", result);
@@ -81,7 +81,7 @@ GAMresult L2::setFetchGranularity(L2FetchGranularity granularity)
 }
 
 // =====================================================================================================================
-L2::LineApertureClass L2::getApertureClass(Aperture aperture)
+L2Cache::LineApertureClass L2Cache::getApertureClass(Aperture aperture)
 {
     if (aperture == Aperture::DeviceMemory)
     {
@@ -97,25 +97,25 @@ L2::LineApertureClass L2::getApertureClass(Aperture aperture)
 }
 
 // =====================================================================================================================
-std::uint64_t L2::getLineBase(std::uint64_t physAddr)
+std::uint64_t L2Cache::getLineBase(std::uint64_t physAddr)
 {
     return physAddr & ~(kLineSize - 1U);
 }
 
 // =====================================================================================================================
-int L2::getSectorIndex(std::uint64_t physAddr)
+int L2Cache::getSectorIndex(std::uint64_t physAddr)
 {
     return static_cast<int>((physAddr & (kLineSize - 1U)) / kSectorSize);
 }
 
 // =====================================================================================================================
-std::uint64_t L2::getSectorOffset(int sectorIndex)
+std::uint64_t L2Cache::getSectorOffset(int sectorIndex)
 {
     return static_cast<std::uint64_t>(sectorIndex) * kSectorSize;
 }
 
 // =====================================================================================================================
-void L2::collectFillSectors(int sectorIndex, std::vector<int>* pSectorIndices) const
+void L2Cache::collectFillSectors(int sectorIndex, std::vector<int>* pSectorIndices) const
 {
     GAM_ASSERT(pSectorIndices != nullptr);
     GAM_ASSERT((sectorIndex >= 0) && (sectorIndex < kSectorsPerLine));
@@ -131,13 +131,13 @@ void L2::collectFillSectors(int sectorIndex, std::vector<int>* pSectorIndices) c
         pSectorIndices->push_back(index);
     };
 
-    if (m_fetchGranularity == L2FetchGranularity::Bytes32)
+    if (m_fetchGranularity == L2CacheFetchGranularity::Bytes32)
     {
         addUnique(sectorIndex);
         return;
     }
 
-    if (m_fetchGranularity == L2FetchGranularity::Bytes64)
+    if (m_fetchGranularity == L2CacheFetchGranularity::Bytes64)
     {
         addUnique(sectorIndex);
         addUnique(sectorIndex ^ 1);
@@ -151,7 +151,7 @@ void L2::collectFillSectors(int sectorIndex, std::vector<int>* pSectorIndices) c
 }
 
 // =====================================================================================================================
-GAMresult L2::fillSector(Line* pLine, std::uint64_t lineBase, int sectorIndex)
+GAMresult L2Cache::fillSector(Line* pLine, std::uint64_t lineBase, int sectorIndex)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -180,7 +180,7 @@ GAMresult L2::fillSector(Line* pLine, std::uint64_t lineBase, int sectorIndex)
 }
 
 // =====================================================================================================================
-GAMresult L2::writebackSector(Line* pLine, std::uint64_t lineBase, int sectorIndex)
+GAMresult L2Cache::writebackSector(Line* pLine, std::uint64_t lineBase, int sectorIndex)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -210,7 +210,7 @@ GAMresult L2::writebackSector(Line* pLine, std::uint64_t lineBase, int sectorInd
 }
 
 // =====================================================================================================================
-GAMresult L2::ensureSectorsValid(Aperture aperture, std::uint64_t physAddr, std::size_t size, Line** ppLine)
+GAMresult L2Cache::ensureSectorsValid(Aperture aperture, std::uint64_t physAddr, std::size_t size, Line** ppLine)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -272,7 +272,7 @@ GAMresult L2::ensureSectorsValid(Aperture aperture, std::uint64_t physAddr, std:
 }
 
 // =====================================================================================================================
-GAMresult L2::read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size)
+GAMresult L2Cache::read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -317,7 +317,7 @@ GAMresult L2::read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::s
 }
 
 // =====================================================================================================================
-GAMresult L2::write(Aperture aperture, std::uint64_t physAddr, const void* pSrc, std::size_t size)
+GAMresult L2Cache::write(Aperture aperture, std::uint64_t physAddr, const void* pSrc, std::size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -373,7 +373,7 @@ GAMresult L2::write(Aperture aperture, std::uint64_t physAddr, const void* pSrc,
 }
 
 // =====================================================================================================================
-GAMresult L2::flushDirty()
+GAMresult L2Cache::flushDirty()
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -396,7 +396,7 @@ GAMresult L2::flushDirty()
 }
 
 // =====================================================================================================================
-void L2::invalidateSystemMemory()
+void L2Cache::invalidateSystemMemory()
 {
     for (auto it = m_lines.begin(); it != m_lines.end();)
     {
@@ -412,7 +412,7 @@ void L2::invalidateSystemMemory()
 }
 
 // =====================================================================================================================
-void L2::invalidatePeerMemory()
+void L2Cache::invalidatePeerMemory()
 {
     for (auto it = m_lines.begin(); it != m_lines.end();)
     {
@@ -428,10 +428,10 @@ void L2::invalidatePeerMemory()
 }
 
 // =====================================================================================================================
-void L2::waitForSystemMemoryPendingReads() {}
+void L2Cache::waitForSystemMemoryPendingReads() {}
 
 // =====================================================================================================================
-GAMresult L2::reset()
+GAMresult L2Cache::reset()
 {
     GAMresult result = flushDirty();
     if (result != GAM_SUCCESS)

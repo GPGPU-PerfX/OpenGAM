@@ -4,19 +4,20 @@
  */
 
 /**
- * @file gam_l2.h
+ * @file gam_l2_cache.h
  * @brief Per-GPU functional last-level cache owned by PhysicalMemory.
  *
- * A `gam::memory::L2` is a write-back line table with no capacity limit and no replacement. It caches device memory
- * only. Each line is 128 bytes and holds four 32-byte sectors. Valid and dirty state are tracked per sector. A miss
- * fills sectors according to the current fetch granularity (32, 64, or 128 bytes; default 64). Already-valid sectors
- * are not re-fetched during promotion. Flush writes back only dirty sectors. System memory never enters this table:
- * on a discrete GPU it is pinned or registered pageable host memory and stays uncached. The page-table walker also
- * bypasses L2 through PhysicalMemory backing helpers. These types are internal and are not part of the public C ABI.
+ * A `gam::memory::L2Cache` is a write-back line table with no capacity limit and no replacement. It caches device
+ * memory only. Each line is 128 bytes and holds four 32-byte sectors. Valid and dirty state are tracked per sector. A
+ * miss fills sectors according to the current fetch granularity (32, 64, or 128 bytes; default 64). Already-valid
+ * sectors are not re-fetched during promotion. Flush writes back only dirty sectors. System memory never enters this
+ * table: on a discrete GPU it is pinned or registered pageable host memory and stays uncached. The page-table walker
+ * also bypasses L2 through PhysicalMemory backing helpers. These types are internal and are not part of the public C
+ * ABI.
  */
 
-#ifndef OPENGAM_MEMORY_GAM_L2_H
-#define OPENGAM_MEMORY_GAM_L2_H
+#ifndef OPENGAM_MEMORY_GAM_L2_CACHE_H
+#define OPENGAM_MEMORY_GAM_L2_CACHE_H
 
 #include "gam_aperture.h"
 
@@ -35,7 +36,7 @@ namespace memory
 class PhysicalMemory;
 
 // Fetch granularity in bytes for a miss fill. Values other than 32, 64, and 128 are rejected by setFetchGranularity.
-enum class L2FetchGranularity : std::uint32_t
+enum class L2CacheFetchGranularity : std::uint32_t
 {
     // Fill only the requested sector.
     Bytes32 = 32,
@@ -47,27 +48,27 @@ enum class L2FetchGranularity : std::uint32_t
     Bytes128 = 128
 };
 
-class L2
+class L2Cache
 {
 public:
-    // Create an empty L2 that fills and writes back through pPhysicalMemory, and write the object to *ppL2.
-    static GAMresult create(L2** ppL2, PhysicalMemory* pPhysicalMemory);
+    // Create an empty L2Cache that fills and writes back through pPhysicalMemory, and write the object to *ppL2Cache.
+    static GAMresult create(L2Cache** ppL2Cache, PhysicalMemory* pPhysicalMemory);
 
     // Destroy the line table. Dirty lines are discarded without writeback; callers that need writeback must flush
     // first.
-    ~L2();
+    ~L2Cache();
 
     // Not copyable.
-    L2(const L2&) = delete;
+    L2Cache(const L2Cache&) = delete;
 
     // Not assignable.
-    L2& operator=(const L2&) = delete;
+    L2Cache& operator=(const L2Cache&) = delete;
 
     // Return the current miss-fill fetch granularity in bytes.
-    L2FetchGranularity getFetchGranularity() const;
+    L2CacheFetchGranularity getFetchGranularity() const;
 
     // Set the miss-fill fetch granularity to granularity. Only 32, 64, and 128 are accepted.
-    GAMresult setFetchGranularity(L2FetchGranularity granularity);
+    GAMresult setFetchGranularity(L2CacheFetchGranularity granularity);
 
     // Copy size bytes from device-memory physical address physAddr into pDst through the line table.
     GAMresult read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size);
@@ -152,8 +153,8 @@ private:
         }
     };
 
-    // Construct an empty L2 that uses pPhysicalMemory for backing fills and writebacks.
-    explicit L2(PhysicalMemory* pPhysicalMemory);
+    // Construct an empty L2Cache that uses pPhysicalMemory for backing fills and writebacks.
+    explicit L2Cache(PhysicalMemory* pPhysicalMemory);
 
     // Return the aperture class for aperture.
     static LineApertureClass getApertureClass(Aperture aperture);
@@ -185,7 +186,7 @@ private:
     PhysicalMemory* m_pPhysicalMemory;
 
     // Miss-fill fetch granularity.
-    L2FetchGranularity m_fetchGranularity;
+    L2CacheFetchGranularity m_fetchGranularity;
 
     // Line table keyed by aperture class and line base. No capacity limit.
     std::unordered_map<LineKey, Line, LineKeyHash> m_lines;
@@ -194,4 +195,4 @@ private:
 } // namespace memory
 } // namespace gam
 
-#endif /* OPENGAM_MEMORY_GAM_L2_H */
+#endif /* OPENGAM_MEMORY_GAM_L2_CACHE_H */

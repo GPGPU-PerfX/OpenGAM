@@ -54,7 +54,7 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/memory/` — internal physical-memory types: `gam::memory::PhysicalMemory`,
-  `gam::memory::DeviceMemory`, `gam::memory::L2`, and `gam::memory::Aperture`.
+  `gam::memory::DeviceMemory`, `gam::memory::L2Cache`, and `gam::memory::Aperture`.
   - Each GPU owns one `PhysicalMemory` object. It owns the device-memory store (flat
     physical address space `[0, size)`, with physical address 0 valid) and holds the
     system-memory bus port (interface storage, 4 KiB request split, optional bus-router callbacks, and host

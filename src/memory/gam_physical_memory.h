@@ -7,8 +7,8 @@
  * @file gam_physical_memory.h
  * @brief Owned physical-memory facade for one GPU.
  *
- * A `gam::memory::PhysicalMemory` owns one GPU's device-memory store, system-memory bus port, and functional L2, and
- * is the only access path for physical reads and writes. Device-memory out-of-range errors match the device-memory
+ * A `gam::memory::PhysicalMemory` owns one GPU's device-memory store, system-memory bus port, and functional L2Cache,
+ * and is the only access path for physical reads and writes. Device-memory out-of-range errors match the device-memory
  * object. System-memory requests are split at 4 KiB bus-address boundaries. When a bus router is bound and routing is
  * enabled, each segment is offered to the router before the host callback; a routed hit does not require a connected
  * callback. A missing port or a callback failure on a miss returns `GAM_ERROR_NOT_MAPPED`. Peer (and any later
@@ -24,7 +24,7 @@
 #include "gam_aperture.h"
 #include "gam_bus_router.h"
 #include "gam_device_memory.h"
-#include "gam_l2.h"
+#include "gam_l2_cache.h"
 
 #include <opengam.h>
 
@@ -39,11 +39,11 @@ namespace memory
 class PhysicalMemory
 {
 public:
-    // Create physical memory with a device-memory store of size bytes, an empty L2, and a disconnected system-memory
-    // port, and write the object to *ppPhysicalMemory.
+    // Create physical memory with a device-memory store of size bytes, an empty L2Cache, and a disconnected
+    // system-memory port, and write the object to *ppPhysicalMemory.
     static GAMresult create(PhysicalMemory** ppPhysicalMemory, std::uint64_t size);
 
-    // Destroy the owned L2 and device-memory store. The system-memory port is dropped with this object.
+    // Destroy the owned L2Cache and device-memory store. The system-memory port is dropped with this object.
     ~PhysicalMemory();
 
     // Not copyable.
@@ -103,14 +103,14 @@ public:
     // Complete outstanding system-memory reads. The model has no asynchronous reads, so this is a no-op.
     void waitForSystemMemoryPendingReads();
 
-    // Return the owned L2.
-    L2* getL2();
+    // Return the owned L2Cache.
+    L2Cache* getL2Cache();
 
-    // Return the owned L2.
-    const L2* getL2() const;
+    // Return the owned L2Cache.
+    const L2Cache* getL2Cache() const;
 
 private:
-    // Construct physical memory that owns pDeviceMemory, no L2 yet, and a disconnected system-memory port.
+    // Construct physical memory that owns pDeviceMemory, no L2Cache yet, and a disconnected system-memory port.
     explicit PhysicalMemory(DeviceMemory* pDeviceMemory);
 
     // Return the access flags for a system-memory aperture.
@@ -125,8 +125,8 @@ private:
     // Owned device-memory store.
     DeviceMemory* m_pDeviceMemory;
 
-    // Owned functional L2, or null before create finishes.
-    L2* m_pL2;
+    // Owned functional L2Cache, or null before create finishes.
+    L2Cache* m_pL2Cache;
 
     // Connected system-memory interface when m_systemMemoryConnected is true.
     GAMsystemMemoryInterface m_systemMemoryInterface;
