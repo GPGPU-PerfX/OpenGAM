@@ -501,8 +501,8 @@ TEST_F(GamL2CacheGpuTest, L2MaintenanceOpcodesSucceedWithZeroFields)
 {
     setupChannel(1);
     const std::uint32_t ops[] = {
-        GAM_HOST_MEM_OP_D_OPERATION_L2_PEERMEM_INVALIDATE,
-        GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE,
+        GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE,
+        GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE,
         GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY,
         GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS,
     };
@@ -526,7 +526,7 @@ TEST_F(GamL2CacheGpuTest, L2CleanCompressionTagsIsRejected)
 {
     setupChannel(1);
     const std::uint32_t wordD =
-        GAM_FIELD_SET(GAM_HOST_MEM_OP_D_OPERATION, 0U, GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPTAGS);
+        GAM_FIELD_SET(GAM_HOST_MEM_OP_D_OPERATION, 0U, GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPRESSION_TAGS);
     runPushbuffer(makeMemOp(0, 0, 0, wordD), GAM_ERROR_INVALID_VALUE);
     EXPECT_TRUE(getChannel(m_channelId)->isFaulted());
 }

@@ -1084,14 +1084,14 @@ GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::ui
     {
         return executeTlbInvalidate(*pState, data);
     }
-    else if ((operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEERMEM_INVALIDATE) ||
-             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE) ||
+    else if ((operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE) ||
              (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY) ||
              (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS))
     {
         return executeL2Maintenance(*pState, data);
     }
-    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPTAGS)
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPRESSION_TAGS)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute l2 clean compression tags, result=%d", result);
@@ -1201,12 +1201,12 @@ GAMresult CmdProcessor::executeL2Maintenance(const ChannelHostState& state, std:
     }
 
     const std::uint32_t operation = GAM_FIELD_GET(GAM_HOST_MEM_OP_D_OPERATION, data);
-    if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEERMEM_INVALIDATE)
+    if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE)
     {
         m_pPhysicalMemory->invalidatePeerMemory();
         return result;
     }
-    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE)
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE)
     {
         m_pPhysicalMemory->invalidateSystemMemory();
         return result;

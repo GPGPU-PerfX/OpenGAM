@@ -216,16 +216,16 @@
 #define GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED 0x0AU
 
 /** MEM_OP_D operation: invalidate peer-memory data cached in L2. Accepted; this model has no peer lines. */
-#define GAM_HOST_MEM_OP_D_OPERATION_L2_PEERMEM_INVALIDATE 0x0DU
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE 0x0DU
 
 /**
  * MEM_OP_D operation: invalidate system-memory data cached in L2. Accepted; system memory does not enter L2, so there
  * is nothing to discard.
  */
-#define GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE 0x0EU
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE 0x0EU
 
 /** MEM_OP_D operation: clean the L2 compression-tag cache. Rejected; compression is not modeled. */
-#define GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPTAGS 0x0FU
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPRESSION_TAGS 0x0FU
 
 /** MEM_OP_D operation: flush dirty lines from L2 to backing. */
 #define GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY 0x10U
