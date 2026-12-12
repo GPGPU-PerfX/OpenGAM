@@ -93,12 +93,12 @@ L2Cache::LineApertureClass L2Cache::getApertureClass(Aperture aperture)
     }
     else if (isPeerAperture(aperture))
     {
-        return LineApertureClass::Peer;
+        return LineApertureClass::PeerMemory;
     }
     // Aperture is internal, so any other value breaks an internal invariant. Debug builds stop here. Release builds
     // keep the previous result instead of inventing a new class.
     GAM_ASSERT(false);
-    return LineApertureClass::Peer;
+    return LineApertureClass::PeerMemory;
 }
 
 // =====================================================================================================================
@@ -422,7 +422,7 @@ void L2Cache::invalidatePeerMemory()
 {
     for (auto it = m_lines.begin(); it != m_lines.end();)
     {
-        if (it->first.apertureClass == LineApertureClass::Peer)
+        if (it->first.apertureClass == LineApertureClass::PeerMemory)
         {
             it = m_lines.erase(it);
         }

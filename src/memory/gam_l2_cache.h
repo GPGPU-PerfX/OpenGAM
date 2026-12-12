@@ -107,7 +107,7 @@ private:
     {
         DeviceMemory = 0,
         SystemMemory = 1,
-        Peer         = 2
+        PeerMemory   = 2
     };
 
     // One cached line.
