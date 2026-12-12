@@ -1690,7 +1690,7 @@ bool CmdProcessor::semaphoreAcquireSatisfied(std::uint32_t operation,
     {
         return memoryValue32 == payload32;
     }
-    else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRC_GEQ)
+    else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ)
     {
         return static_cast<std::int32_t>(memoryValue32 - payload32) >= 0;
     }
@@ -1769,7 +1769,7 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
         }
     }
     else if ((operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE) ||
-             (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRC_GEQ))
+             (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ))
     {
         // Acquires accept only the 32-bit payload size listed for this Host class.
         if (payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
