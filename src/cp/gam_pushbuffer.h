@@ -257,11 +257,23 @@
 /** Host method: wait for idle. Treated as NOP in the synchronous service model. */
 #define GAM_HOST_METHOD_WFI 0x00000078U
 
-/** Host method: yield. Rejected. */
+/** Host method: yield. OP selects NOP, leave-TSG, or yield within the TSG. */
 #define GAM_HOST_METHOD_YIELD 0x00000080U
 
 /** Host method: clear faulted. Rejected. */
 #define GAM_HOST_METHOD_CLEAR_FAULTED 0x00000084U
+
+/** YIELD: operation. */
+#define GAM_HOST_YIELD_OP 1 : 0
+
+/** YIELD operation: no timeslice yield. */
+#define GAM_HOST_YIELD_OP_NOP 0U
+
+/** YIELD operation: treat the runlist or TSG timeslice as expired and leave the TSG. */
+#define GAM_HOST_YIELD_OP_RUNLIST_TIMESLICE 2U
+
+/** YIELD operation: switch to the next channel in the same TSG without restarting the timeslice. */
+#define GAM_HOST_YIELD_OP_TSG 3U
 
 /** SEMA_ADDR_LO: bits 31:2 of the semaphore virtual address. */
 #define GAM_HOST_SEMA_ADDR_LO_OFFSET 31 : 2
@@ -272,7 +284,7 @@
 /** SEMA_EXECUTE: operation. */
 #define GAM_HOST_SEMA_EXECUTE_OPERATION 2 : 0
 
-/** SEMA_EXECUTE operation: acquire equal. Rejected. */
+/** SEMA_EXECUTE operation: acquire equal. */
 #define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE 0U
 
 /** SEMA_EXECUTE operation: release. */
@@ -281,7 +293,7 @@
 /** SEMA_EXECUTE operation: acquire strict greater-or-equal. Rejected. */
 #define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_STRICT_GEQ 2U
 
-/** SEMA_EXECUTE operation: acquire circular greater-or-equal. Rejected. */
+/** SEMA_EXECUTE operation: acquire circular greater-or-equal. */
 #define GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRC_GEQ 3U
 
 /** SEMA_EXECUTE operation: acquire AND. Rejected. */
@@ -292,6 +304,15 @@
 
 /** SEMA_EXECUTE operation: reduction. Rejected. */
 #define GAM_HOST_SEMA_EXECUTE_OPERATION_REDUCTION 6U
+
+/** SEMA_EXECUTE: when set, allow leaving the TSG after no same-TSG progress on acquire. */
+#define GAM_HOST_SEMA_EXECUTE_ACQUIRE_SWITCH_TSG 12 : 12
+
+/** SEMA_EXECUTE ACQUIRE_SWITCH_TSG: do not leave the TSG. */
+#define GAM_HOST_SEMA_EXECUTE_ACQUIRE_SWITCH_TSG_DISABLED 0U
+
+/** SEMA_EXECUTE ACQUIRE_SWITCH_TSG: allow leaving the TSG. */
+#define GAM_HOST_SEMA_EXECUTE_ACQUIRE_SWITCH_TSG_ENABLED 1U
 
 /** SEMA_EXECUTE: release wait-for-idle. Both values are accepted. */
 #define GAM_HOST_SEMA_EXECUTE_RELEASE_WFI 20 : 20

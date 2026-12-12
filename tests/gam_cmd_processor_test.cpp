@@ -652,6 +652,22 @@ TEST_F(GamCmdProcessorTest, TranslateKeepsStaleTlbEntriesUntilInvalidate)
     EXPECT_EQ(physAddr, newLeaf);
 }
 
+TEST_F(GamCmdProcessorTest, SubmitReloadsLogicalStepBudgetAndMapsZeroTimeoutToOne)
+{
+    const std::uint64_t instA = allocatePage();
+    const std::uint64_t instB = allocatePage();
+
+    writeTsg(0, 0, 1, 0, 0); // timeout 0 -> minimum budget 1
+    writeChannel(1, 3, instA);
+    writeTsg(2, 1, 1, 1, 3); // budget = 3 << 1 = 6
+    writeChannel(3, 4, instB, 1);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 4), GAM_SUCCESS);
+
+    EXPECT_EQ(m_pCmdProcessor->getTsgRemainingLogicalSteps(0), 1U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgRemainingLogicalSteps(1), 6U);
+    expectFetchUnitsIdle();
+}
+
 TEST_F(GamCmdProcessorTest, PendingSurvivesSubmitsAndResetClearsIt)
 {
     const std::uint64_t inst = allocatePage();

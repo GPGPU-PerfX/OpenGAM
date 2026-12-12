@@ -47,6 +47,8 @@ CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalM
     , m_fetchUnits()
     , m_submitOrder()
     , m_submitOrderCount(0)
+    , m_tsgSubmitOrder()
+    , m_tsgSubmitOrderCount(0)
 {
     GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pCopyEngine != nullptr);
@@ -105,6 +107,8 @@ GAMresult CmdProcessor::readRunlistEntry(memory::Aperture aperture,
 }
 
 // =====================================================================================================================
+
+// =====================================================================================================================
 GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
                                       std::uint64_t    runlistPhysAddr,
                                       std::uint32_t    entryCount)
@@ -145,6 +149,8 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
     std::uint32_t    channelRunqueueSelectors[kMaxChannelCount] = {};
     std::uint32_t    submitOrder[kMaxChannelCount]              = {};
     std::uint32_t    submitOrderCount                           = 0;
+    std::uint32_t    tsgSubmitOrder[kMaxTsgCount]               = {};
+    std::uint32_t    tsgSubmitOrderCount                        = 0;
     TsgEntry         pendingTsgs[kMaxTsgCount]                  = {};
     std::uint32_t    tsgRemaining                               = 0;
     std::uint32_t    currentTsgId                               = 0;
@@ -178,12 +184,14 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
                 return result;
             }
 
-            pendingTsgs[id].onRunlist        = true;
-            pendingTsgs[id].timesliceScale   = timesliceScale;
-            pendingTsgs[id].timesliceTimeout = timesliceTimeout;
-            pendingTsgs[id].memberCount      = 0;
-            currentTsgId                     = id;
-            tsgRemaining                     = tsgLength;
+            pendingTsgs[id].onRunlist           = true;
+            pendingTsgs[id].timesliceScale      = timesliceScale;
+            pendingTsgs[id].timesliceTimeout    = timesliceTimeout;
+            pendingTsgs[id].memberCount         = 0;
+            currentTsgId                        = id;
+            tsgRemaining                        = tsgLength;
+            tsgSubmitOrder[tsgSubmitOrderCount] = id;
+            ++tsgSubmitOrderCount;
         }
         else
         {
@@ -262,6 +270,10 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
     for (std::uint32_t tsgId = 0; tsgId < kMaxTsgCount; ++tsgId)
     {
         m_tsgs[tsgId] = pendingTsgs[tsgId];
+        if (m_tsgs[tsgId].onRunlist)
+        {
+            reloadTsgLogicalStepBudget(tsgId);
+        }
     }
 
     for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
@@ -275,24 +287,35 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
         m_submitOrder[i] = submitOrder[i];
     }
 
+    m_tsgSubmitOrderCount = tsgSubmitOrderCount;
+    for (std::uint32_t i = 0; i < tsgSubmitOrderCount; ++i)
+    {
+        m_tsgSubmitOrder[i] = tsgSubmitOrder[i];
+    }
+
     return result;
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::servicePendingInSubmitOrder()
+GAMresult CmdProcessor::serviceFetchUnits()
 {
-    GAMresult result = GAM_SUCCESS;
+    GAMresult result   = GAM_SUCCESS;
+    bool      progress = true;
 
-    for (std::uint32_t i = 0; i < m_submitOrderCount; ++i)
+    for (std::uint32_t step = 0; (progress) && (step < kMaxServiceLogicalSteps); ++step)
     {
-        const std::uint32_t channelId = m_submitOrder[i];
-        if (m_channels[channelId].isPending())
+        progress = false;
+        for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
         {
-            result = serviceChannel(channelId);
-            if (result != GAM_SUCCESS)
+            const FetchUnitStepStatus status = stepFetchUnit(fetchUnitIndex, &result);
+            if (status == FetchUnitStepStatus::Error)
             {
-                GAM_LOG_ERROR("failed to service pending channels, result=%d", result);
+                GAM_LOG_ERROR("failed to service fetch units, result=%d", result);
                 return result;
+            }
+            if ((status == FetchUnitStepStatus::CompletedMethod) || (status == FetchUnitStepStatus::Switched))
+            {
+                progress = true;
             }
         }
     }
@@ -305,85 +328,6 @@ void CmdProcessor::notifyChannelPending(std::uint32_t channelId)
 {
     GAM_ASSERT(channelId < kMaxChannelCount);
     m_channels[channelId].setPending();
-}
-
-// =====================================================================================================================
-GAMresult CmdProcessor::serviceChannel(std::uint32_t channelId)
-{
-    GAMresult result = GAM_SUCCESS;
-
-    GAM_ASSERT(channelId < kMaxChannelCount);
-
-    Channel& channel = m_channels[channelId];
-    if (!channel.isBound())
-    {
-        return result;
-    }
-
-    if (channel.isFaulted())
-    {
-        result = GAM_ERROR_ILLEGAL_STATE;
-        GAM_LOG_ERROR("failed to service channel, result=%d", result);
-        return result;
-    }
-
-    ChannelHostState state = {};
-    result                 = loadChannelHostState(channel, &state);
-    if (result != GAM_SUCCESS)
-    {
-        channel.setFaulted();
-        GAM_LOG_ERROR("failed to service channel, result=%d", result);
-        return result;
-    }
-
-    const std::uint32_t entryMask = gpfifoEntryMask(state.log2EntryCount);
-    if ((state.gpfifoGet > entryMask) || (state.gpfifoPut > entryMask))
-    {
-        channel.setFaulted();
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to service channel, result=%d", result);
-        return result;
-    }
-
-    const std::uint64_t gpfifoBytes = static_cast<std::uint64_t>(1U << state.log2EntryCount) * kGpfifoEntrySize;
-    if ((state.gpfifoBase > kHostVirtualAddressMask) ||
-        (gpfifoBytes > ((kHostVirtualAddressMask + 1U) - state.gpfifoBase)))
-    {
-        channel.setFaulted();
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to service channel, result=%d", result);
-        return result;
-    }
-
-    while (state.gpfifoGet != state.gpfifoPut)
-    {
-        result = processGpfifoEntry(channelId, &state);
-        if (result != GAM_SUCCESS)
-        {
-            // Keep gpfifoGet at the failing entry. Side effects of earlier methods remain.
-            const GAMresult saveResult = saveChannelHostState(channel, state);
-            channel.setFaulted();
-            if (saveResult != GAM_SUCCESS)
-            {
-                result = saveResult;
-            }
-            GAM_LOG_ERROR("failed to service channel, result=%d", result);
-            return result;
-        }
-
-        state.gpfifoGet = (state.gpfifoGet + 1U) & entryMask;
-    }
-
-    result = saveChannelHostState(channel, state);
-    if (result != GAM_SUCCESS)
-    {
-        channel.setFaulted();
-        GAM_LOG_ERROR("failed to service channel, result=%d", result);
-        return result;
-    }
-
-    channel.clearPending();
-    return result;
 }
 
 // =====================================================================================================================
@@ -417,6 +361,14 @@ std::uint32_t CmdProcessor::getTsgTimesliceTimeout(std::uint32_t tsgId) const
 }
 
 // =====================================================================================================================
+std::uint32_t CmdProcessor::getTsgRemainingLogicalSteps(std::uint32_t tsgId) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
+    return m_tsgs[tsgId].remainingLogicalSteps;
+}
+
+// =====================================================================================================================
 std::uint32_t CmdProcessor::getTsgMemberCount(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
@@ -447,6 +399,358 @@ const FetchUnit* CmdProcessor::getFetchUnit(std::uint32_t index) const
 }
 
 // =====================================================================================================================
+void CmdProcessor::reloadTsgLogicalStepBudget(std::uint32_t tsgId)
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
+
+    const std::uint32_t budget = m_tsgs[tsgId].timesliceTimeout << m_tsgs[tsgId].timesliceScale;
+    if (budget == 0U)
+    {
+        m_tsgs[tsgId].remainingLogicalSteps = kMinLogicalStepsPerTimeslice;
+    }
+    else
+    {
+        m_tsgs[tsgId].remainingLogicalSteps = budget;
+    }
+}
+
+// =====================================================================================================================
+bool CmdProcessor::isChannelRunnableOnFetchUnit(std::uint32_t channelId, std::uint32_t fetchUnitIndex) const
+{
+    GAM_ASSERT(channelId < kMaxChannelCount);
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+
+    const Channel& channel = m_channels[channelId];
+    if ((!channel.isBound()) || channel.isFaulted() || (!channel.isPending()))
+    {
+        return false;
+    }
+    if (channel.getRunqueueSelector() != fetchUnitIndex)
+    {
+        return false;
+    }
+    return true;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::isTsgRunnableOnFetchUnit(std::uint32_t tsgId, std::uint32_t fetchUnitIndex) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+
+    if (!m_tsgs[tsgId].onRunlist)
+    {
+        return false;
+    }
+
+    for (std::uint32_t i = 0; i < m_tsgs[tsgId].memberCount; ++i)
+    {
+        if (isChannelRunnableOnFetchUnit(m_tsgs[tsgId].memberChannelIds[i], fetchUnitIndex))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::selectRunnableChannelOnFetchUnit(std::uint32_t fetchUnitIndex)
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+
+    FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+    if (m_tsgSubmitOrderCount == 0U)
+    {
+        fetchUnit = {};
+        return false;
+    }
+
+    for (std::uint32_t offset = 0; offset < m_tsgSubmitOrderCount; ++offset)
+    {
+        const std::uint32_t orderIndex = (fetchUnit.tsgRotateIndex + offset) % m_tsgSubmitOrderCount;
+        const std::uint32_t tsgId      = m_tsgSubmitOrder[orderIndex];
+        if (!isTsgRunnableOnFetchUnit(tsgId, fetchUnitIndex))
+        {
+            continue;
+        }
+
+        const TsgEntry& tsg = m_tsgs[tsgId];
+        for (std::uint32_t memberOffset = 0; memberOffset < tsg.memberCount; ++memberOffset)
+        {
+            const std::uint32_t memberIndex = (fetchUnit.memberRotateIndex + memberOffset) % tsg.memberCount;
+            const std::uint32_t channelId   = tsg.memberChannelIds[memberIndex];
+            if (!isChannelRunnableOnFetchUnit(channelId, fetchUnitIndex))
+            {
+                continue;
+            }
+
+            fetchUnit.hasCurrentChannel = true;
+            fetchUnit.currentTsgId      = tsgId;
+            fetchUnit.currentChannelId  = channelId;
+            fetchUnit.stoppedOnAcquire  = m_channels[channelId].getSemaphoreAcquireWaitState().active;
+            fetchUnit.tsgRotateIndex    = orderIndex;
+            fetchUnit.memberRotateIndex = memberIndex;
+            if (m_tsgs[tsgId].remainingLogicalSteps == 0U)
+            {
+                reloadTsgLogicalStepBudget(tsgId);
+            }
+            return true;
+        }
+    }
+
+    fetchUnit = {};
+    return false;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex, std::uint32_t currentChannelId)
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+    GAM_ASSERT(currentChannelId < kMaxChannelCount);
+
+    FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+    GAM_ASSERT(fetchUnit.hasCurrentChannel);
+
+    const std::uint32_t tsgId = fetchUnit.currentTsgId;
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
+
+    const TsgEntry& tsg = m_tsgs[tsgId];
+    if (tsg.memberCount == 0U)
+    {
+        return false;
+    }
+
+    std::uint32_t startIndex = 0;
+    for (std::uint32_t i = 0; i < tsg.memberCount; ++i)
+    {
+        if (tsg.memberChannelIds[i] == currentChannelId)
+        {
+            startIndex = i;
+            break;
+        }
+    }
+
+    for (std::uint32_t offset = 1; offset < tsg.memberCount; ++offset)
+    {
+        const std::uint32_t memberIndex = (startIndex + offset) % tsg.memberCount;
+        const std::uint32_t channelId   = tsg.memberChannelIds[memberIndex];
+        if (!isChannelRunnableOnFetchUnit(channelId, fetchUnitIndex))
+        {
+            continue;
+        }
+
+        fetchUnit.currentChannelId  = channelId;
+        fetchUnit.memberRotateIndex = memberIndex;
+        fetchUnit.stoppedOnAcquire  = m_channels[channelId].getSemaphoreAcquireWaitState().active;
+        return true;
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::rotateToNextRunnableTsg(std::uint32_t fetchUnitIndex)
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+
+    FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+    if (m_tsgSubmitOrderCount == 0U)
+    {
+        fetchUnit = {};
+        return false;
+    }
+
+    const std::uint32_t startOrderIndex = fetchUnit.hasCurrentChannel ? fetchUnit.tsgRotateIndex : 0U;
+    // Walk every other TSG in submit order. Do not accept the current TSG again; a lone runnable TSG must stall.
+    for (std::uint32_t offset = 1; offset < m_tsgSubmitOrderCount; ++offset)
+    {
+        const std::uint32_t orderIndex = (startOrderIndex + offset) % m_tsgSubmitOrderCount;
+        const std::uint32_t tsgId      = m_tsgSubmitOrder[orderIndex];
+        if (!isTsgRunnableOnFetchUnit(tsgId, fetchUnitIndex))
+        {
+            continue;
+        }
+
+        fetchUnit.hasCurrentChannel = false;
+        fetchUnit.tsgRotateIndex    = orderIndex;
+        fetchUnit.memberRotateIndex = 0;
+        reloadTsgLogicalStepBudget(tsgId);
+
+        const TsgEntry& tsg = m_tsgs[tsgId];
+        for (std::uint32_t memberIndex = 0; memberIndex < tsg.memberCount; ++memberIndex)
+        {
+            const std::uint32_t channelId = tsg.memberChannelIds[memberIndex];
+            if (!isChannelRunnableOnFetchUnit(channelId, fetchUnitIndex))
+            {
+                continue;
+            }
+
+            fetchUnit.hasCurrentChannel = true;
+            fetchUnit.currentTsgId      = tsgId;
+            fetchUnit.currentChannelId  = channelId;
+            fetchUnit.stoppedOnAcquire  = m_channels[channelId].getSemaphoreAcquireWaitState().active;
+            fetchUnit.memberRotateIndex = memberIndex;
+            return true;
+        }
+    }
+
+    fetchUnit = {};
+    return false;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::handleUnsatisfiedAcquireSwitch(std::uint32_t fetchUnitIndex, std::uint32_t channelId)
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+    GAM_ASSERT(channelId < kMaxChannelCount);
+
+    FetchUnit& fetchUnit       = m_fetchUnits[fetchUnitIndex];
+    fetchUnit.stoppedOnAcquire = true;
+
+    if (switchToNextPendingChannelInTsg(fetchUnitIndex, channelId))
+    {
+        return true;
+    }
+
+    // No other runnable channel in this TSG. Leave only when every pending channel on this fetch unit in the TSG is
+    // stopped on acquire with ACQUIRE_SWITCH_TSG enabled.
+    const std::uint32_t tsgId              = fetchUnit.currentTsgId;
+    const TsgEntry&     tsg                = m_tsgs[tsgId];
+    bool                haveWaitingPending = false;
+    for (std::uint32_t i = 0; i < tsg.memberCount; ++i)
+    {
+        const std::uint32_t memberId = tsg.memberChannelIds[i];
+        if (!isChannelRunnableOnFetchUnit(memberId, fetchUnitIndex))
+        {
+            continue;
+        }
+
+        const SemaphoreAcquireWaitState& wait = m_channels[memberId].getSemaphoreAcquireWaitState();
+        if (!wait.active)
+        {
+            return false;
+        }
+        if (!wait.acquireSwitchTsg)
+        {
+            return false;
+        }
+        haveWaitingPending = true;
+    }
+
+    if (!haveWaitingPending)
+    {
+        return false;
+    }
+
+    return rotateToNextRunnableTsg(fetchUnitIndex);
+}
+
+// =====================================================================================================================
+CmdProcessor::FetchUnitStepStatus CmdProcessor::stepFetchUnit(std::uint32_t fetchUnitIndex, GAMresult* pResult)
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+    GAM_ASSERT(pResult != nullptr);
+
+    FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+    if (!fetchUnit.hasCurrentChannel)
+    {
+        if (!selectRunnableChannelOnFetchUnit(fetchUnitIndex))
+        {
+            return FetchUnitStepStatus::Stalled;
+        }
+    }
+    else if (!isChannelRunnableOnFetchUnit(fetchUnit.currentChannelId, fetchUnitIndex))
+    {
+        if (!selectRunnableChannelOnFetchUnit(fetchUnitIndex))
+        {
+            return FetchUnitStepStatus::Stalled;
+        }
+    }
+
+    const std::uint32_t   channelId        = fetchUnit.currentChannelId;
+    const std::uint32_t   tsgId            = fetchUnit.currentTsgId;
+    bool                  waitingOnAcquire = false;
+    bool                  madeProgress     = false;
+    MethodSchedulerEffect schedulerEffect  = MethodSchedulerEffect::None;
+
+    *pResult = executeOneLogicalStep(channelId, &waitingOnAcquire, &madeProgress, &schedulerEffect);
+    if (*pResult != GAM_SUCCESS)
+    {
+        fetchUnit.stoppedOnAcquire = false;
+        return FetchUnitStepStatus::Error;
+    }
+
+    if (waitingOnAcquire)
+    {
+        fetchUnit.stoppedOnAcquire = true;
+        if (handleUnsatisfiedAcquireSwitch(fetchUnitIndex, channelId))
+        {
+            return FetchUnitStepStatus::Switched;
+        }
+        return FetchUnitStepStatus::Stalled;
+    }
+
+    fetchUnit.stoppedOnAcquire = m_channels[channelId].getSemaphoreAcquireWaitState().active;
+
+    if (!madeProgress)
+    {
+        // Channel had no GPFIFO work left. Try another runnable channel on this unit.
+        if (selectRunnableChannelOnFetchUnit(fetchUnitIndex))
+        {
+            if (fetchUnit.currentChannelId != channelId)
+            {
+                return FetchUnitStepStatus::Switched;
+            }
+        }
+        else
+        {
+            fetchUnit = {};
+        }
+        return FetchUnitStepStatus::Stalled;
+    }
+
+    if (schedulerEffect == MethodSchedulerEffect::YieldLeaveTsg)
+    {
+        m_tsgs[tsgId].remainingLogicalSteps = 0;
+        if (rotateToNextRunnableTsg(fetchUnitIndex))
+        {
+            return FetchUnitStepStatus::CompletedMethod;
+        }
+        fetchUnit = {};
+        return FetchUnitStepStatus::CompletedMethod;
+    }
+    else if (schedulerEffect == MethodSchedulerEffect::YieldWithinTsg)
+    {
+        if (m_tsgs[tsgId].remainingLogicalSteps > 0U)
+        {
+            --m_tsgs[tsgId].remainingLogicalSteps;
+        }
+        if (switchToNextPendingChannelInTsg(fetchUnitIndex, channelId))
+        {
+            return FetchUnitStepStatus::CompletedMethod;
+        }
+        // Only one runnable channel: reschedule the same channel without leaving the TSG.
+        return FetchUnitStepStatus::CompletedMethod;
+    }
+    else
+    {
+        if (m_tsgs[tsgId].remainingLogicalSteps > 0U)
+        {
+            --m_tsgs[tsgId].remainingLogicalSteps;
+        }
+        if (m_tsgs[tsgId].remainingLogicalSteps == 0U)
+        {
+            if (rotateToNextRunnableTsg(fetchUnitIndex))
+            {
+                return FetchUnitStepStatus::CompletedMethod;
+            }
+            fetchUnit = {};
+        }
+        return FetchUnitStepStatus::CompletedMethod;
+    }
+}
+
 GAMresult CmdProcessor::translate(std::uint32_t     channelId,
                                   std::uint64_t     virtAddr,
                                   gmmu::AccessType  accessType,
@@ -509,7 +813,8 @@ void CmdProcessor::reset()
         m_fetchUnits[fetchUnitIndex] = {};
     }
 
-    m_submitOrderCount = 0;
+    m_submitOrderCount    = 0;
+    m_tsgSubmitOrderCount = 0;
 }
 
 // =====================================================================================================================
@@ -828,11 +1133,176 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::processGpfifoEntry(std::uint32_t channelId, ChannelHostState* pState)
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
+                                              bool*                  pWaitingOnAcquire,
+                                              bool*                  pMadeProgress,
+                                              MethodSchedulerEffect* pSchedulerEffect)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(channelId < kMaxChannelCount);
+    GAM_ASSERT(pWaitingOnAcquire != nullptr);
+    GAM_ASSERT(pMadeProgress != nullptr);
+    GAM_ASSERT(pSchedulerEffect != nullptr);
+
+    *pWaitingOnAcquire = false;
+    *pMadeProgress     = false;
+    *pSchedulerEffect  = MethodSchedulerEffect::None;
+
+    Channel& channel = m_channels[channelId];
+    if (!channel.isBound())
+    {
+        return result;
+    }
+
+    if (channel.isFaulted())
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+        return result;
+    }
+
+    ChannelHostState state = {};
+    result                 = loadChannelHostState(channel, &state);
+    if (result != GAM_SUCCESS)
+    {
+        channel.setFaulted();
+        GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+        return result;
+    }
+
+    const std::uint32_t entryMask = gpfifoEntryMask(state.log2EntryCount);
+    if ((state.gpfifoGet > entryMask) || (state.gpfifoPut > entryMask))
+    {
+        channel.setFaulted();
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+        return result;
+    }
+
+    const std::uint64_t gpfifoBytes = static_cast<std::uint64_t>(1U << state.log2EntryCount) * kGpfifoEntrySize;
+    if ((state.gpfifoBase > kHostVirtualAddressMask) ||
+        (gpfifoBytes > ((kHostVirtualAddressMask + 1U) - state.gpfifoBase)))
+    {
+        channel.setFaulted();
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+        return result;
+    }
+
+    // Skip empty GPFIFO work and control NOP entries until one method runs or the ring is empty.
+    while (state.gpfifoGet != state.gpfifoPut)
+    {
+        bool waitingOnAcquire = false;
+        bool executedMethod   = false;
+        bool entryComplete    = false;
+
+        result = processGpfifoEntryOneStep(
+            channelId, &state, &waitingOnAcquire, &executedMethod, &entryComplete, pSchedulerEffect);
+        if (result != GAM_SUCCESS)
+        {
+            const GAMresult saveResult = saveChannelHostState(channel, state);
+            channel.setFaulted();
+            if (saveResult != GAM_SUCCESS)
+            {
+                result = saveResult;
+            }
+            GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+            return result;
+        }
+
+        if (waitingOnAcquire)
+        {
+            result = saveChannelHostState(channel, state);
+            if (result != GAM_SUCCESS)
+            {
+                channel.setFaulted();
+                GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+                return result;
+            }
+            *pWaitingOnAcquire = true;
+            return result;
+        }
+
+        if (entryComplete)
+        {
+            state.gpfifoGet               = (state.gpfifoGet + 1U) & entryMask;
+            PushbufferDecodeState pbState = channel.getPushbufferDecodeState();
+            pbState.segmentWordIndex      = 0;
+            channel.setPushbufferDecodeState(pbState);
+        }
+
+        if (executedMethod)
+        {
+            result = saveChannelHostState(channel, state);
+            if (result != GAM_SUCCESS)
+            {
+                channel.setFaulted();
+                GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+                return result;
+            }
+
+            if ((state.gpfifoGet == state.gpfifoPut) && (!channel.getPushbufferDecodeState().active) &&
+                (!channel.getSemaphoreAcquireWaitState().active))
+            {
+                channel.clearPending();
+            }
+
+            *pMadeProgress = true;
+            return result;
+        }
+
+        // Entry produced no method (control NOP or empty length). Advance and continue.
+        if (!entryComplete)
+        {
+            channel.setFaulted();
+            result                     = GAM_ERROR_INVALID_VALUE;
+            const GAMresult saveResult = saveChannelHostState(channel, state);
+            if (saveResult != GAM_SUCCESS)
+            {
+                result = saveResult;
+            }
+            GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+            return result;
+        }
+    }
+
+    result = saveChannelHostState(channel, state);
+    if (result != GAM_SUCCESS)
+    {
+        channel.setFaulted();
+        GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+        return result;
+    }
+
+    if (!channel.getSemaphoreAcquireWaitState().active)
+    {
+        channel.clearPending();
+    }
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::processGpfifoEntryOneStep(std::uint32_t          channelId,
+                                                  ChannelHostState*      pState,
+                                                  bool*                  pWaitingOnAcquire,
+                                                  bool*                  pExecutedMethod,
+                                                  bool*                  pEntryComplete,
+                                                  MethodSchedulerEffect* pSchedulerEffect)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pState != nullptr);
+    GAM_ASSERT(pWaitingOnAcquire != nullptr);
+    GAM_ASSERT(pExecutedMethod != nullptr);
+    GAM_ASSERT(pEntryComplete != nullptr);
+    GAM_ASSERT(pSchedulerEffect != nullptr);
+
+    *pWaitingOnAcquire = false;
+    *pExecutedMethod   = false;
+    *pEntryComplete    = false;
 
     const std::uint64_t entryVirtAddr =
         pState->gpfifoBase + (static_cast<std::uint64_t>(pState->gpfifoGet) * kGpfifoEntrySize);
@@ -859,6 +1329,7 @@ GAMresult CmdProcessor::processGpfifoEntry(std::uint32_t channelId, ChannelHostS
             GAM_LOG_ERROR("failed to process GPFIFO entry, result=%d", result);
             return result;
         }
+        *pEntryComplete = true;
         return result;
     }
 
@@ -873,29 +1344,60 @@ GAMresult CmdProcessor::processGpfifoEntry(std::uint32_t channelId, ChannelHostS
         return result;
     }
 
-    result = processPushbufferSegment(channelId, pState, pbVirtAddr, length);
+    bool segmentComplete = false;
+    result               = processPushbufferSegmentOneStep(
+        channelId, pState, pbVirtAddr, length, pWaitingOnAcquire, pExecutedMethod, &segmentComplete, pSchedulerEffect);
     if (result != GAM_SUCCESS)
     {
         return result;
     }
 
+    if (*pWaitingOnAcquire)
+    {
+        return result;
+    }
+
+    if (segmentComplete)
+    {
+        *pEntryComplete = true;
+    }
     return result;
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
-                                                 ChannelHostState* pState,
-                                                 std::uint64_t     pbVirtAddr,
-                                                 std::uint32_t     lengthDwords)
+GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          channelId,
+                                                        ChannelHostState*      pState,
+                                                        std::uint64_t          pbVirtAddr,
+                                                        std::uint32_t          lengthDwords,
+                                                        bool*                  pWaitingOnAcquire,
+                                                        bool*                  pExecutedMethod,
+                                                        bool*                  pSegmentComplete,
+                                                        MethodSchedulerEffect* pSchedulerEffect)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pState != nullptr);
+    GAM_ASSERT(pWaitingOnAcquire != nullptr);
+    GAM_ASSERT(pExecutedMethod != nullptr);
+    GAM_ASSERT(pSegmentComplete != nullptr);
+    GAM_ASSERT(pSchedulerEffect != nullptr);
+
+    *pWaitingOnAcquire = false;
+    *pExecutedMethod   = false;
+    *pSegmentComplete  = false;
 
     Channel&              channel = m_channels[channelId];
     PushbufferDecodeState pbState = channel.getPushbufferDecodeState();
 
-    for (std::uint32_t index = 0; index < lengthDwords; ++index)
+    if (pbState.segmentWordIndex > lengthDwords)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to process push-buffer segment, result=%d", result);
+        channel.setPushbufferDecodeState(pbState);
+        return result;
+    }
+
+    for (std::uint32_t index = pbState.segmentWordIndex; index < lengthDwords; ++index)
     {
         const std::uint64_t wordVirtAddr = pbVirtAddr + (static_cast<std::uint64_t>(index) * kPushbufferWordSize);
         std::uint32_t       word         = 0;
@@ -910,6 +1412,7 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
         {
             if (word == GAM_PUSHBUFFER_NOP)
             {
+                pbState.segmentWordIndex = index + 1U;
                 continue;
             }
 
@@ -919,20 +1422,38 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
 
             if (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_END_SEGMENT)
             {
-                break;
+                pbState.segmentWordIndex = lengthDwords;
+                channel.setPushbufferDecodeState(pbState);
+                *pSegmentComplete = true;
+                return result;
             }
             else if (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_IMMEDIATE)
             {
-                const std::uint32_t data       = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
-                const std::uint32_t subchannel = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, word);
+                const std::uint32_t data             = GAM_FIELD_GET(GAM_PUSHBUFFER_IMMEDIATE_DATA, word);
+                const std::uint32_t subchannel       = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, word);
+                bool                waitingOnAcquire = false;
 
-                result = executeMethod(channelId, pState, address << 2, data, subchannel);
+                result = executeMethod(
+                    channelId, pState, address << 2, data, subchannel, &waitingOnAcquire, pSchedulerEffect);
                 if (result != GAM_SUCCESS)
                 {
                     channel.setPushbufferDecodeState(pbState);
                     return result;
                 }
-                continue;
+                if (waitingOnAcquire)
+                {
+                    // Immediate methods are not used for semaphore execute; treat as invalid if it happens.
+                    result = GAM_ERROR_INVALID_VALUE;
+                    GAM_LOG_ERROR("failed to process push-buffer segment, result=%d", result);
+                    channel.setPushbufferDecodeState(pbState);
+                    return result;
+                }
+
+                pbState.segmentWordIndex = index + 1U;
+                channel.setPushbufferDecodeState(pbState);
+                *pExecutedMethod  = true;
+                *pSegmentComplete = (pbState.segmentWordIndex >= lengthDwords);
+                return result;
             }
             else if ((secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING) ||
                      (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING) ||
@@ -947,6 +1468,7 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
                     return result;
                 }
 
+                pbState.segmentWordIndex = index + 1U;
                 if (count == 0U)
                 {
                     continue;
@@ -968,10 +1490,26 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
             }
         }
 
-        result = executeMethod(channelId, pState, pbState.methodDwordAddr << 2, word, pbState.subchannel);
+        bool waitingOnAcquire = false;
+        result                = executeMethod(channelId,
+                               pState,
+                               pbState.methodDwordAddr << 2,
+                               word,
+                               pbState.subchannel,
+                               &waitingOnAcquire,
+                               pSchedulerEffect);
         if (result != GAM_SUCCESS)
         {
             channel.setPushbufferDecodeState(pbState);
+            return result;
+        }
+
+        if (waitingOnAcquire)
+        {
+            // Stay on this data word so the acquire can be retried.
+            pbState.segmentWordIndex = index;
+            channel.setPushbufferDecodeState(pbState);
+            *pWaitingOnAcquire = true;
             return result;
         }
 
@@ -982,14 +1520,9 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
         }
         else if (pbState.secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_INCREMENT_ONCE)
         {
-            // The second and later methods reuse the first address plus one.
             pbState.methodDwordAddr = (pbState.methodDwordAddr + 1U) & 0xFFFU;
-            // Freeze at that address for any further words by not incrementing again: after the first bump, keep it.
-            // remainingCount after first data word is originalCount-1; only bump once.
             if (pbState.remainingCount > 0U)
             {
-                // Subsequent words must not increment again. Encode this by switching to NON_INCREMENTING semantics
-                // while keeping the bumped address.
                 pbState.secondaryOp = GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING;
             }
         }
@@ -998,23 +1531,38 @@ GAMresult CmdProcessor::processPushbufferSegment(std::uint32_t     channelId,
         {
             pbState.active = false;
         }
+
+        pbState.segmentWordIndex = index + 1U;
+        channel.setPushbufferDecodeState(pbState);
+        *pExecutedMethod  = true;
+        *pSegmentComplete = (pbState.segmentWordIndex >= lengthDwords) && (!pbState.active);
+        return result;
     }
 
+    pbState.segmentWordIndex = lengthDwords;
     channel.setPushbufferDecodeState(pbState);
+    *pSegmentComplete = !pbState.active;
     return result;
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
-                                      ChannelHostState* pState,
-                                      std::uint32_t     methodByteAddr,
-                                      std::uint32_t     data,
-                                      std::uint32_t     subchannel)
+GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
+                                      ChannelHostState*      pState,
+                                      std::uint32_t          methodByteAddr,
+                                      std::uint32_t          data,
+                                      std::uint32_t          subchannel,
+                                      bool*                  pWaitingOnAcquire,
+                                      MethodSchedulerEffect* pSchedulerEffect)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pState != nullptr);
     GAM_ASSERT(m_pCopyEngine != nullptr);
+    GAM_ASSERT(pWaitingOnAcquire != nullptr);
+    GAM_ASSERT(pSchedulerEffect != nullptr);
+
+    *pWaitingOnAcquire = false;
+    *pSchedulerEffect  = MethodSchedulerEffect::None;
 
     if (methodByteAddr == GAM_HOST_METHOD_SET_OBJECT)
     {
@@ -1092,7 +1640,30 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
             (pState->semaphorePayload & 0xFFFFFFFFULL) | (static_cast<std::uint64_t>(data) << 32);
         return result;
     case GAM_HOST_METHOD_SEMA_EXECUTE:
-        return executeSemaphoreRelease(channelId, pState, data);
+        return executeSemaphore(channelId, pState, data, pWaitingOnAcquire);
+    case GAM_HOST_METHOD_YIELD: {
+        const std::uint32_t yieldOp = GAM_FIELD_GET(GAM_HOST_YIELD_OP, data);
+        if (yieldOp == GAM_HOST_YIELD_OP_NOP)
+        {
+            return result;
+        }
+        else if (yieldOp == GAM_HOST_YIELD_OP_TSG)
+        {
+            *pSchedulerEffect = MethodSchedulerEffect::YieldWithinTsg;
+            return result;
+        }
+        else if (yieldOp == GAM_HOST_YIELD_OP_RUNLIST_TIMESLICE)
+        {
+            *pSchedulerEffect = MethodSchedulerEffect::YieldLeaveTsg;
+            return result;
+        }
+        else
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute yield, result=%d", result);
+            return result;
+        }
+    }
     default:
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute method, result=%d", result);
@@ -1101,67 +1672,151 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data)
+bool CmdProcessor::semaphoreAcquireSatisfied(std::uint32_t operation,
+                                             std::uint32_t payloadSize,
+                                             std::uint64_t memoryValue,
+                                             std::uint64_t payload) const
+{
+    GAM_ASSERT(payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
+
+    const std::uint32_t memoryValue32 = static_cast<std::uint32_t>(memoryValue);
+    const std::uint32_t payload32     = static_cast<std::uint32_t>(payload);
+
+    if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
+    {
+        return memoryValue32 == payload32;
+    }
+    else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRC_GEQ)
+    {
+        return static_cast<std::int32_t>(memoryValue32 - payload32) >= 0;
+    }
+    else
+    {
+        return false;
+    }
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
+                                         ChannelHostState* pState,
+                                         std::uint32_t     data,
+                                         bool*             pWaitingOnAcquire)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pState != nullptr);
+    GAM_ASSERT(pWaitingOnAcquire != nullptr);
+
+    *pWaitingOnAcquire = false;
 
     const std::uint32_t operation   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_OPERATION, data);
     const std::uint32_t payloadSize = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, data);
     const std::uint32_t timestamp   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP, data);
+    const std::uint32_t switchTsg   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_ACQUIRE_SWITCH_TSG, data);
 
-    if ((operation != GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE) ||
-        (timestamp != GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DISABLED))
+    if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE)
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
-        return result;
+        if (timestamp != GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DISABLED)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+            return result;
+        }
+
+        if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
+        {
+            if ((pState->semaphoreVirtAddr & 0x3ULL) != 0U)
+            {
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+                return result;
+            }
+
+            const std::uint32_t payloadLo = static_cast<std::uint32_t>(pState->semaphorePayload);
+            result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payloadLo, sizeof(payloadLo));
+            if (result != GAM_SUCCESS)
+            {
+                return result;
+            }
+            return result;
+        }
+        else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
+        {
+            if ((pState->semaphoreVirtAddr & 0x7ULL) != 0U)
+            {
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+                return result;
+            }
+
+            const std::uint64_t payload = pState->semaphorePayload;
+            result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payload, sizeof(payload));
+            if (result != GAM_SUCCESS)
+            {
+                return result;
+            }
+            return result;
+        }
+        else
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+            return result;
+        }
     }
-
-    if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
+    else if ((operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE) ||
+             (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRC_GEQ))
     {
+        // Acquires accept only the 32-bit payload size listed for this Host class.
+        if (payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
+            return result;
+        }
+
         if ((pState->semaphoreVirtAddr & 0x3ULL) != 0U)
         {
             result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+            GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        const std::uint32_t payloadLo = static_cast<std::uint32_t>(pState->semaphorePayload);
-        result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payloadLo, sizeof(payloadLo));
+        std::uint32_t memoryValue32 = 0;
+        result                      = readChannelWord(channelId, pState->semaphoreVirtAddr, &memoryValue32);
         if (result != GAM_SUCCESS)
         {
-            return result;
-        }
-        return result;
-    }
-    else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
-    {
-        if ((pState->semaphoreVirtAddr & 0x7ULL) != 0U)
-        {
-            result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+            GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        const std::uint64_t payload = pState->semaphorePayload;
-        result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payload, sizeof(payload));
-        if (result != GAM_SUCCESS)
+        const std::uint64_t memoryValue = static_cast<std::uint64_t>(memoryValue32);
+        const std::uint64_t payload     = pState->semaphorePayload & 0xFFFFFFFFULL;
+        if (!semaphoreAcquireSatisfied(operation, payloadSize, memoryValue, payload))
         {
+            SemaphoreAcquireWaitState wait = {};
+            wait.active                    = true;
+            wait.operation                 = operation;
+            wait.acquireSwitchTsg          = (switchTsg == GAM_HOST_SEMA_EXECUTE_ACQUIRE_SWITCH_TSG_ENABLED);
+            wait.virtAddr                  = pState->semaphoreVirtAddr;
+            wait.payload                   = payload;
+            wait.payloadSize               = payloadSize;
+            m_channels[channelId].setSemaphoreAcquireWaitState(wait);
+            *pWaitingOnAcquire = true;
             return result;
         }
+
+        m_channels[channelId].clearSemaphoreAcquireWaitState();
         return result;
     }
     else
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
+        GAM_LOG_ERROR("failed to execute semaphore, result=%d", result);
         return result;
     }
 }
 
-// =====================================================================================================================
 GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::uint32_t data)
 {
     GAMresult result = GAM_SUCCESS;

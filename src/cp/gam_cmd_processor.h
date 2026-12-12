@@ -11,15 +11,15 @@
  * channel ID. A runlist submit reads the runlist from device memory or system memory and replaces the set of bound
  * channels with the channels it lists; each listed channel is bound to the instance block and USERD named by its
  * runlist entry, and records that entry's TSG ID and run-queue selector. Each listed TSG stores its timeslice scale,
- * timeslice timeout, and ordered member channel IDs. The command processor also holds a table of fetch units; a
- * successful submit clears them to idle. After a successful bind, already-pending channels are serviced in runlist
- * order. A doorbell write marks one channel as pending and, when the channel is bound, fetches GPFIFO entries and
- * decodes push-buffer methods in the same call. Host methods implemented here are SET_OBJECT (checks the copy-engine
- * class), NOP, WFI, semaphore address and payload, semaphore release, and memory-operation words A through D (TLB
- * invalidate, targeted TLB invalidate, and memory barrier). A memory barrier is accepted as a no-op because command
- * execution is synchronous: every earlier memory access has completed when the method runs. Engine methods on
- * subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor does not schedule timeslices or
- * expose a public handle.
+ * timeslice timeout, ordered member channel IDs, and a remaining logical-step budget. The command processor also holds
+ * a table of fetch units. A successful submit clears the fetch units to idle and reloads every listed TSG budget. After
+ * a successful bind, or after a doorbell write marks a channel pending, `serviceFetchUnits` advances each fetch unit by
+ * logical steps until every unit has no progress or an explicit step cap is reached. One logical step is one Host or
+ * engine method. An unsatisfied Host semaphore acquire leaves the channel on that method, keeps it pending, and first
+ * switches to the next pending channel in the same TSG and run queue. Host methods implemented here include SET_OBJECT
+ * (checks the copy-engine class), NOP, WFI, YIELD, semaphore address and payload, semaphore acquire and release, and
+ * memory-operation words A through D. Engine methods on subchannels 0 through 4 are forwarded to the GPU copy engine.
+ * The command processor does not expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -53,6 +53,12 @@ inline constexpr std::uint32_t kMaxRunlistEntryCount = kMaxChannelCount + kMaxTs
 // Number of fetch units that serve one runlist. Not a public ABI constant.
 inline constexpr std::uint32_t kFetchUnitCount = 2;
 
+// Minimum logical-step budget when a TSG timeslice timeout shifted by its scale is zero.
+inline constexpr std::uint32_t kMinLogicalStepsPerTimeslice = 1;
+
+// Upper bound on logical-step attempts inside one serviceFetchUnits call.
+inline constexpr std::uint32_t kMaxServiceLogicalSteps = 1U << 20;
+
 /** One TSG slot filled by the last successful runlist submit. */
 struct TsgEntry
 {
@@ -65,6 +71,9 @@ struct TsgEntry
     // Timeslice timeout from the TSG header. Meaningful when onRunlist is true.
     std::uint32_t timesliceTimeout;
 
+    // Remaining logical steps in the current timeslice window. Meaningful when onRunlist is true.
+    std::uint32_t remainingLogicalSteps;
+
     // Channel IDs that follow this TSG header, in runlist order. Meaningful when onRunlist is true.
     std::uint32_t memberChannelIds[kMaxChannelCount];
 
@@ -75,17 +84,23 @@ struct TsgEntry
 /** One fetch unit that can serve channels whose run-queue selector matches its index. */
 struct FetchUnit
 {
-    // True when this fetch unit has a current channel. Always false until logical-step scheduling uses the table.
+    // True when this fetch unit has a current channel.
     bool hasCurrentChannel;
 
-    // Current TSG ID when hasCurrentChannel is true. Unused while the table is idle-only.
+    // Current TSG ID when hasCurrentChannel is true.
     std::uint32_t currentTsgId;
 
-    // Current channel ID when hasCurrentChannel is true. Unused while the table is idle-only.
+    // Current channel ID when hasCurrentChannel is true.
     std::uint32_t currentChannelId;
 
-    // True when execution stopped on an unsatisfied Host semaphore acquire. Always false while idle-only.
+    // True when execution stopped on an unsatisfied Host semaphore acquire on the current channel.
     bool stoppedOnAcquire;
+
+    // Rotate index into the TSG submit order for this fetch unit.
+    std::uint32_t tsgRotateIndex;
+
+    // Rotate index into the current TSG member list for this fetch unit.
+    std::uint32_t memberRotateIndex;
 };
 
 class CmdProcessor
@@ -109,19 +124,15 @@ public:
 
     // Read entryCount runlist entries from the 4 KiB aligned address runlistPhysAddr in runlistAperture, check them,
     // and replace the set of bound channels with the channels they list. On failure no channel, TSG, or fetch-unit
-    // state changes. Records the listed channel order for a later servicePendingInSubmitOrder call.
+    // state changes. Records the listed channel and TSG order, reloads each listed TSG logical-step budget, and clears
+    // every fetch unit to idle.
     GAMresult submitRunlist(memory::Aperture runlistAperture, std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
 
-    // Service every pending channel listed by the last successful submitRunlist, in that runlist order.
-    GAMresult servicePendingInSubmitOrder();
+    // Advance every fetch unit by logical steps until each unit has no progress or kMaxServiceLogicalSteps is reached.
+    GAMresult serviceFetchUnits();
 
     // Mark the channel channelId, in the range 0 .. kMaxChannelCount-1, as pending.
     void notifyChannelPending(std::uint32_t channelId);
-
-    // Fetch and execute GPFIFO work for channelId. An unbound channel stays pending and returns success. A faulted
-    // channel returns GAM_ERROR_ILLEGAL_STATE. On a GPFIFO or push-buffer error the channel is faulted and the error is
-    // returned.
-    GAMresult serviceChannel(std::uint32_t channelId);
 
     // Return the channel channelId in the range 0 .. kMaxChannelCount-1.
     const Channel* getChannel(std::uint32_t channelId) const;
@@ -134,6 +145,9 @@ public:
 
     // Return the timeslice timeout of tsgId when it is on the saved runlist.
     std::uint32_t getTsgTimesliceTimeout(std::uint32_t tsgId) const;
+
+    // Return the remaining logical-step budget of tsgId when it is on the saved runlist.
+    std::uint32_t getTsgRemainingLogicalSteps(std::uint32_t tsgId) const;
 
     // Return the number of member channels of tsgId when it is on the saved runlist.
     std::uint32_t getTsgMemberCount(std::uint32_t tsgId) const;
@@ -176,11 +190,11 @@ private:
         // Index one past the last GPFIFO entry that software submitted, read from USERD.
         std::uint32_t gpfifoPut;
 
-        // Virtual address that the next semaphore release writes, kept in the instance block between services.
+        // Virtual address that the next semaphore release or acquire uses, kept in the instance block between services.
         std::uint64_t semaphoreVirtAddr;
 
-        // Payload that the next semaphore release writes, kept in the instance block; a 32-bit release uses the low
-        // word.
+        // Payload that the next semaphore release writes or acquire compares, kept in the instance block; a 32-bit
+        // release uses the low word.
         std::uint64_t semaphorePayload;
 
         // Latched MEM_OP_A data word, kept in the instance block between services.
@@ -191,6 +205,23 @@ private:
 
         // Latched MEM_OP_C data word, kept in the instance block between services.
         std::uint32_t memoryOperationC;
+    };
+
+    // Side effect of one completed Host method that the fetch-unit scheduler must apply after the method finishes.
+    enum class MethodSchedulerEffect : std::uint32_t
+    {
+        None = 0,
+        YieldWithinTsg,
+        YieldLeaveTsg,
+    };
+
+    // Result of one fetch-unit scheduling attempt inside serviceFetchUnits.
+    enum class FetchUnitStepStatus : std::uint32_t
+    {
+        CompletedMethod = 0,
+        Switched,
+        Stalled,
+        Error,
     };
 
     // Construct a command processor bound to pGmmu, pPhysicalMemory, and pCopyEngine, with every channel unbound and
@@ -212,25 +243,80 @@ private:
     // Save GPFIFO, semaphore, and memory-operation state of channel back to the instance block and USERD.
     GAMresult saveChannelHostState(const Channel& channel, const ChannelHostState& state);
 
-    // Process one GPFIFO entry at gpfifoGet for channelId, updating *pState and the channel's push-buffer decode state.
-    GAMresult processGpfifoEntry(std::uint32_t channelId, ChannelHostState* pState);
+    // Reload the logical-step budget of tsgId from its timeslice fields.
+    void reloadTsgLogicalStepBudget(std::uint32_t tsgId);
 
-    // Decode and execute the push-buffer segment at pbVirtAddr with lengthDwords words for channelId, updating *pState.
-    GAMresult processPushbufferSegment(std::uint32_t     channelId,
-                                       ChannelHostState* pState,
-                                       std::uint64_t     pbVirtAddr,
-                                       std::uint32_t     lengthDwords);
+    // Return true when channelId can be served by fetchUnitIndex.
+    bool isChannelRunnableOnFetchUnit(std::uint32_t channelId, std::uint32_t fetchUnitIndex) const;
+
+    // Return true when tsgId has at least one runnable member for fetchUnitIndex.
+    bool isTsgRunnableOnFetchUnit(std::uint32_t tsgId, std::uint32_t fetchUnitIndex) const;
+
+    // Select a current channel for fetchUnitIndex when it has none, or after a switch. Return true when a channel was
+    // selected.
+    bool selectRunnableChannelOnFetchUnit(std::uint32_t fetchUnitIndex);
+
+    // Switch fetchUnitIndex to the next pending channel in the same TSG and run queue after currentChannelId. Return
+    // true when the current channel changed.
+    bool switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex, std::uint32_t currentChannelId);
+
+    // Leave the current TSG on fetchUnitIndex and select the next runnable TSG. Return true when a new channel was
+    // selected.
+    bool rotateToNextRunnableTsg(std::uint32_t fetchUnitIndex);
+
+    // After an unsatisfied acquire on channelId, switch within the TSG or leave the TSG when every waiting pending
+    // channel allows it. Return true when the fetch unit current channel changed.
+    bool handleUnsatisfiedAcquireSwitch(std::uint32_t fetchUnitIndex, std::uint32_t channelId);
+
+    // Attempt one scheduling action on fetchUnitIndex and write any fault result to *pResult.
+    FetchUnitStepStatus stepFetchUnit(std::uint32_t fetchUnitIndex, GAMresult* pResult);
+
+    // Execute at most one Host or engine method for channelId. On an unsatisfied acquire set *pWaitingOnAcquire.
+    // On a completed YIELD set *pSchedulerEffect.
+    GAMresult executeOneLogicalStep(std::uint32_t          channelId,
+                                    bool*                  pWaitingOnAcquire,
+                                    bool*                  pMadeProgress,
+                                    MethodSchedulerEffect* pSchedulerEffect);
+
+    // Process words of the GPFIFO entry at gpfifoGet until one method runs, the entry ends, or an acquire waits.
+    GAMresult processGpfifoEntryOneStep(std::uint32_t          channelId,
+                                        ChannelHostState*      pState,
+                                        bool*                  pWaitingOnAcquire,
+                                        bool*                  pExecutedMethod,
+                                        bool*                  pEntryComplete,
+                                        MethodSchedulerEffect* pSchedulerEffect);
+
+    // Decode push-buffer words starting at the saved segment word index until one method runs or an acquire waits.
+    GAMresult processPushbufferSegmentOneStep(std::uint32_t          channelId,
+                                              ChannelHostState*      pState,
+                                              std::uint64_t          pbVirtAddr,
+                                              std::uint32_t          lengthDwords,
+                                              bool*                  pWaitingOnAcquire,
+                                              bool*                  pExecutedMethod,
+                                              bool*                  pSegmentComplete,
+                                              MethodSchedulerEffect* pSchedulerEffect);
 
     // Execute one host or engine method at byte address methodByteAddr with data for channelId, *pState, and
     // subchannel.
-    GAMresult executeMethod(std::uint32_t     channelId,
-                            ChannelHostState* pState,
-                            std::uint32_t     methodByteAddr,
-                            std::uint32_t     data,
-                            std::uint32_t     subchannel);
+    GAMresult executeMethod(std::uint32_t          channelId,
+                            ChannelHostState*      pState,
+                            std::uint32_t          methodByteAddr,
+                            std::uint32_t          data,
+                            std::uint32_t          subchannel,
+                            bool*                  pWaitingOnAcquire,
+                            MethodSchedulerEffect* pSchedulerEffect);
 
-    // Execute a semaphore release for channelId using *pState and the SEMA_EXECUTE data word.
-    GAMresult executeSemaphoreRelease(std::uint32_t channelId, ChannelHostState* pState, std::uint32_t data);
+    // Execute a semaphore acquire or release for channelId using *pState and the SEMA_EXECUTE data word.
+    GAMresult executeSemaphore(std::uint32_t     channelId,
+                               ChannelHostState* pState,
+                               std::uint32_t     data,
+                               bool*             pWaitingOnAcquire);
+
+    // Return true when the semaphore memory value satisfies operation for the given payload and payloadSize.
+    bool semaphoreAcquireSatisfied(std::uint32_t operation,
+                                   std::uint32_t payloadSize,
+                                   std::uint64_t memoryValue,
+                                   std::uint64_t payload) const;
 
     // Decode the MEM_OP_D data word and dispatch a supported memory operation for *pState.
     GAMresult executeMemoryOperation(ChannelHostState* pState, std::uint32_t data);
@@ -269,6 +355,12 @@ private:
 
     // Number of valid entries in m_submitOrder.
     std::uint32_t m_submitOrderCount;
+
+    // TSG IDs from the last successful runlist bind, in runlist appearance order.
+    std::uint32_t m_tsgSubmitOrder[kMaxTsgCount];
+
+    // Number of valid entries in m_tsgSubmitOrder.
+    std::uint32_t m_tsgSubmitOrderCount;
 };
 
 } // namespace cp
