@@ -222,7 +222,6 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
             instBlockApertures[id]               = instAperture;
             instBlockPhysAddrs[id]               = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
             userdApertures[id]                   = userdAperture;
-
             userdPhysAddrs[id]           = (userdPtrHi << 32) | (userdPtrLo << GAM_RUNLIST_ENTRY_USERD_PTR_SHIFT);
             channelTsgIds[id]            = currentTsgId;
             channelRunqueueSelectors[id] = runqueueSelector;
