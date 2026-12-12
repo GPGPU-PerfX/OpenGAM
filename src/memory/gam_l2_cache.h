@@ -170,11 +170,11 @@ private:
 
     // Append the sector indices that a miss at sectorIndex must fill for the current fetch granularity into
     // *pSectorIndices, without duplicates against the values already present.
-    void collectFillSectors(int sectorIndex, std::vector<int>* pSectorIndices) const;
+    void appendFetchSectors(int sectorIndex, std::vector<int>* pSectorIndices) const;
 
     // Ensure every sector needed for [physAddr, physAddr + size) is valid, filling misses by the current granularity.
     // Writes the line pointer to *ppLine.
-    GAMresult ensureSectorsValid(Aperture aperture, std::uint64_t physAddr, std::size_t size, Line** ppLine);
+    GAMresult prepareLineSectors(Aperture aperture, std::uint64_t physAddr, std::size_t size, Line** ppLine);
 
     // Fill one missing sector of *pLine at sectorIndex from backing. Already-valid sectors are left unchanged.
     GAMresult fillSector(Line* pLine, std::uint64_t lineBase, int sectorIndex);

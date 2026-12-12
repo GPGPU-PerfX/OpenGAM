@@ -120,7 +120,7 @@ std::uint64_t L2Cache::getSectorOffset(int sectorIndex)
 }
 
 // =====================================================================================================================
-void L2Cache::collectFillSectors(int sectorIndex, std::vector<int>* pSectorIndices) const
+void L2Cache::appendFetchSectors(int sectorIndex, std::vector<int>* pSectorIndices) const
 {
     GAM_ASSERT(pSectorIndices != nullptr);
     GAM_ASSERT((sectorIndex >= 0) && (sectorIndex < kSectorsPerLine));
@@ -216,7 +216,7 @@ GAMresult L2Cache::writebackSector(Line* pLine, std::uint64_t lineBase, int sect
 }
 
 // =====================================================================================================================
-GAMresult L2Cache::ensureSectorsValid(Aperture aperture, std::uint64_t physAddr, std::size_t size, Line** ppLine)
+GAMresult L2Cache::prepareLineSectors(Aperture aperture, std::uint64_t physAddr, std::size_t size, Line** ppLine)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -257,7 +257,7 @@ GAMresult L2Cache::ensureSectorsValid(Aperture aperture, std::uint64_t physAddr,
 
         if ((pLine->validMask & sectorBit) == 0U)
         {
-            collectFillSectors(sectorIndex, &fillSectors);
+            appendFetchSectors(sectorIndex, &fillSectors);
         }
 
         cursor = (sectorEnd < rangeEnd) ? sectorEnd : rangeEnd;
@@ -304,7 +304,7 @@ GAMresult L2Cache::read(Aperture aperture, std::uint64_t physAddr, void* pDst, s
             (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
 
         Line* pLine = nullptr;
-        result      = ensureSectorsValid(aperture, addr, chunkSize, &pLine);
+        result      = prepareLineSectors(aperture, addr, chunkSize, &pLine);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to read l2, result=%d", result);
@@ -349,7 +349,7 @@ GAMresult L2Cache::write(Aperture aperture, std::uint64_t physAddr, const void* 
             (static_cast<std::uint64_t>(remaining) < room) ? remaining : static_cast<std::size_t>(room);
 
         Line* pLine = nullptr;
-        result      = ensureSectorsValid(aperture, addr, chunkSize, &pLine);
+        result      = prepareLineSectors(aperture, addr, chunkSize, &pLine);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to write l2, result=%d", result);
