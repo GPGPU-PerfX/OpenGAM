@@ -75,18 +75,47 @@ protected:
                   GAM_SUCCESS);
     }
 
-    void writeTsg(std::uint32_t index, std::uint32_t tsgId, std::uint32_t tsgLength)
+    void writeTsg(std::uint32_t index,
+                  std::uint32_t tsgId,
+                  std::uint32_t tsgLength,
+                  std::uint32_t timesliceScale   = 0,
+                  std::uint32_t timesliceTimeout = 0)
     {
         std::uint32_t words[kTestRunlistEntryWordCount] = {};
-        GamTestRunlist::makeTsgEntry(tsgId, tsgLength, words);
+        GamTestRunlist::makeTsgEntry(tsgId, tsgLength, words, timesliceScale, timesliceTimeout);
         writeEntry(index, words);
     }
 
-    void writeChannel(std::uint32_t index, std::uint32_t channelId, std::uint64_t instBlockPhysAddr)
+    void writeChannel(std::uint32_t index,
+                      std::uint32_t channelId,
+                      std::uint64_t instBlockPhysAddr,
+                      std::uint32_t runqueueSelector = 0)
     {
         std::uint32_t words[kTestRunlistEntryWordCount] = {};
-        GamTestRunlist::makeChannelEntry(channelId, instBlockPhysAddr, 0, words);
+        GamTestRunlist::makeChannelEntry(channelId, instBlockPhysAddr, 0, words, runqueueSelector);
         writeEntry(index, words);
+    }
+
+    void expectFetchUnitsIdle()
+    {
+        ASSERT_EQ(m_pCmdProcessor->getFetchUnitCount(), gam::cp::kFetchUnitCount);
+        for (std::uint32_t index = 0; index < gam::cp::kFetchUnitCount; ++index)
+        {
+            const gam::cp::FetchUnit* pFetchUnit = m_pCmdProcessor->getFetchUnit(index);
+            ASSERT_NE(pFetchUnit, nullptr) << "fetchUnit=" << index;
+            EXPECT_FALSE(pFetchUnit->hasCurrentChannel) << "fetchUnit=" << index;
+            EXPECT_FALSE(pFetchUnit->stoppedOnAcquire) << "fetchUnit=" << index;
+            EXPECT_EQ(pFetchUnit->currentTsgId, 0U) << "fetchUnit=" << index;
+            EXPECT_EQ(pFetchUnit->currentChannelId, 0U) << "fetchUnit=" << index;
+        }
+    }
+
+    void expectNoTsgListed()
+    {
+        for (std::uint32_t tsgId = 0; tsgId < gam::cp::kMaxTsgCount; ++tsgId)
+        {
+            EXPECT_FALSE(m_pCmdProcessor->isTsgListed(tsgId)) << "tsg=" << tsgId;
+        }
     }
 
     void writeInstanceBlock(std::uint64_t instBlockPhysAddr, std::uint64_t pageDirectoryBase)
@@ -169,6 +198,8 @@ TEST_F(GamCmdProcessorTest, CreateStartsWithEveryChannelUnboundAndNotPending)
         expectUnbound(channelId);
         EXPECT_FALSE(m_pCmdProcessor->getChannel(channelId)->isPending()) << "channel=" << channelId;
     }
+    expectNoTsgListed();
+    expectFetchUnitsIdle();
 }
 
 TEST_F(GamCmdProcessorTest, SubmitBindsEveryChannelOfEveryTsg)
@@ -212,26 +243,34 @@ TEST_F(GamCmdProcessorTest, SubmitReplacesThePreviousRunlist)
 TEST_F(GamCmdProcessorTest, EmptyRunlistUnbindsEveryChannelWithoutReadingMemory)
 {
     const std::uint64_t inst = allocatePage();
-    writeTsg(0, 0, 1);
-    writeChannel(1, 5, inst);
+    writeTsg(0, 0, 1, 3, 5);
+    writeChannel(1, 5, inst, 1);
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(5, inst);
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
 
     // An empty runlist reads no entry, so its base does not have to lie in device memory.
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(
                   gam::memory::Aperture::DeviceMemory, m_pPhysicalMemory->getDeviceMemorySize(), 0),
               GAM_SUCCESS);
     expectUnbound(5);
+    expectNoTsgListed();
+    expectFetchUnitsIdle();
 }
 
 TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
 {
     const std::uint64_t inst      = allocatePage();
     const std::uint64_t otherInst = allocatePage();
-    writeTsg(0, 0, 1);
-    writeChannel(1, 9, inst);
+    writeTsg(0, 0, 1, 4, 9);
+    writeChannel(1, 9, inst, 1);
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(9, inst);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getTsgId(), 0U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getRunqueueSelector(), 1U);
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(0), 4U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(0), 9U);
 
     const auto expectRejected = [&](const char* pName, std::uint32_t entryCount) {
         EXPECT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, entryCount),
@@ -239,6 +278,14 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
             << pName;
         expectBound(9, inst);
         expectUnbound(10);
+        EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getTsgId(), 0U) << pName;
+        EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getRunqueueSelector(), 1U) << pName;
+        EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0)) << pName;
+        EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(0), 4U) << pName;
+        EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(0), 9U) << pName;
+        EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(0), 1U) << pName;
+        EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(0, 0), 9U) << pName;
+        expectFetchUnitsIdle();
     };
 
     // A channel entry outside a TSG.
@@ -310,7 +357,7 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
     expectBound(9, inst);
 }
 
-TEST_F(GamCmdProcessorTest, IgnoredEntryFieldsDoNotAffectBinding)
+TEST_F(GamCmdProcessorTest, TimesliceAndRunqueueFieldsAreSavedOnSubmit)
 {
     const std::uint64_t inst                             = allocatePage();
     std::uint32_t       tsg[kTestRunlistEntryWordCount]  = {};
@@ -328,6 +375,107 @@ TEST_F(GamCmdProcessorTest, IgnoredEntryFieldsDoNotAffectBinding)
 
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(6, inst);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(6)->getTsgId(), 2U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(6)->getRunqueueSelector(), 1U);
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(2));
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(2), 0xFU);
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(2), 0xFFU);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(2), 1U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(2, 0), 6U);
+    expectFetchUnitsIdle();
+}
+
+TEST_F(GamCmdProcessorTest, SubmitStoresTsgMembershipTimesliceAndRunqueue)
+{
+    const std::uint64_t instA = allocatePage();
+    const std::uint64_t instB = allocatePage();
+    const std::uint64_t instC = allocatePage();
+    writeTsg(0, 7, 2, 2, 10);
+    writeChannel(1, 3, instA, 0);
+    writeChannel(2, 31, instB, 1);
+    writeTsg(3, 0, 1, 0, 0);
+    writeChannel(4, 0, instC, 1);
+
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 5), GAM_SUCCESS);
+
+    expectBound(3, instA);
+    expectBound(31, instB);
+    expectBound(0, instC);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(3)->getTsgId(), 7U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(31)->getTsgId(), 7U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(0)->getTsgId(), 0U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(3)->getRunqueueSelector(), 0U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(31)->getRunqueueSelector(), 1U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(0)->getRunqueueSelector(), 1U);
+
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(7));
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(7), 2U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(7), 10U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(7), 2U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(7, 0), 3U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(7, 1), 31U);
+
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(0), 0U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(0), 0U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(0), 1U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(0, 0), 0U);
+    EXPECT_FALSE(m_pCmdProcessor->isTsgListed(1));
+    expectFetchUnitsIdle();
+}
+
+TEST_F(GamCmdProcessorTest, ZeroTimesliceFieldsAreStoredAsZero)
+{
+    const std::uint64_t inst = allocatePage();
+    writeTsg(0, 5, 1, 0, 0);
+    writeChannel(1, 4, inst);
+
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(5));
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(5), 0U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(5), 0U);
+}
+
+TEST_F(GamCmdProcessorTest, RunqueueSelectorsZeroAndOneAreStored)
+{
+    const std::uint64_t instA = allocatePage();
+    const std::uint64_t instB = allocatePage();
+    writeTsg(0, 1, 2);
+    writeChannel(1, 2, instA, 0);
+    writeChannel(2, 3, instB, 1);
+
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 3), GAM_SUCCESS);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(2)->getRunqueueSelector(), 0U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(3)->getRunqueueSelector(), 1U);
+    expectFetchUnitsIdle();
+}
+
+TEST_F(GamCmdProcessorTest, ResubmitShortensTsgMembership)
+{
+    const std::uint64_t instA = allocatePage();
+    const std::uint64_t instB = allocatePage();
+    writeTsg(0, 3, 2, 1, 2);
+    writeChannel(1, 1, instA, 0);
+    writeChannel(2, 2, instB, 1);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 3), GAM_SUCCESS);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(3), 2U);
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(3));
+
+    writeTsg(0, 8, 1, 6, 7);
+    writeChannel(1, 1, instA, 1);
+    ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
+
+    expectBound(1, instA);
+    expectUnbound(2);
+    EXPECT_FALSE(m_pCmdProcessor->isTsgListed(3));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(8));
+    EXPECT_EQ(m_pCmdProcessor->getChannel(1)->getTsgId(), 8U);
+    EXPECT_EQ(m_pCmdProcessor->getChannel(1)->getRunqueueSelector(), 1U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(8), 6U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(8), 7U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(8), 1U);
+    EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(8, 0), 1U);
+    expectFetchUnitsIdle();
 }
 
 TEST_F(GamCmdProcessorTest, SubmitDoesNotReadInstanceBlocksAndTranslateDoes)
@@ -526,9 +674,12 @@ TEST_F(GamCmdProcessorTest, PendingSurvivesSubmitsAndResetClearsIt)
     EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
+    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
     m_pCmdProcessor->reset();
     expectUnbound(12);
     EXPECT_FALSE(m_pCmdProcessor->getChannel(12)->isPending());
+    expectNoTsgListed();
+    expectFetchUnitsIdle();
 }
 
 TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateOnGpu)

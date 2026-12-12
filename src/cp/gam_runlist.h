@@ -27,11 +27,10 @@
  *     0x08  GAM_RUNLIST_ENTRY_WORD_2  ID 11:0 (TSG ID)
  *     0x0C  GAM_RUNLIST_ENTRY_WORD_3  reserved
  *
- * The run-queue selector and timeslice fields are reserved and ignored. The instance-block and USERD apertures and
- * pointers are stored on bind. USERD is checked when the channel is serviced. Bits without a field are reserved and
- * ignored.
- *
- * @todo Honor the timeslice fields when channels are scheduled.
+ * A successful runlist submit stores the run-queue selector on each listed channel and the timeslice scale and timeout
+ * on each listed TSG. Scheduling does not use those fields until logical-step scheduling is introduced. The
+ * instance-block and USERD apertures and pointers are stored on bind. USERD is checked when the channel is serviced.
+ * Bits without a field are reserved and ignored.
  */
 
 #ifndef OPENGAM_CP_GAM_RUNLIST_H
@@ -50,6 +49,9 @@
 
 /** The entry is a TSG header. */
 #define GAM_RUNLIST_ENTRY_WORD_0_TYPE_TSG 1U
+
+/** Channel entry: which fetch unit (run queue) serves this channel. */
+#define GAM_RUNLIST_ENTRY_WORD_0_RUNQUEUE_SELECTOR 1 : 1
 
 /** Channel entry: aperture that holds the instance block. */
 #define GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE 5 : 4
@@ -83,6 +85,12 @@
 
 /** Channel entry: bits 31:8 of the USERD physical address. */
 #define GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR 31 : 8
+
+/** TSG header: timeslice scale (left shift of the timeout). */
+#define GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_SCALE 19 : 16
+
+/** TSG header: timeslice timeout. */
+#define GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_TIMEOUT 31 : 24
 
 /** Byte offset of word 1 of a runlist entry. */
 #define GAM_RUNLIST_ENTRY_WORD_1 0x00000004U

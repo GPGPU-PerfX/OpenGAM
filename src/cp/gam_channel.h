@@ -9,11 +9,12 @@
  *
  * A `gam::cp::Channel` is one fixed channel slot of a `gam::cp::CmdProcessor`, selected by its channel ID. A channel is
  * bound while the last successful runlist submit lists it; the binding is the physical address of the instance block
- * and of the USERD block named by its runlist entry. The pending state records that a doorbell write announced new work
- * for the channel. The pending state is held per channel, not per runlist, so a runlist submit does not clear it. An
- * error state freezes the channel after a GPFIFO or push-buffer fault until the channel is unbound or the GPU is reset.
- * The channel also holds any open push-buffer method sequence that spans GPFIFO entries and the copy-engine method
- * shadow state for that channel. The channel does not expose a public handle.
+ * and of the USERD block named by its runlist entry, together with the TSG ID and run-queue selector from that entry.
+ * The pending state records that a doorbell write announced new work for the channel. The pending state is held per
+ * channel, not per runlist, so a runlist submit does not clear it. An error state freezes the channel after a GPFIFO or
+ * push-buffer fault until the channel is unbound or the GPU is reset. The channel also holds any open push-buffer
+ * method sequence that spans GPFIFO entries and the copy-engine method shadow state for that channel. The channel does
+ * not expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CHANNEL_H
@@ -75,6 +76,12 @@ public:
     // Return the USERD aperture from the runlist entry. Valid only when isBound() is true.
     memory::Aperture getUserdAperture() const;
 
+    // Return the TSG ID from the runlist entry. Valid only when isBound() is true.
+    std::uint32_t getTsgId() const;
+
+    // Return the run-queue selector from the runlist entry. Valid only when isBound() is true.
+    std::uint32_t getRunqueueSelector() const;
+
     // Return true when a doorbell write has announced new work for this channel.
     bool isPending() const;
 
@@ -85,13 +92,17 @@ public:
     const PushbufferDecodeState& getPushbufferDecodeState() const;
 
     // Bind this channel to the 4 KiB aligned instance block at instBlockPhysAddr in instBlockAperture and the USERD
-    // block at userdPhysAddr in userdAperture. The pending and faulted states are kept.
+    // block at userdPhysAddr in userdAperture, and record tsgId and runqueueSelector from the runlist entry. The
+    // pending and faulted states are kept.
     void bind(memory::Aperture instBlockAperture,
               std::uint64_t    instBlockPhysAddr,
               memory::Aperture userdAperture,
-              std::uint64_t    userdPhysAddr);
+              std::uint64_t    userdPhysAddr,
+              std::uint32_t    tsgId,
+              std::uint32_t    runqueueSelector);
 
-    // Unbind this channel. The pending state is kept. The faulted state and open push-buffer sequence are cleared.
+    // Unbind this channel. The pending state is kept. The faulted state, TSG membership, run-queue selector, and open
+    // push-buffer sequence are cleared.
     void unbind();
 
     // Record that a doorbell write announced new work for this channel.
@@ -136,6 +147,12 @@ private:
 
     // Physical address of the bound USERD block, valid when m_bound is true.
     std::uint64_t m_userdPhysAddr;
+
+    // TSG ID from the runlist entry, valid when m_bound is true.
+    std::uint32_t m_tsgId;
+
+    // Run-queue selector from the runlist entry (fetch-unit index), valid when m_bound is true.
+    std::uint32_t m_runqueueSelector;
 
     // True when a doorbell write has announced new work for this channel.
     bool m_pending;

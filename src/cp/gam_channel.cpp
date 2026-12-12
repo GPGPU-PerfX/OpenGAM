@@ -20,6 +20,8 @@ Channel::Channel()
     , m_instBlockPhysAddr(0)
     , m_userdAperture(memory::Aperture::DeviceMemory)
     , m_userdPhysAddr(0)
+    , m_tsgId(0)
+    , m_runqueueSelector(0)
     , m_pending(false)
     , m_faulted(false)
     , m_pbState()
@@ -64,6 +66,20 @@ memory::Aperture Channel::getUserdAperture() const
 }
 
 // =====================================================================================================================
+std::uint32_t Channel::getTsgId() const
+{
+    GAM_ASSERT(m_bound);
+    return m_tsgId;
+}
+
+// =====================================================================================================================
+std::uint32_t Channel::getRunqueueSelector() const
+{
+    GAM_ASSERT(m_bound);
+    return m_runqueueSelector;
+}
+
+// =====================================================================================================================
 bool Channel::isPending() const
 {
     return m_pending;
@@ -85,7 +101,9 @@ const PushbufferDecodeState& Channel::getPushbufferDecodeState() const
 void Channel::bind(memory::Aperture instBlockAperture,
                    std::uint64_t    instBlockPhysAddr,
                    memory::Aperture userdAperture,
-                   std::uint64_t    userdPhysAddr)
+                   std::uint64_t    userdPhysAddr,
+                   std::uint32_t    tsgId,
+                   std::uint32_t    runqueueSelector)
 {
     GAM_ASSERT(gmmu::isPageAligned(instBlockPhysAddr));
     m_bound             = true;
@@ -93,6 +111,8 @@ void Channel::bind(memory::Aperture instBlockAperture,
     m_instBlockPhysAddr = instBlockPhysAddr;
     m_userdAperture     = userdAperture;
     m_userdPhysAddr     = userdPhysAddr;
+    m_tsgId             = tsgId;
+    m_runqueueSelector  = runqueueSelector;
 }
 
 // =====================================================================================================================
@@ -103,6 +123,8 @@ void Channel::unbind()
     m_instBlockPhysAddr = 0;
     m_userdAperture     = memory::Aperture::DeviceMemory;
     m_userdPhysAddr     = 0;
+    m_tsgId             = 0;
+    m_runqueueSelector  = 0;
     m_faulted           = false;
     clearPushbufferDecodeState();
     clearCopyEngineMethodState();

@@ -30,23 +30,30 @@ inline constexpr std::uint32_t kTestRunlistEntryWordCount = 4;
 class GamTestRunlist
 {
 public:
-    // Write the words of a TSG header for tsgId with tsgLength channel entries to pWords[0 .. 3].
-    static void makeTsgEntry(std::uint32_t tsgId, std::uint32_t tsgLength, std::uint32_t* pWords);
+    // Write the words of a TSG header for tsgId with tsgLength channel entries, timesliceScale, and timesliceTimeout to
+    // pWords[0 .. 3].
+    static void makeTsgEntry(std::uint32_t  tsgId,
+                             std::uint32_t  tsgLength,
+                             std::uint32_t* pWords,
+                             std::uint32_t  timesliceScale   = 0,
+                             std::uint32_t  timesliceTimeout = 0);
 
-    // Write the words of a device-memory channel entry for channelId, the instance block at instBlockPhysAddr, and the
-    // USERD block at userdPhysAddr to pWords[0 .. 3].
+    // Write the words of a device-memory channel entry for channelId, the instance block at instBlockPhysAddr, the
+    // USERD block at userdPhysAddr, and runqueueSelector to pWords[0 .. 3].
     static void makeChannelEntry(std::uint32_t  channelId,
                                  std::uint64_t  instBlockPhysAddr,
                                  std::uint64_t  userdPhysAddr,
-                                 std::uint32_t* pWords);
+                                 std::uint32_t* pWords,
+                                 std::uint32_t  runqueueSelector = 0);
 
-    // Write the words of a channel entry with the given instance-block and USERD apertures.
+    // Write the words of a channel entry with the given instance-block and USERD apertures and runqueueSelector.
     static void makeChannelEntry(std::uint32_t  channelId,
                                  std::uint32_t  instAperture,
                                  std::uint64_t  instBlockPhysAddr,
                                  std::uint32_t  userdAperture,
                                  std::uint64_t  userdPhysAddr,
-                                 std::uint32_t* pWords);
+                                 std::uint32_t* pWords,
+                                 std::uint32_t  runqueueSelector = 0);
 
     // Write the entry pWords[0 .. 3] at index of the runlist at runlistPhysAddr on gpu.
     static GAMresult writeEntry(GAMgpu               gpu,
