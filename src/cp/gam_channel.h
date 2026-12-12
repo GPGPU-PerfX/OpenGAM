@@ -13,8 +13,9 @@
  * The pending state records that a doorbell write announced new work for the channel. The pending state is held per
  * channel, not per runlist, so a runlist submit does not clear it. An error state freezes the channel after a GPFIFO or
  * push-buffer fault until the channel is unbound or the GPU is reset. The channel also holds any open push-buffer
- * method sequence that spans GPFIFO entries and the copy-engine method shadow state for that channel. The channel does
- * not expose a public handle.
+ * method sequence that spans GPFIFO entries, the word index used to resume inside the current GPFIFO push-buffer
+ * segment, an explicit Host semaphore acquire wait snapshot, and the copy-engine method shadow state for that channel.
+ * The channel does not expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CHANNEL_H
@@ -47,6 +48,31 @@ struct PushbufferDecodeState
 
     // Subchannel from the open method header. Ignored for host-only methods.
     std::uint32_t subchannel;
+
+    // Next word index inside the current GPFIFO entry's push-buffer segment.
+    std::uint32_t segmentWordIndex;
+};
+
+/** Explicit Host semaphore acquire wait snapshot. Meaningful when stopped on acquire. */
+struct SemaphoreAcquireWaitState
+{
+    // True when the channel is stopped on an unsatisfied Host semaphore acquire.
+    bool active;
+
+    // SEMA_EXECUTE operation that must be satisfied before the method completes.
+    std::uint32_t operation;
+
+    // True when ACQUIRE_SWITCH_TSG was enabled on the waiting SEMA_EXECUTE.
+    bool acquireSwitchTsg;
+
+    // Semaphore virtual address latched for the waiting acquire.
+    std::uint64_t virtAddr;
+
+    // Expected payload used by the waiting acquire comparison.
+    std::uint64_t payload;
+
+    // Payload size encoding from SEMA_EXECUTE (32-bit acquires only in this model).
+    std::uint32_t payloadSize;
 };
 
 class Channel
@@ -91,6 +117,9 @@ public:
     // Return the open push-buffer decode state.
     const PushbufferDecodeState& getPushbufferDecodeState() const;
 
+    // Return the Host semaphore acquire wait snapshot.
+    const SemaphoreAcquireWaitState& getSemaphoreAcquireWaitState() const;
+
     // Bind this channel to the 4 KiB aligned instance block at instBlockPhysAddr in instBlockAperture and the USERD
     // block at userdPhysAddr in userdAperture, and record tsgId and runqueueSelector from the runlist entry. The
     // pending and faulted states are kept.
@@ -101,8 +130,8 @@ public:
               std::uint32_t    tsgId,
               std::uint32_t    runqueueSelector);
 
-    // Unbind this channel. The pending state is kept. The faulted state, TSG membership, run-queue selector, and open
-    // push-buffer sequence are cleared.
+    // Unbind this channel. The pending state is kept. The faulted state, TSG membership, run-queue selector, acquire
+    // wait snapshot, and open push-buffer sequence are cleared.
     void unbind();
 
     // Record that a doorbell write announced new work for this channel.
@@ -120,6 +149,12 @@ public:
     // Clear the open push-buffer decode state.
     void clearPushbufferDecodeState();
 
+    // Replace the Host semaphore acquire wait snapshot.
+    void setSemaphoreAcquireWaitState(const SemaphoreAcquireWaitState& state);
+
+    // Clear the Host semaphore acquire wait snapshot.
+    void clearSemaphoreAcquireWaitState();
+
     // Return the copy-engine method shadow state for this channel.
     const ce::CopyEngineMethodState& getCopyEngineMethodState() const;
 
@@ -129,7 +164,7 @@ public:
     // Clear the copy-engine method shadow state to zeros.
     void clearCopyEngineMethodState();
 
-    // Unbind this channel and clear its pending, faulted, push-buffer, and copy-engine state.
+    // Unbind this channel and clear its pending, faulted, push-buffer, acquire-wait, and copy-engine state.
     void reset();
 
 private:
@@ -162,6 +197,9 @@ private:
 
     // Open push-buffer method sequence, if any.
     PushbufferDecodeState m_pbState;
+
+    // Host semaphore acquire wait snapshot, if any.
+    SemaphoreAcquireWaitState m_acquireWait;
 
     // Copy-engine method shadow registers for this channel.
     ce::CopyEngineMethodState m_copyEngineMethodState;

@@ -338,21 +338,51 @@ TEST_F(GamGpfifoTest, SemaphoreRelease64WritesEightBytes)
     EXPECT_EQ(seen, payload);
 }
 
-TEST_F(GamGpfifoTest, RejectsAcquireAndEngineMethods)
+TEST_F(GamGpfifoTest, AcquireEqualWaitsThenCompletesAfterReleaseOnSameChannel)
 {
     setupChannel(4, 2);
+    // Semaphore memory starts at 0; acquire equal payload 1 must wait.
+    const std::vector<std::uint32_t> acquirePb = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        0U,
+        1U,
+        0U,
+        GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, 0U, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE),
+    };
+    writePushbuffer(acquirePb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(acquirePb.size()));
+    setUserdPut(1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(4)->isFaulted());
+    EXPECT_TRUE(getChannel(4)->isPending());
+    EXPECT_TRUE(getChannel(4)->getSemaphoreAcquireWaitState().active);
+    EXPECT_EQ(readUserdGet(), 0U);
+
+    // Host writes the matching payload, then another doorbell completes the acquire.
+    const std::uint32_t released = 1U;
+    ASSERT_EQ(writePhys(m_semaPage, &released, sizeof(released)), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(4)->getSemaphoreAcquireWaitState().active);
+    EXPECT_FALSE(getChannel(4)->isPending());
+    EXPECT_EQ(readUserdGet(), 1U);
+}
+
+TEST_F(GamGpfifoTest, RejectsUnsupportedSemaphoreOperationsAndBareEngineMethods)
+{
+    setupChannel(5, 2);
     const std::vector<std::uint32_t> pbWords = {
         makeNonIncrHeader(GAM_HOST_METHOD_SEMA_EXECUTE, 1),
-        GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, 0U, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE),
+        GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, 0U, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_STRICT_GEQ),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_INVALID_VALUE);
-    EXPECT_TRUE(getChannel(4)->isFaulted());
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(5)->isFaulted());
 
-    // Fresh channel for engine method.
-    setupChannel(5, 2);
+    setupChannel(6, 2);
     const std::vector<std::uint32_t> enginePb = {
         makeNonIncrHeader(0x200, 1),
         0U,
@@ -360,7 +390,7 @@ TEST_F(GamGpfifoTest, RejectsAcquireAndEngineMethods)
     writePushbuffer(enginePb);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(enginePb.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 6), GAM_ERROR_INVALID_VALUE);
 }
 
 TEST_F(GamGpfifoTest, RejectsSetObjectWithUnknownClass)

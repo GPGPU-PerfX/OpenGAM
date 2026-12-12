@@ -117,6 +117,7 @@ add_executable(gamUnittests
     tests/gam_runlist_test.cpp
     tests/gam_instance_block_test.cpp
     tests/gam_gpfifo_test.cpp
+    tests/gam_tsg_scheduling_test.cpp
     tests/gam_memory_operation_test.cpp
     tests/gam_l2_cache_test.cpp
     tests/gam_copy_engine_test.cpp
