@@ -139,13 +139,11 @@ void L2Cache::appendFetchSectors(int sectorIndex, std::vector<int>* pSectorIndic
     if (m_fetchGranularity == L2CacheFetchGranularity::Bytes32)
     {
         addUnique(sectorIndex);
-        return;
     }
     else if (m_fetchGranularity == L2CacheFetchGranularity::Bytes64)
     {
         addUnique(sectorIndex);
         addUnique(sectorIndex ^ 1);
-        return;
     }
     else
     {
