@@ -7,13 +7,15 @@
  * @file gam_physical_memory.h
  * @brief Owned physical-memory facade for one GPU.
  *
- * A `gam::memory::PhysicalMemory` owns one GPU's device-memory store and system-memory bus port and is the only access
- * path for physical reads and writes. Device-memory out-of-range errors match the device-memory object. System-memory
- * requests are split at 4 KiB bus-address boundaries. When a bus router is bound and routing is enabled, each segment
- * is offered to the router before the host callback; a routed hit does not require a connected callback. A missing
- * port or a callback failure on a miss returns `GAM_ERROR_NOT_MAPPED`. Peer (and any later aperture) is rejected here
- * until its own physical path exists. `resetDeviceMemory` clears only the device backing; the system-memory interface
- * and bus router binding are kept until the object is destroyed.
+ * A `gam::memory::PhysicalMemory` owns one GPU's device-memory store, system-memory bus port, and functional L2, and
+ * is the only access path for physical reads and writes. Device-memory out-of-range errors match the device-memory
+ * object. System-memory requests are split at 4 KiB bus-address boundaries. When a bus router is bound and routing is
+ * enabled, each segment is offered to the router before the host callback; a routed hit does not require a connected
+ * callback. A missing port or a callback failure on a miss returns `GAM_ERROR_NOT_MAPPED`. Peer (and any later
+ * aperture) is rejected here until its own physical path exists. Ordinary `read` / `write` go through L2.
+ * `readBacking` / `writeBacking` reach the store directly for the page-table walker and for uncached system-memory
+ * virtual accesses. `resetDeviceMemory` flushes and clears L2, then clears only the device backing; the system-memory
+ * interface and bus router binding are kept until the object is destroyed.
  */
 
 #ifndef OPENGAM_MEMORY_GAM_PHYSICAL_MEMORY_H
@@ -22,6 +24,7 @@
 #include "gam_aperture.h"
 #include "gam_bus_router.h"
 #include "gam_device_memory.h"
+#include "gam_l2.h"
 
 #include <opengam.h>
 
@@ -36,11 +39,11 @@ namespace memory
 class PhysicalMemory
 {
 public:
-    // Create physical memory with a device-memory store of size bytes and a disconnected system-memory port, and write
-    // the object to *ppPhysicalMemory.
+    // Create physical memory with a device-memory store of size bytes, an empty L2, and a disconnected system-memory
+    // port, and write the object to *ppPhysicalMemory.
     static GAMresult create(PhysicalMemory** ppPhysicalMemory, std::uint64_t size);
 
-    // Destroy the owned device-memory store. The system-memory port is dropped with this object.
+    // Destroy the owned L2 and device-memory store. The system-memory port is dropped with this object.
     ~PhysicalMemory();
 
     // Not copyable.
@@ -58,7 +61,8 @@ public:
     // Return true when the 4 KiB page at physAddr lies entirely in device memory.
     bool containsDeviceMemoryPage(std::uint64_t physAddr) const;
 
-    // Release touched device-memory backing pages. The object, size, and system-memory interface remain valid.
+    // Flush and clear L2, then release touched device-memory backing pages. The object, size, and system-memory
+    // interface remain valid.
     void resetDeviceMemory();
 
     // Replace the connected system-memory interface with a copy of *pInterface, or disconnect when pInterface is null.
@@ -73,14 +77,40 @@ public:
     // accesses. Caller holds the owning GPU lock.
     void setBusRoutingEnabled(bool enabled);
 
-    // Copy size bytes from physical address physAddr in aperture into pDst.
-    GAMresult read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size) const;
+    // Copy size bytes from physical address physAddr in aperture into pDst. Device memory goes through L2; system
+    // memory bypasses L2.
+    GAMresult read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size);
 
-    // Copy size bytes from pSrc into physical address physAddr in aperture.
+    // Copy size bytes from pSrc into physical address physAddr in aperture. Device memory goes through L2; system
+    // memory bypasses L2 and reaches the host backing immediately.
     GAMresult write(Aperture aperture, std::uint64_t physAddr, const void* pSrc, std::size_t size);
 
+    // Copy size bytes from physical address physAddr in aperture into pDst, bypassing L2.
+    GAMresult readBacking(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size) const;
+
+    // Copy size bytes from pSrc into physical address physAddr in aperture, bypassing L2.
+    GAMresult writeBacking(Aperture aperture, std::uint64_t physAddr, const void* pSrc, std::size_t size);
+
+    // Write every dirty L2 sector back to backing.
+    GAMresult flushDirty();
+
+    // Discard every system-memory L2 line without writeback. System memory does not enter L2, so this is empty.
+    void invalidateSystemMemory();
+
+    // Discard every peer-memory L2 line. This model never fills peer lines.
+    void invalidatePeerMemory();
+
+    // Complete outstanding system-memory reads. The model has no asynchronous reads, so this is a no-op.
+    void waitForSystemMemoryPendingReads();
+
+    // Return the owned L2.
+    L2* getL2();
+
+    // Return the owned L2.
+    const L2* getL2() const;
+
 private:
-    // Construct physical memory that owns pDeviceMemory and a disconnected system-memory port.
+    // Construct physical memory that owns pDeviceMemory, no L2 yet, and a disconnected system-memory port.
     explicit PhysicalMemory(DeviceMemory* pDeviceMemory);
 
     // Return the access flags for a system-memory aperture.
@@ -94,6 +124,9 @@ private:
 
     // Owned device-memory store.
     DeviceMemory* m_pDeviceMemory;
+
+    // Owned functional L2, or null before create finishes.
+    L2* m_pL2;
 
     // Connected system-memory interface when m_systemMemoryConnected is true.
     GAMsystemMemoryInterface m_systemMemoryInterface;

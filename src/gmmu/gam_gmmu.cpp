@@ -272,7 +272,8 @@ GAMresult Gmmu::writeTableEntry(memory::Aperture aperture, std::uint64_t physAdd
         return result;
     }
 
-    result = m_pPhysicalMemory->write(aperture, physAddr, &entry, sizeof(entry));
+    // Page-table updates bypass L2 so walker traffic does not share the data cache.
+    result = m_pPhysicalMemory->writeBacking(aperture, physAddr, &entry, sizeof(entry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write table entry, result=%d", result);
@@ -294,7 +295,8 @@ GAMresult Gmmu::readTableEntry(memory::Aperture aperture, std::uint64_t physAddr
         return result;
     }
 
-    result = m_pPhysicalMemory->read(aperture, physAddr, pEntry, sizeof(*pEntry));
+    // Page-table walks bypass L2 so walker traffic does not share the data cache.
+    result = m_pPhysicalMemory->readBacking(aperture, physAddr, pEntry, sizeof(*pEntry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read table entry, result=%d", result);

@@ -87,7 +87,7 @@
 /** Data-transfer type: non-pipelined copy. Treated as a synchronous copy. */
 #define GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NON_PIPELINED 2U
 
-/** LAUNCH_DMA: flush enable. Accepted and ignored without an L2. */
+/** LAUNCH_DMA: flush enable. When set, dirty L2 sectors are written back before a semaphore release. */
 #define GAM_CE_LAUNCH_DMA_FLUSH_ENABLE 2 : 2
 
 /** LAUNCH_DMA: semaphore type. */

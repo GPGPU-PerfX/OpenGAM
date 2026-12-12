@@ -8,6 +8,7 @@
 add_library(memory STATIC
     gam_aperture.cpp
     gam_device_memory.cpp
+    gam_l2.cpp
     gam_physical_memory.cpp
 )
 

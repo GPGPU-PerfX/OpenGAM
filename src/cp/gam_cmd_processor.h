@@ -176,9 +176,13 @@ private:
     // Decode latched MEM_OP_A/B/C with the MEM_OP_D data word and invalidate TLB entries through the GMMU.
     GAMresult executeTlbInvalidate(const ChannelHostState& state, std::uint32_t data);
 
-    // Check the latched MEM_OP_A/B/C words and the MEM_OP_D data word of a memory barrier. The barrier itself is a
-    // no-op: the model is synchronous, so every earlier memory access has completed when the method executes.
+    // Check the latched MEM_OP_A/B/C words and the MEM_OP_D data word of a memory barrier. A system-level barrier
+    // flushes dirty L2 sectors; a GPU-level barrier only validates fields.
     GAMresult executeMemoryBarrier(const ChannelHostState& state, std::uint32_t data);
+
+    // Check that A/B/C and the low bits of D are zero, then run an L2 peer invalidate, system invalidate, dirty flush,
+    // or wait-for-pending-reads for *state.
+    GAMresult executeL2Maintenance(const ChannelHostState& state, std::uint32_t data);
 
     // GMMU used to translate virtual addresses through page directories in device memory.
     gmmu::Gmmu* m_pGmmu;

@@ -27,6 +27,7 @@ constexpr std::uint64_t kSystemMemoryRequestBoundary = 4096U;
 // =====================================================================================================================
 PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
     : m_pDeviceMemory(pDeviceMemory)
+    , m_pL2(nullptr)
     , m_systemMemoryInterface()
     , m_systemMemoryConnected(false)
     , m_pBusRouterSelf(nullptr)
@@ -42,6 +43,9 @@ PhysicalMemory::PhysicalMemory(DeviceMemory* pDeviceMemory)
 // =====================================================================================================================
 PhysicalMemory::~PhysicalMemory()
 {
+    delete m_pL2;
+    m_pL2 = nullptr;
+
     delete m_pDeviceMemory;
     m_pDeviceMemory = nullptr;
 }
@@ -75,7 +79,17 @@ GAMresult PhysicalMemory::create(PhysicalMemory** ppPhysicalMemory, std::uint64_
         return result;
     }
 
-    *ppPhysicalMemory = pPhysicalMemory;
+    L2* pL2 = nullptr;
+    result  = L2::create(&pL2, pPhysicalMemory);
+    if (result != GAM_SUCCESS)
+    {
+        delete pPhysicalMemory;
+        GAM_LOG_ERROR("failed to create physical memory, result=%d", result);
+        return result;
+    }
+
+    pPhysicalMemory->m_pL2 = pL2;
+    *ppPhysicalMemory      = pPhysicalMemory;
     return result;
 }
 
@@ -110,6 +124,15 @@ bool PhysicalMemory::containsDeviceMemoryPage(std::uint64_t physAddr) const
 void PhysicalMemory::resetDeviceMemory()
 {
     GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(m_pL2 != nullptr);
+
+    const GAMresult result = m_pL2->reset();
+    if (result != GAM_SUCCESS)
+    {
+        // Reset must still clear device memory even when a system-memory writeback fails.
+        GAM_LOG_ERROR("failed to reset l2 during device memory reset, result=%d", result);
+    }
+
     m_pDeviceMemory->reset();
 }
 
@@ -297,7 +320,7 @@ GAMresult PhysicalMemory::writeSystemMemory(std::uint64_t busAddr,
 }
 
 // =====================================================================================================================
-GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size) const
+GAMresult PhysicalMemory::readBacking(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -309,7 +332,7 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
         result = m_pDeviceMemory->read(physAddr, pDst, size);
         if (result != GAM_SUCCESS)
         {
-            GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+            GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
             return result;
         }
 
@@ -319,6 +342,97 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
     if (isSystemMemoryAperture(aperture))
     {
         result = readSystemMemory(physAddr, pDst, size, aperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+
+    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::writeBacking(Aperture aperture, std::uint64_t physAddr, const void* pSrc, std::size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pSrc != nullptr);
+    GAM_ASSERT(m_pDeviceMemory != nullptr);
+
+    if (aperture == Aperture::DeviceMemory)
+    {
+        result = m_pDeviceMemory->write(physAddr, pSrc, size);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+
+    if (isSystemMemoryAperture(aperture))
+    {
+        result = writeSystemMemory(physAddr, pSrc, size, aperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+
+    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* pDst, std::size_t size)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pDst != nullptr);
+    GAM_ASSERT(m_pL2 != nullptr);
+
+    if (aperture == Aperture::DeviceMemory)
+    {
+        if (size == 0U)
+        {
+            return result;
+        }
+
+        // Reject the whole request before touching L2, matching device-memory range checks.
+        if (!containsDeviceMemoryRange(physAddr, size))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+            return result;
+        }
+
+        result = m_pL2->read(aperture, physAddr, pDst, size);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+
+    if (isSystemMemoryAperture(aperture))
+    {
+        // Discrete-GPU system memory is pinned or registered pageable host memory: uncached in L2, so every access
+        // reaches the host backing immediately.
+        result = readBacking(aperture, physAddr, pDst, size);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
@@ -340,11 +454,24 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pSrc != nullptr);
-    GAM_ASSERT(m_pDeviceMemory != nullptr);
+    GAM_ASSERT(m_pL2 != nullptr);
 
     if (aperture == Aperture::DeviceMemory)
     {
-        result = m_pDeviceMemory->write(physAddr, pSrc, size);
+        if (size == 0U)
+        {
+            return result;
+        }
+
+        // Reject the whole request before touching L2, matching device-memory range checks.
+        if (!containsDeviceMemoryRange(physAddr, size))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+            return result;
+        }
+
+        result = m_pL2->write(aperture, physAddr, pSrc, size);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
@@ -356,7 +483,9 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
 
     if (isSystemMemoryAperture(aperture))
     {
-        result = writeSystemMemory(physAddr, pSrc, size, aperture);
+        // Discrete-GPU system memory is pinned or registered pageable host memory: uncached in L2, so every write
+        // reaches the host backing immediately.
+        result = writeBacking(aperture, physAddr, pSrc, size);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
@@ -370,6 +499,46 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
     result = GAM_ERROR_INVALID_VALUE;
     GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
     return result;
+}
+
+// =====================================================================================================================
+GAMresult PhysicalMemory::flushDirty()
+{
+    GAM_ASSERT(m_pL2 != nullptr);
+    return m_pL2->flushDirty();
+}
+
+// =====================================================================================================================
+void PhysicalMemory::invalidateSystemMemory()
+{
+    GAM_ASSERT(m_pL2 != nullptr);
+    m_pL2->invalidateSystemMemory();
+}
+
+// =====================================================================================================================
+void PhysicalMemory::invalidatePeerMemory()
+{
+    GAM_ASSERT(m_pL2 != nullptr);
+    m_pL2->invalidatePeerMemory();
+}
+
+// =====================================================================================================================
+void PhysicalMemory::waitForSystemMemoryPendingReads()
+{
+    GAM_ASSERT(m_pL2 != nullptr);
+    m_pL2->waitForSystemMemoryPendingReads();
+}
+
+// =====================================================================================================================
+L2* PhysicalMemory::getL2()
+{
+    return m_pL2;
+}
+
+// =====================================================================================================================
+const L2* PhysicalMemory::getL2() const
+{
+    return m_pL2;
 }
 
 } // namespace memory
