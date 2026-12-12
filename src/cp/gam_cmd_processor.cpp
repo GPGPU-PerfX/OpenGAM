@@ -511,17 +511,20 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         }
     }
 
-    const std::uint64_t    inst          = channel.getInstanceBlockPhysAddr();
-    const memory::Aperture instAperture  = channel.getInstanceBlockAperture();
-    const memory::Aperture userdAperture = channel.getUserdAperture();
-    std::uint32_t          gpfifoBaseLo  = 0;
-    std::uint32_t          gpfifoBaseHi  = 0;
-    std::uint32_t          gpfifoGet     = 0;
-    std::uint32_t          semaAddrHi    = 0;
-    std::uint32_t          semaAddrLo    = 0;
-    std::uint32_t          semaPayloadLo = 0;
-    std::uint32_t          semaPayloadHi = 0;
-    std::uint32_t          gpfifoPut     = 0;
+    const std::uint64_t    inst             = channel.getInstanceBlockPhysAddr();
+    const memory::Aperture instAperture     = channel.getInstanceBlockAperture();
+    const memory::Aperture userdAperture    = channel.getUserdAperture();
+    std::uint32_t          gpfifoBaseLo     = 0;
+    std::uint32_t          gpfifoBaseHi     = 0;
+    std::uint32_t          gpfifoGet        = 0;
+    std::uint32_t          semaAddrHi       = 0;
+    std::uint32_t          semaAddrLo       = 0;
+    std::uint32_t          semaPayloadLo    = 0;
+    std::uint32_t          semaPayloadHi    = 0;
+    std::uint32_t          memoryOperationA = 0;
+    std::uint32_t          memoryOperationB = 0;
+    std::uint32_t          memoryOperationC = 0;
+    std::uint32_t          gpfifoPut        = 0;
 
     result = m_pPhysicalMemory->read(instAperture, inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo));
     if (result != GAM_SUCCESS)
@@ -577,6 +580,30 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
     }
 
     result = m_pPhysicalMemory->read(
+        instAperture, inst + GAM_INST_MEMORY_OPERATION_A, &memoryOperationA, sizeof(memoryOperationA));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(
+        instAperture, inst + GAM_INST_MEMORY_OPERATION_B, &memoryOperationB, sizeof(memoryOperationB));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(
+        instAperture, inst + GAM_INST_MEMORY_OPERATION_C, &memoryOperationC, sizeof(memoryOperationC));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(
         userdAperture, channel.getUserdPhysAddr() + GAM_USERD_GPFIFO_PUT, &gpfifoPut, sizeof(gpfifoPut));
     if (result != GAM_SUCCESS)
     {
@@ -594,6 +621,9 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
         (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, semaAddrLo)) << 2);
     pState->semaphorePayload =
         (static_cast<std::uint64_t>(semaPayloadHi) << 32) | static_cast<std::uint64_t>(semaPayloadLo);
+    pState->memoryOperationA = memoryOperationA;
+    pState->memoryOperationB = memoryOperationB;
+    pState->memoryOperationC = memoryOperationC;
     return result;
 }
 
@@ -604,15 +634,18 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
 
     GAM_ASSERT(m_pPhysicalMemory != nullptr);
 
-    const std::uint64_t    inst          = channel.getInstanceBlockPhysAddr();
-    const memory::Aperture instAperture  = channel.getInstanceBlockAperture();
-    const memory::Aperture userdAperture = channel.getUserdAperture();
-    const std::uint32_t    gpfifoGet     = state.gpfifoGet;
-    const std::uint32_t    gpfifoPut     = state.gpfifoPut;
-    std::uint32_t          semaAddrLo    = 0;
-    std::uint32_t          semaAddrHi    = 0;
-    const std::uint32_t    semaPayloadLo = static_cast<std::uint32_t>(state.semaphorePayload);
-    const std::uint32_t    semaPayloadHi = static_cast<std::uint32_t>(state.semaphorePayload >> 32);
+    const std::uint64_t    inst             = channel.getInstanceBlockPhysAddr();
+    const memory::Aperture instAperture     = channel.getInstanceBlockAperture();
+    const memory::Aperture userdAperture    = channel.getUserdAperture();
+    const std::uint32_t    gpfifoGet        = state.gpfifoGet;
+    const std::uint32_t    gpfifoPut        = state.gpfifoPut;
+    std::uint32_t          semaAddrLo       = 0;
+    std::uint32_t          semaAddrHi       = 0;
+    const std::uint32_t    semaPayloadLo    = static_cast<std::uint32_t>(state.semaphorePayload);
+    const std::uint32_t    semaPayloadHi    = static_cast<std::uint32_t>(state.semaphorePayload >> 32);
+    const std::uint32_t    memoryOperationA = state.memoryOperationA;
+    const std::uint32_t    memoryOperationB = state.memoryOperationB;
+    const std::uint32_t    memoryOperationC = state.memoryOperationC;
 
     semaAddrLo = GAM_FIELD_SET(
         GAM_INST_SEMAPHORE_ADDRESS_LO_OFFSET, 0U, static_cast<std::uint32_t>(state.semaphoreVirtAddr >> 2));
@@ -659,6 +692,30 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
 
     result = m_pPhysicalMemory->write(
         instAperture, inst + GAM_INST_SEMAPHORE_PAYLOAD_HI, &semaPayloadHi, sizeof(semaPayloadHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->write(
+        instAperture, inst + GAM_INST_MEMORY_OPERATION_A, &memoryOperationA, sizeof(memoryOperationA));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->write(
+        instAperture, inst + GAM_INST_MEMORY_OPERATION_B, &memoryOperationB, sizeof(memoryOperationB));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->write(
+        instAperture, inst + GAM_INST_MEMORY_OPERATION_C, &memoryOperationC, sizeof(memoryOperationC));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to save channel host state, result=%d", result);
@@ -912,6 +969,17 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t     channelId,
     case GAM_HOST_METHOD_NOP:
     case GAM_HOST_METHOD_WFI:
         return result;
+    case GAM_HOST_METHOD_MEM_OP_A:
+        pState->memoryOperationA = data;
+        return result;
+    case GAM_HOST_METHOD_MEM_OP_B:
+        pState->memoryOperationB = data;
+        return result;
+    case GAM_HOST_METHOD_MEM_OP_C:
+        pState->memoryOperationC = data;
+        return result;
+    case GAM_HOST_METHOD_MEM_OP_D:
+        return executeMemoryOperation(pState, data);
     case GAM_HOST_METHOD_SEMA_ADDR_LO:
         pState->semaphoreVirtAddr =
             ((pState->semaphoreVirtAddr >> 32) << 32) |
@@ -997,6 +1065,297 @@ GAMresult CmdProcessor::executeSemaphoreRelease(std::uint32_t channelId, Channel
         GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
         return result;
     }
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::uint32_t data)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pState != nullptr);
+
+    const std::uint32_t operation = GAM_FIELD_GET(GAM_HOST_MEM_OP_D_OPERATION, data);
+    if (operation == GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER)
+    {
+        return executeMemoryBarrier(*pState, data);
+    }
+
+    if ((operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
+        (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
+    {
+        return executeTlbInvalidate(*pState, data);
+    }
+
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to execute unsupported memory operation, result=%d", result);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeMemoryBarrier(const ChannelHostState& state, std::uint32_t data)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    // A memory barrier orders every earlier memory access of this channel before the accesses that follow. The model
+    // executes each method synchronously, so every earlier access has completed when this method runs and both barrier
+    // types are already satisfied. The method therefore only validates its fields; full barrier semantics come with L2.
+    if (state.memoryOperationA != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with a nonzero word a, result=%d", result);
+        return result;
+    }
+
+    if (state.memoryOperationB != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with a nonzero word b, result=%d", result);
+        return result;
+    }
+
+    const std::uint32_t barrierType = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE, state.memoryOperationC);
+    if (barrierType > GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_GPU)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with an undefined barrier type, result=%d", result);
+        return result;
+    }
+
+    if ((state.memoryOperationC & ~GAM_FIELD_MASK(GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE)) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with nonzero bits in word c above the barrier type, result=%d",
+                      result);
+        return result;
+    }
+
+    if ((data & ~GAM_FIELD_MASK(GAM_HOST_MEM_OP_D_OPERATION)) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute memory barrier with nonzero bits in word d below the operation, result=%d",
+                      result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeTlbInvalidate(const ChannelHostState& state, std::uint32_t data)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pGmmu != nullptr);
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
+
+    const std::uint32_t wordA = state.memoryOperationA;
+    const std::uint32_t wordB = state.memoryOperationB;
+    const std::uint32_t wordC = state.memoryOperationC;
+
+    const std::uint32_t operation = GAM_FIELD_GET(GAM_HOST_MEM_OP_D_OPERATION, data);
+    const bool          targeted  = (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED);
+
+    const std::uint32_t replay = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_REPLAY, wordC);
+    if (replay != GAM_HOST_MEM_OP_C_REPLAY_NONE)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute tlb invalidate with unsupported replay, result=%d", result);
+        return result;
+    }
+
+    const std::uint32_t gpcInvalidate = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_GPC_INVALIDATE, wordC);
+    if (gpcInvalidate == GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE)
+    {
+        // Acknowledge types none, global, and intranode are legal. Global and intranode ask the invalidate to wait
+        // until earlier memory accesses are visible, and the system-memory barrier bit adds a system-wide barrier after
+        // that. Both are no-ops here: the model is synchronous, so every earlier memory access has completed when the
+        // invalidate executes and the ordering is already satisfied. Full barrier semantics come with L2.
+        const std::uint32_t acknowledgeType = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE, wordC);
+        if (acknowledgeType > GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute tlb invalidate with undefined acknowledge type, result=%d", result);
+            return result;
+        }
+    }
+    else
+    {
+        // With the GPC invalidate disabled the acknowledge type is ignored. The system-memory barrier bit is also
+        // ignored by the hardware but is defined to be 0 in this case, so a nonzero value is rejected.
+        const std::uint32_t systemMemoryBarrier = GAM_FIELD_GET(GAM_HOST_MEM_OP_A_SYSTEM_MEMORY_BARRIER, wordA);
+        if (systemMemoryBarrier != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR(
+                "failed to execute tlb invalidate with system memory barrier while gpc invalidate is disabled, "
+                "result=%d",
+                result);
+            return result;
+        }
+    }
+
+    const std::uint32_t invalidationScope = GAM_FIELD_GET(GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE, wordA);
+    if ((invalidationScope == GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE_LINK) ||
+        (invalidationScope == GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE_RESERVED))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute tlb invalidate with unsupported invalidation scope, result=%d", result);
+        return result;
+    }
+
+    if ((wordA & ~GAM_HOST_MEM_OP_A_TLB_INVALIDATE_ALLOWED_MASK) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute tlb invalidate with reserved bits in word a, result=%d", result);
+        return result;
+    }
+
+    const std::uint32_t pageDirectorySelect   = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT, wordC);
+    memory::Aperture    pageDirectoryAperture = memory::Aperture::DeviceMemory;
+    std::uint64_t       pageDirectoryBase     = 0;
+
+    if (pageDirectorySelect == GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ALL)
+    {
+        if (targeted)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute targeted tlb invalidate for every page directory, result=%d", result);
+            return result;
+        }
+
+        const std::uint32_t pageDirectoryApertureField =
+            GAM_FIELD_GET(GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_APERTURE, wordC);
+        if (pageDirectoryApertureField != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR(
+                "failed to execute tlb invalidate for every page directory with a nonzero page directory aperture, "
+                "result=%d",
+                result);
+            return result;
+        }
+
+        const std::uint32_t pageDirectoryAddressLo = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_ADDRESS_LO, wordC);
+        if (pageDirectoryAddressLo != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR(
+                "failed to execute tlb invalidate for every page directory with a nonzero page directory address, "
+                "result=%d",
+                result);
+            return result;
+        }
+
+        const std::uint32_t pageDirectoryAddressHi = GAM_FIELD_GET(GAM_HOST_MEM_OP_D_PAGE_DIRECTORY_ADDRESS_HI, data);
+        if (pageDirectoryAddressHi != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR(
+                "failed to execute tlb invalidate for every page directory with a nonzero page directory address, "
+                "result=%d",
+                result);
+            return result;
+        }
+    }
+    else
+    {
+        result = memory::decodeInstanceBlockPageDirectoryAperture(
+            GAM_FIELD_GET(GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_APERTURE, wordC), &pageDirectoryAperture);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute tlb invalidate with invalid page directory aperture, result=%d", result);
+            return result;
+        }
+
+        pageDirectoryBase =
+            (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_MEM_OP_D_PAGE_DIRECTORY_ADDRESS_HI, data)) << 32) |
+            (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_ADDRESS_LO, wordC)) << 12);
+
+        if ((pageDirectoryAperture == memory::Aperture::DeviceMemory) &&
+            (!m_pPhysicalMemory->containsDeviceMemoryPage(pageDirectoryBase)))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR(
+                "failed to execute tlb invalidate with a device memory page directory outside device memory, "
+                "result=%d",
+                result);
+            return result;
+        }
+    }
+
+    const std::uint32_t invalidationSize = GAM_FIELD_GET(GAM_HOST_MEM_OP_A_INVALIDATION_SIZE, wordA);
+    const std::uint64_t targetVirtAddr =
+        (static_cast<std::uint64_t>(wordB) << 32) |
+        (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_MEM_OP_A_TARGET_ADDRESS_LO, wordA)) << 12);
+
+    if (!targeted)
+    {
+        if (invalidationSize != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute non-targeted tlb invalidate with a nonzero invalidation size, result=%d",
+                          result);
+            return result;
+        }
+
+        if (GAM_FIELD_GET(GAM_HOST_MEM_OP_A_TARGET_ADDRESS_LO, wordA) != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute non-targeted tlb invalidate with a nonzero target address, result=%d",
+                          result);
+            return result;
+        }
+
+        if (wordB != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute non-targeted tlb invalidate with a nonzero target address, result=%d",
+                          result);
+            return result;
+        }
+    }
+    else
+    {
+        if (!gmmu::isVirtualAddressInRange(targetVirtAddr))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute targeted tlb invalidate with a target address out of range, result=%d",
+                          result);
+            return result;
+        }
+    }
+
+    if ((!targeted) && (pageDirectorySelect == GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ALL))
+    {
+        m_pGmmu->invalidateAll();
+    }
+    else if (!targeted)
+    {
+        m_pGmmu->invalidatePageDirectory(pageDirectoryAperture, pageDirectoryBase);
+    }
+    else if (invalidationSize == 0U)
+    {
+        m_pGmmu->invalidatePage(pageDirectoryAperture, pageDirectoryBase, targetVirtAddr);
+    }
+    else
+    {
+        std::uint64_t regionBase = 0;
+        std::uint64_t regionSize = 0;
+        if ((gmmu::kPageShift + invalidationSize) >= gmmu::kVirtualAddressBits)
+        {
+            regionBase = 0;
+            regionSize = 1ULL << gmmu::kVirtualAddressBits;
+        }
+        else
+        {
+            regionSize = gmmu::kPageSize << invalidationSize;
+            regionBase = targetVirtAddr & ~(regionSize - 1U);
+        }
+
+        m_pGmmu->invalidatePageRange(pageDirectoryAperture, pageDirectoryBase, regionBase, regionSize);
+    }
+
+    return result;
 }
 
 } // namespace cp

@@ -231,6 +231,22 @@ void Gmmu::invalidatePage(memory::Aperture pdbAperture, std::uint64_t pageDirect
 }
 
 // =====================================================================================================================
+void Gmmu::invalidatePageRange(memory::Aperture pdbAperture,
+                               std::uint64_t    pageDirectoryBase,
+                               std::uint64_t    virtAddrBase,
+                               std::uint64_t    size)
+{
+    GAM_ASSERT(isPageAligned(pageDirectoryBase));
+    GAM_ASSERT(isPageAligned(virtAddrBase));
+    GAM_ASSERT(isPageAligned(size));
+    GAM_ASSERT(size != 0U);
+    GAM_ASSERT(isVirtualAddressInRange(virtAddrBase));
+    GAM_ASSERT((virtAddrBase + size) <= (kVirtualAddressMask + 1U));
+
+    m_tlb.invalidatePageRange(memory::getPageDirectoryTlbAperture(pdbAperture), pageDirectoryBase, virtAddrBase, size);
+}
+
+// =====================================================================================================================
 void Gmmu::invalidatePageAllPageDirectories(std::uint64_t virtAddr)
 {
     GAM_ASSERT(isVirtualAddressInRange(virtAddr));

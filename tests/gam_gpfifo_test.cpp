@@ -363,7 +363,7 @@ TEST_F(GamGpfifoTest, RejectsAcquireAndEngineMethods)
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_ERROR_INVALID_VALUE);
 }
 
-TEST_F(GamGpfifoTest, RejectsSetObjectAndMemOp)
+TEST_F(GamGpfifoTest, RejectsSetObjectWithUnknownClass)
 {
     setupChannel(6, 2);
     const std::vector<std::uint32_t> pbWords = {
@@ -373,16 +373,6 @@ TEST_F(GamGpfifoTest, RejectsSetObjectAndMemOp)
     writeGpfifoEntry(0, kPushbufferVirtBase, 1);
     setUserdPut(1);
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 6), GAM_ERROR_INVALID_VALUE);
-
-    setupChannel(7, 2);
-    const std::vector<std::uint32_t> memOp = {
-        makeNonIncrHeader(GAM_HOST_METHOD_MEM_OP_A, 1),
-        0U,
-    };
-    writePushbuffer(memOp);
-    writeGpfifoEntry(0, kPushbufferVirtBase, 2);
-    setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 7), GAM_ERROR_INVALID_VALUE);
 }
 
 TEST_F(GamGpfifoTest, ControlNopAndEndSegment)

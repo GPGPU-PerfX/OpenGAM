@@ -352,3 +352,78 @@ TEST(GamTlbTest, FillStoresPageAttributesAndAnInPlaceUpdateReplacesThem)
     EXPECT_TRUE(attributes.uncached);
     EXPECT_EQ(attributes.memoryKind, 0U);
 }
+
+TEST(GamTlbTest, InvalidatePageRangeDropsOnlyPagesInRange)
+{
+    gam::gmmu::Tlb tlb;
+
+    fill(tlb, 0, pageVirtAddr(4), pageVirtAddr(64));
+    fill(tlb, 0, pageVirtAddr(5), pageVirtAddr(65));
+    fill(tlb, 0, pageVirtAddr(6), pageVirtAddr(66));
+    fill(tlb, 0, pageVirtAddr(7), pageVirtAddr(67));
+    tlb.invalidatePageRange(kDeviceAperture, pageDirectoryPhysAddr(0), pageVirtAddr(5), 2 * gam::gmmu::kPageSize);
+
+    std::uint64_t physAddrPage = 0;
+    ASSERT_TRUE(lookup(tlb, 0, pageVirtAddr(4), &physAddrPage));
+    EXPECT_EQ(physAddrPage, pageVirtAddr(64));
+    EXPECT_FALSE(lookup(tlb, 0, pageVirtAddr(5), &physAddrPage));
+    EXPECT_FALSE(lookup(tlb, 0, pageVirtAddr(6), &physAddrPage));
+    ASSERT_TRUE(lookup(tlb, 0, pageVirtAddr(7), &physAddrPage));
+    EXPECT_EQ(physAddrPage, pageVirtAddr(67));
+}
+
+TEST(GamTlbTest, InvalidatePageRangeSpansMultipleSetsAndIsolatesPageDirectories)
+{
+    gam::gmmu::Tlb tlb;
+
+    for (std::uint64_t pageNumber = 0; pageNumber < 16; ++pageNumber)
+    {
+        fill(tlb, 0, pageVirtAddr(pageNumber), pageVirtAddr(100 + pageNumber));
+        fill(tlb, 1, pageVirtAddr(pageNumber), pageVirtAddr(200 + pageNumber));
+    }
+
+    tlb.invalidatePageRange(kDeviceAperture, pageDirectoryPhysAddr(0), pageVirtAddr(0), 16 * gam::gmmu::kPageSize);
+
+    std::uint64_t physAddrPage = 0;
+    for (std::uint64_t pageNumber = 0; pageNumber < 16; ++pageNumber)
+    {
+        EXPECT_FALSE(lookup(tlb, 0, pageVirtAddr(pageNumber), &physAddrPage)) << "pageNumber=" << pageNumber;
+        ASSERT_TRUE(lookup(tlb, 1, pageVirtAddr(pageNumber), &physAddrPage)) << "pageNumber=" << pageNumber;
+        EXPECT_EQ(physAddrPage, pageVirtAddr(200 + pageNumber)) << "pageNumber=" << pageNumber;
+    }
+}
+
+TEST(GamTlbTest, InvalidatePageRangeCoversWholeVirtualAddressSpaceWithoutOverflow)
+{
+    gam::gmmu::Tlb tlb;
+
+    fill(tlb, 0, pageVirtAddr(0), pageVirtAddr(64));
+    fill(tlb, 0, pageVirtAddr(7), pageVirtAddr(65));
+    fill(tlb, 1, pageVirtAddr(0), pageVirtAddr(66));
+    tlb.invalidatePageRange(kDeviceAperture, pageDirectoryPhysAddr(0), 0, 1ULL << gam::gmmu::kVirtualAddressBits);
+
+    std::uint64_t physAddrPage = 0;
+    EXPECT_FALSE(lookup(tlb, 0, pageVirtAddr(0), &physAddrPage));
+    EXPECT_FALSE(lookup(tlb, 0, pageVirtAddr(7), &physAddrPage));
+    ASSERT_TRUE(lookup(tlb, 1, pageVirtAddr(0), &physAddrPage));
+    EXPECT_EQ(physAddrPage, pageVirtAddr(66));
+}
+
+TEST(GamTlbTest, InvalidatePageRangeNormalizesSystemMemoryApertureTags)
+{
+    gam::gmmu::Tlb tlb;
+
+    const std::uint64_t pdb = pageDirectoryPhysAddr(2);
+    const std::uint64_t va  = pageVirtAddr(3);
+    tlb.fill(
+        gam::memory::Aperture::SystemMemoryCoherent, pdb, va, pageVirtAddr(9), gam::memory::Aperture::DeviceMemory, {});
+    tlb.invalidatePageRange(gam::memory::getPageDirectoryTlbAperture(gam::memory::Aperture::SystemMemoryNoncoherent),
+                            pdb,
+                            va,
+                            gam::gmmu::kPageSize);
+
+    std::uint64_t             physAddrPage = 0;
+    gam::memory::Aperture     leaf         = gam::memory::Aperture::Peer;
+    gam::gmmu::PageAttributes attributes   = {};
+    EXPECT_FALSE(tlb.lookup(gam::memory::Aperture::SystemMemoryCoherent, pdb, va, &physAddrPage, &leaf, &attributes));
+}

@@ -91,17 +91,127 @@
 /** Host method: framebuffer flush. Rejected. */
 #define GAM_HOST_METHOD_FB_FLUSH 0x00000024U
 
-/** Host method: memory operation word A. Rejected until MEM_OP is modeled. */
+/** Host method: memory operation word A. Latches the data word; does not execute. */
 #define GAM_HOST_METHOD_MEM_OP_A 0x00000028U
 
-/** Host method: memory operation word B. Rejected until MEM_OP is modeled. */
+/** Host method: memory operation word B. Latches the data word; does not execute. */
 #define GAM_HOST_METHOD_MEM_OP_B 0x0000002CU
 
-/** Host method: memory operation word C. Rejected until MEM_OP is modeled. */
+/** Host method: memory operation word C. Latches the data word; does not execute. */
 #define GAM_HOST_METHOD_MEM_OP_C 0x00000030U
 
-/** Host method: memory operation word D. Rejected until MEM_OP is modeled. */
+/** Host method: memory operation word D. Triggers the latched memory operation. */
 #define GAM_HOST_METHOD_MEM_OP_D 0x00000034U
+
+/** MEM_OP_A: invalidation size exponent n; region size is 4 KiB << n for a targeted invalidate. */
+#define GAM_HOST_MEM_OP_A_INVALIDATION_SIZE 5 : 0
+
+/** MEM_OP_A: which TLBs to invalidate. */
+#define GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE 7 : 6
+
+/** MEM_OP_A invalidation scope: every TLB. */
+#define GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE_ALL 0U
+
+/** MEM_OP_A invalidation scope: link TLBs only. Rejected; the model has no link TLB. */
+#define GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE_LINK 1U
+
+/** MEM_OP_A invalidation scope: non-link TLBs only. */
+#define GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE_NON_LINK 2U
+
+/** MEM_OP_A invalidation scope: reserved. Rejected. */
+#define GAM_HOST_MEM_OP_A_INVALIDATION_SCOPE_RESERVED 3U
+
+/** MEM_OP_A: bits that a TLB invalidate may set. Bits outside this mask are rejected. */
+#define GAM_HOST_MEM_OP_A_TLB_INVALIDATE_ALLOWED_MASK 0xFFFFF8FFU
+
+/**
+ * MEM_OP_A: system-memory barrier after the invalidate. Accepted as a no-op: the model is synchronous, so every earlier
+ * memory access has completed when the invalidate executes. Only meaningful when the GPC invalidate is enabled; it must
+ * be 0 when the GPC invalidate is disabled.
+ */
+#define GAM_HOST_MEM_OP_A_SYSTEM_MEMORY_BARRIER 11 : 11
+
+/** MEM_OP_A: target virtual address bits 31:12. */
+#define GAM_HOST_MEM_OP_A_TARGET_ADDRESS_LO 31 : 12
+
+/** MEM_OP_B: target virtual address bits 63:32. */
+#define GAM_HOST_MEM_OP_B_TARGET_ADDRESS_HI 31 : 0
+
+/** MEM_OP_C: page-directory select. */
+#define GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT 0 : 0
+
+/** MEM_OP_C page-directory select: one page directory. */
+#define GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ONE 0U
+
+/** MEM_OP_C page-directory select: every page directory. */
+#define GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ALL 1U
+
+/** MEM_OP_C: whether the invalidate also targets GPC-side TLBs. */
+#define GAM_HOST_MEM_OP_C_GPC_INVALIDATE 1 : 1
+
+/** MEM_OP_C GPC invalidate: also invalidate GPC-side TLBs. */
+#define GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE 0U
+
+/** MEM_OP_C GPC invalidate: shared TLB only. */
+#define GAM_HOST_MEM_OP_C_GPC_INVALIDATE_DISABLE 1U
+
+/** MEM_OP_C: replay or cancel mode. Only none is accepted. */
+#define GAM_HOST_MEM_OP_C_REPLAY 4 : 2
+
+/** MEM_OP_C replay: no replay or cancel. */
+#define GAM_HOST_MEM_OP_C_REPLAY_NONE 0U
+
+/**
+ * MEM_OP_C: acknowledge type after the invalidate. Only used when the GPC invalidate is enabled; ignored otherwise.
+ * Global and intranode acknowledges are accepted as no-ops beyond the invalidate itself: the model is synchronous, so
+ * every earlier memory access has completed when the invalidate executes.
+ */
+#define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE 6 : 5
+
+/** MEM_OP_C acknowledge type: none. */
+#define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_NONE 0U
+
+/** MEM_OP_C acknowledge type: wait until earlier accesses are globally visible. Accepted as a no-op. */
+#define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_GLOBAL 1U
+
+/** MEM_OP_C acknowledge type: wait until earlier accesses are visible within the node. Accepted as a no-op. */
+#define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE 2U
+
+/** MEM_OP_C: barrier type of a memory barrier operation. All other bits of the word must be 0. */
+#define GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE 2 : 0
+
+/** MEM_OP_C memory barrier type: system-wide barrier, ordering against the host and peers as well. */
+#define GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_SYSTEM 0U
+
+/** MEM_OP_C memory barrier type: GPU-wide barrier. */
+#define GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_GPU 1U
+
+/** MEM_OP_C: page-table level to invalidate at and below. */
+#define GAM_HOST_MEM_OP_C_PAGE_TABLE_LEVEL 9 : 7
+
+/** MEM_OP_C: page-directory aperture. Same encoding as the instance-block page-directory aperture. */
+#define GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_APERTURE 11 : 10
+
+/** MEM_OP_C: page-directory physical address bits 31:12. */
+#define GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_ADDRESS_LO 31 : 12
+
+/** MEM_OP_D: page-directory physical address bits 58:32. */
+#define GAM_HOST_MEM_OP_D_PAGE_DIRECTORY_ADDRESS_HI 26 : 0
+
+/** MEM_OP_D: memory-operation opcode. */
+#define GAM_HOST_MEM_OP_D_OPERATION 31 : 27
+
+/**
+ * MEM_OP_D operation: memory barrier. Accepted as a no-op: the model is synchronous, so every earlier memory access has
+ * completed when the method executes and the ordering is already satisfied. Full barrier semantics come with L2.
+ */
+#define GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER 0x05U
+
+/** MEM_OP_D operation: invalidate the TLB for one or every page directory. */
+#define GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE 0x09U
+
+/** MEM_OP_D operation: invalidate a targeted virtual-address region of one page directory. */
+#define GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED 0x0AU
 
 /** Host method: set reference. Rejected. */
 #define GAM_HOST_METHOD_SET_REFERENCE 0x00000050U
