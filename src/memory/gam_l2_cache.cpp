@@ -88,12 +88,21 @@ L2Cache::LineApertureClass L2Cache::getApertureClass(Aperture aperture)
         return LineApertureClass::DeviceMemory;
     }
 
-    if (isSystemMemoryAperture(aperture))
+    else if (isSystemMemoryAperture(aperture))
     {
         return LineApertureClass::SystemMemory;
     }
-
-    return LineApertureClass::Peer;
+    else if (isPeerAperture(aperture))
+    {
+        return LineApertureClass::Peer;
+    }
+    else
+    {
+        // Aperture is internal, so any other value breaks an internal invariant. Debug builds stop here. Release builds
+        // keep the previous result instead of inventing a new class.
+        GAM_ASSERT(false);
+        return LineApertureClass::Peer;
+    }
 }
 
 // =====================================================================================================================

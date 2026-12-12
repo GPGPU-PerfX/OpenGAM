@@ -339,7 +339,7 @@ GAMresult PhysicalMemory::readBacking(Aperture aperture, std::uint64_t physAddr,
         return result;
     }
 
-    if (isSystemMemoryAperture(aperture))
+    else if (isSystemMemoryAperture(aperture))
     {
         result = readSystemMemory(physAddr, pDst, size, aperture);
         if (result != GAM_SUCCESS)
@@ -351,10 +351,22 @@ GAMresult PhysicalMemory::readBacking(Aperture aperture, std::uint64_t physAddr,
         return result;
     }
 
-    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
-    return result;
+    else if (isPeerAperture(aperture))
+    {
+        // Peer is not routed yet. It needs its own physical path.
+        // Do not fold peer into device or system memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
+        return result;
+    }
+    else
+    {
+        // Any other aperture is unknown and is rejected.
+        // Do not fold an unknown aperture into device, system, or peer memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
@@ -377,7 +389,7 @@ GAMresult PhysicalMemory::writeBacking(Aperture aperture, std::uint64_t physAddr
         return result;
     }
 
-    if (isSystemMemoryAperture(aperture))
+    else if (isSystemMemoryAperture(aperture))
     {
         result = writeSystemMemory(physAddr, pSrc, size, aperture);
         if (result != GAM_SUCCESS)
@@ -389,10 +401,22 @@ GAMresult PhysicalMemory::writeBacking(Aperture aperture, std::uint64_t physAddr
         return result;
     }
 
-    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
-    return result;
+    else if (isPeerAperture(aperture))
+    {
+        // Peer is not routed yet. It needs its own physical path.
+        // Do not fold peer into device or system memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
+        return result;
+    }
+    else
+    {
+        // Any other aperture is unknown and is rejected.
+        // Do not fold an unknown aperture into device, system, or peer memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
@@ -428,7 +452,7 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
         return result;
     }
 
-    if (isSystemMemoryAperture(aperture))
+    else if (isSystemMemoryAperture(aperture))
     {
         // Discrete-GPU system memory is pinned or registered pageable host memory: uncached in L2, so every access
         // reaches the host backing immediately.
@@ -442,10 +466,22 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
         return result;
     }
 
-    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
-    return result;
+    else if (isPeerAperture(aperture))
+    {
+        // Peer is not routed yet. It needs its own physical path.
+        // Do not fold peer into device or system memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+        return result;
+    }
+    else
+    {
+        // Any other aperture is unknown and is rejected.
+        // Do not fold an unknown aperture into device, system, or peer memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
@@ -481,7 +517,7 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
         return result;
     }
 
-    if (isSystemMemoryAperture(aperture))
+    else if (isSystemMemoryAperture(aperture))
     {
         // Discrete-GPU system memory is pinned or registered pageable host memory: uncached in L2, so every write
         // reaches the host backing immediately.
@@ -495,10 +531,22 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
         return result;
     }
 
-    // Peer (and any later aperture) needs its own physical path. Do not fold peer into device or system memory.
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
-    return result;
+    else if (isPeerAperture(aperture))
+    {
+        // Peer is not routed yet. It needs its own physical path.
+        // Do not fold peer into device or system memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+        return result;
+    }
+    else
+    {
+        // Any other aperture is unknown and is rejected.
+        // Do not fold an unknown aperture into device, system, or peer memory.
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
