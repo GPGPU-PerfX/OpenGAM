@@ -1079,31 +1079,30 @@ GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::ui
     {
         return executeMemoryBarrier(*pState, data);
     }
-
-    if ((operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
-        (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
+    else if ((operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
     {
         return executeTlbInvalidate(*pState, data);
     }
-
-    if ((operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEERMEM_INVALIDATE) ||
-        (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE) ||
-        (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY) ||
-        (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS))
+    else if ((operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEERMEM_INVALIDATE) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS))
     {
         return executeL2Maintenance(*pState, data);
     }
-
-    if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPTAGS)
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPTAGS)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute l2 clean compression tags, result=%d", result);
         return result;
     }
-
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to execute unsupported memory operation, result=%d", result);
-    return result;
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute unsupported memory operation, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
@@ -1207,14 +1206,12 @@ GAMresult CmdProcessor::executeL2Maintenance(const ChannelHostState& state, std:
         m_pPhysicalMemory->invalidatePeerMemory();
         return result;
     }
-
-    if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE)
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSMEM_INVALIDATE)
     {
         m_pPhysicalMemory->invalidateSystemMemory();
         return result;
     }
-
-    if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY)
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY)
     {
         result = m_pPhysicalMemory->flushDirty();
         if (result != GAM_SUCCESS)
@@ -1225,16 +1222,17 @@ GAMresult CmdProcessor::executeL2Maintenance(const ChannelHostState& state, std:
 
         return result;
     }
-
-    if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS)
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS)
     {
         m_pPhysicalMemory->waitForSystemMemoryPendingReads();
         return result;
     }
-
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to execute l2 maintenance, result=%d", result);
-    return result;
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute l2 maintenance, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
