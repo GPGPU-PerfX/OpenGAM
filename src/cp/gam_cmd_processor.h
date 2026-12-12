@@ -10,13 +10,16 @@
  * A `gam::cp::CmdProcessor` is owned by a `gam::core::Gpu`. It owns `kMaxChannelCount` fixed channel slots, selected by
  * channel ID. A runlist submit reads the runlist from device memory or system memory and replaces the set of bound
  * channels with the channels it lists; each listed channel is bound to the instance block and USERD named by its
- * runlist entry. After a successful bind, already-pending channels are serviced in runlist order. A doorbell write
- * marks one channel as pending and, when the channel is bound, fetches GPFIFO entries and decodes push-buffer methods
- * in the same call. Host methods implemented here are SET_OBJECT (checks the copy-engine class), NOP, WFI, semaphore
- * address and payload, semaphore release, and memory-operation words A through D (TLB invalidate, targeted TLB
- * invalidate, and memory barrier). A memory barrier is accepted as a no-op because command execution is synchronous:
- * every earlier memory access has completed when the method runs. Engine methods on subchannels 0 through 4 are
- * forwarded to the GPU copy engine. The command processor does not schedule timeslices or expose a public handle.
+ * runlist entry, and records that entry's TSG ID and run-queue selector. Each listed TSG stores its timeslice scale,
+ * timeslice timeout, and ordered member channel IDs. The command processor also holds a table of fetch units; a
+ * successful submit clears them to idle. After a successful bind, already-pending channels are serviced in runlist
+ * order. A doorbell write marks one channel as pending and, when the channel is bound, fetches GPFIFO entries and
+ * decodes push-buffer methods in the same call. Host methods implemented here are SET_OBJECT (checks the copy-engine
+ * class), NOP, WFI, semaphore address and payload, semaphore release, and memory-operation words A through D (TLB
+ * invalidate, targeted TLB invalidate, and memory barrier). A memory barrier is accepted as a no-op because command
+ * execution is synchronous: every earlier memory access has completed when the method runs. Engine methods on
+ * subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor does not schedule timeslices or
+ * expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -47,6 +50,44 @@ inline constexpr std::uint32_t kMaxTsgCount = kMaxChannelCount;
 // Largest number of entries in a valid runlist: every channel listed once, each in its own TSG.
 inline constexpr std::uint32_t kMaxRunlistEntryCount = kMaxChannelCount + kMaxTsgCount;
 
+// Number of fetch units that serve one runlist. Not a public ABI constant.
+inline constexpr std::uint32_t kFetchUnitCount = 2;
+
+/** One TSG slot filled by the last successful runlist submit. */
+struct TsgEntry
+{
+    // True when this TSG ID is on the runlist saved by the last successful submit.
+    bool onRunlist;
+
+    // Timeslice scale from the TSG header. Meaningful when onRunlist is true.
+    std::uint32_t timesliceScale;
+
+    // Timeslice timeout from the TSG header. Meaningful when onRunlist is true.
+    std::uint32_t timesliceTimeout;
+
+    // Channel IDs that follow this TSG header, in runlist order. Meaningful when onRunlist is true.
+    std::uint32_t memberChannelIds[kMaxChannelCount];
+
+    // Number of valid entries in memberChannelIds.
+    std::uint32_t memberCount;
+};
+
+/** One fetch unit that can serve channels whose run-queue selector matches its index. */
+struct FetchUnit
+{
+    // True when this fetch unit has a current channel. Always false until logical-step scheduling uses the table.
+    bool hasCurrentChannel;
+
+    // Current TSG ID when hasCurrentChannel is true. Unused while the table is idle-only.
+    std::uint32_t currentTsgId;
+
+    // Current channel ID when hasCurrentChannel is true. Unused while the table is idle-only.
+    std::uint32_t currentChannelId;
+
+    // True when execution stopped on an unsatisfied Host semaphore acquire. Always false while idle-only.
+    bool stoppedOnAcquire;
+};
+
 class CmdProcessor
 {
 public:
@@ -67,8 +108,8 @@ public:
     CmdProcessor& operator=(const CmdProcessor&) = delete;
 
     // Read entryCount runlist entries from the 4 KiB aligned address runlistPhysAddr in runlistAperture, check them,
-    // and replace the set of bound channels with the channels they list. On failure no channel changes. Records the
-    // listed channel order for a later servicePendingInSubmitOrder call.
+    // and replace the set of bound channels with the channels they list. On failure no channel, TSG, or fetch-unit
+    // state changes. Records the listed channel order for a later servicePendingInSubmitOrder call.
     GAMresult submitRunlist(memory::Aperture runlistAperture, std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
 
     // Service every pending channel listed by the last successful submitRunlist, in that runlist order.
@@ -85,6 +126,27 @@ public:
     // Return the channel channelId in the range 0 .. kMaxChannelCount-1.
     const Channel* getChannel(std::uint32_t channelId) const;
 
+    // Return true when tsgId is on the runlist saved by the last successful submit.
+    bool isTsgOnRunlist(std::uint32_t tsgId) const;
+
+    // Return the timeslice scale of tsgId when it is on the saved runlist.
+    std::uint32_t getTsgTimesliceScale(std::uint32_t tsgId) const;
+
+    // Return the timeslice timeout of tsgId when it is on the saved runlist.
+    std::uint32_t getTsgTimesliceTimeout(std::uint32_t tsgId) const;
+
+    // Return the number of member channels of tsgId when it is on the saved runlist.
+    std::uint32_t getTsgMemberCount(std::uint32_t tsgId) const;
+
+    // Return the channel ID at index in the member list of tsgId when it is on the saved runlist.
+    std::uint32_t getTsgMemberChannelId(std::uint32_t tsgId, std::uint32_t index) const;
+
+    // Return the number of fetch units that serve one runlist.
+    std::uint32_t getFetchUnitCount() const;
+
+    // Return the fetch unit at index in the range 0 .. kFetchUnitCount-1.
+    const FetchUnit* getFetchUnit(std::uint32_t index) const;
+
     // Translate virtAddr for an access of accessType by the channel channelId through the page directory held by its
     // bound instance block, and write the physical address and leaf aperture. The instance block is read on every
     // call. A write to a read-only page returns GAM_ERROR_NOT_PERMITTED.
@@ -94,8 +156,8 @@ public:
                         std::uint64_t*    pPhysAddr,
                         memory::Aperture* pLeafAperture) const;
 
-    // Unbind every channel and clear every pending, faulted, and push-buffer state. The command processor remains
-    // valid.
+    // Unbind every channel and clear every pending, faulted, push-buffer, TSG, and fetch-unit state. The command
+    // processor remains valid.
     void reset();
 
 private:
@@ -195,6 +257,12 @@ private:
 
     // Channel slots, indexed by channel ID.
     Channel m_channels[kMaxChannelCount];
+
+    // TSG slots filled by the last successful runlist submit, indexed by TSG ID.
+    TsgEntry m_tsgs[kMaxTsgCount];
+
+    // Fetch units that serve this runlist. Cleared to idle on every successful submit and on reset.
+    FetchUnit m_fetchUnits[kFetchUnitCount];
 
     // Channel IDs from the last successful runlist bind, in runlist order.
     std::uint32_t m_submitOrder[kMaxChannelCount];

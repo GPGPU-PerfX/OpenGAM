@@ -43,6 +43,8 @@ CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalM
     , m_pPhysicalMemory(pPhysicalMemory)
     , m_pCopyEngine(pCopyEngine)
     , m_channels()
+    , m_tsgs()
+    , m_fetchUnits()
     , m_submitOrder()
     , m_submitOrderCount(0)
 {
@@ -132,16 +134,20 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
         }
     }
 
-    // Decode the whole runlist before any channel changes, so a rejected runlist leaves every binding unchanged.
-    bool             listed[kMaxChannelCount]             = {};
-    std::uint64_t    instBlockPhysAddrs[kMaxChannelCount] = {};
-    std::uint64_t    userdPhysAddrs[kMaxChannelCount]     = {};
-    memory::Aperture instBlockApertures[kMaxChannelCount] = {};
-    memory::Aperture userdApertures[kMaxChannelCount]     = {};
-    std::uint32_t    submitOrder[kMaxChannelCount]        = {};
-    std::uint32_t    submitOrderCount                     = 0;
-    bool             tsgListed[kMaxTsgCount]              = {};
-    std::uint32_t    tsgRemaining                         = 0;
+    // Decode the whole runlist before any channel, TSG, or fetch-unit changes, so a rejected runlist leaves every
+    // binding and every new state unchanged.
+    bool             listed[kMaxChannelCount]                   = {};
+    std::uint64_t    instBlockPhysAddrs[kMaxChannelCount]       = {};
+    std::uint64_t    userdPhysAddrs[kMaxChannelCount]           = {};
+    memory::Aperture instBlockApertures[kMaxChannelCount]       = {};
+    memory::Aperture userdApertures[kMaxChannelCount]           = {};
+    std::uint32_t    channelTsgIds[kMaxChannelCount]            = {};
+    std::uint32_t    channelRunqueueSelectors[kMaxChannelCount] = {};
+    std::uint32_t    submitOrder[kMaxChannelCount]              = {};
+    std::uint32_t    submitOrderCount                           = 0;
+    TsgEntry         pendingTsgs[kMaxTsgCount]                  = {};
+    std::uint32_t    tsgRemaining                               = 0;
+    std::uint32_t    currentTsgId                               = 0;
     for (std::uint32_t i = 0; i < entryCount; ++i)
     {
         std::uint32_t words[kRunlistEntryWordCount] = {};
@@ -161,17 +167,23 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
         if (GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, word0) == GAM_RUNLIST_ENTRY_WORD_0_TYPE_TSG)
         {
             // A TSG header must not start inside another TSG, and each TSG ID appears once.
-            const std::uint32_t tsgLength = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_TSG_LENGTH, word1);
+            const std::uint32_t tsgLength        = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_TSG_LENGTH, word1);
+            const std::uint32_t timesliceScale   = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_SCALE, word0);
+            const std::uint32_t timesliceTimeout = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_TIMEOUT, word0);
             if ((tsgRemaining != 0U) || (tsgLength < kMinTsgLength) || (tsgLength > kMaxTsgLength) ||
-                (id >= kMaxTsgCount) || tsgListed[id])
+                (id >= kMaxTsgCount) || pendingTsgs[id].onRunlist)
             {
                 result = GAM_ERROR_INVALID_VALUE;
                 GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
                 return result;
             }
 
-            tsgListed[id] = true;
-            tsgRemaining  = tsgLength;
+            pendingTsgs[id].onRunlist        = true;
+            pendingTsgs[id].timesliceScale   = timesliceScale;
+            pendingTsgs[id].timesliceTimeout = timesliceTimeout;
+            pendingTsgs[id].memberCount      = 0;
+            currentTsgId                     = id;
+            tsgRemaining                     = tsgLength;
         }
         else
         {
@@ -201,16 +213,22 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
                 return result;
             }
 
-            const std::uint64_t instPtrLo  = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_2_INST_PTR, word2);
-            const std::uint64_t instPtrHi  = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_3_INST_PTR, word3);
-            const std::uint64_t userdPtrLo = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR, word0);
-            const std::uint64_t userdPtrHi = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_USERD_PTR, word1);
-            listed[id]                     = true;
-            instBlockApertures[id]         = instAperture;
-            instBlockPhysAddrs[id]         = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
-            userdApertures[id]             = userdAperture;
-            userdPhysAddrs[id]             = (userdPtrHi << 32) | (userdPtrLo << GAM_RUNLIST_ENTRY_USERD_PTR_SHIFT);
-            submitOrder[submitOrderCount]  = id;
+            const std::uint64_t instPtrLo        = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_2_INST_PTR, word2);
+            const std::uint64_t instPtrHi        = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_3_INST_PTR, word3);
+            const std::uint64_t userdPtrLo       = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR, word0);
+            const std::uint64_t userdPtrHi       = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_USERD_PTR, word1);
+            const std::uint32_t runqueueSelector = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_RUNQUEUE_SELECTOR, word0);
+            listed[id]                           = true;
+            instBlockApertures[id]               = instAperture;
+            instBlockPhysAddrs[id]               = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
+            userdApertures[id]                   = userdAperture;
+            userdPhysAddrs[id]           = (userdPtrHi << 32) | (userdPtrLo << GAM_RUNLIST_ENTRY_USERD_PTR_SHIFT);
+            channelTsgIds[id]            = currentTsgId;
+            channelRunqueueSelectors[id] = runqueueSelector;
+            GAM_ASSERT(pendingTsgs[currentTsgId].memberCount < kMaxChannelCount);
+            pendingTsgs[currentTsgId].memberChannelIds[pendingTsgs[currentTsgId].memberCount] = id;
+            ++pendingTsgs[currentTsgId].memberCount;
+            submitOrder[submitOrderCount] = id;
             ++submitOrderCount;
             --tsgRemaining;
         }
@@ -231,12 +249,24 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
             m_channels[channelId].bind(instBlockApertures[channelId],
                                        instBlockPhysAddrs[channelId],
                                        userdApertures[channelId],
-                                       userdPhysAddrs[channelId]);
+                                       userdPhysAddrs[channelId],
+                                       channelTsgIds[channelId],
+                                       channelRunqueueSelectors[channelId]);
         }
         else
         {
             m_channels[channelId].unbind();
         }
+    }
+
+    for (std::uint32_t tsgId = 0; tsgId < kMaxTsgCount; ++tsgId)
+    {
+        m_tsgs[tsgId] = pendingTsgs[tsgId];
+    }
+
+    for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+    {
+        m_fetchUnits[fetchUnitIndex] = {};
     }
 
     m_submitOrderCount = submitOrderCount;
@@ -364,6 +394,59 @@ const Channel* CmdProcessor::getChannel(std::uint32_t channelId) const
 }
 
 // =====================================================================================================================
+bool CmdProcessor::isTsgOnRunlist(std::uint32_t tsgId) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    return m_tsgs[tsgId].onRunlist;
+}
+
+// =====================================================================================================================
+std::uint32_t CmdProcessor::getTsgTimesliceScale(std::uint32_t tsgId) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
+    return m_tsgs[tsgId].timesliceScale;
+}
+
+// =====================================================================================================================
+std::uint32_t CmdProcessor::getTsgTimesliceTimeout(std::uint32_t tsgId) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
+    return m_tsgs[tsgId].timesliceTimeout;
+}
+
+// =====================================================================================================================
+std::uint32_t CmdProcessor::getTsgMemberCount(std::uint32_t tsgId) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
+    return m_tsgs[tsgId].memberCount;
+}
+
+// =====================================================================================================================
+std::uint32_t CmdProcessor::getTsgMemberChannelId(std::uint32_t tsgId, std::uint32_t index) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
+    GAM_ASSERT(index < m_tsgs[tsgId].memberCount);
+    return m_tsgs[tsgId].memberChannelIds[index];
+}
+
+// =====================================================================================================================
+std::uint32_t CmdProcessor::getFetchUnitCount() const
+{
+    return kFetchUnitCount;
+}
+
+// =====================================================================================================================
+const FetchUnit* CmdProcessor::getFetchUnit(std::uint32_t index) const
+{
+    GAM_ASSERT(index < kFetchUnitCount);
+    return &m_fetchUnits[index];
+}
+
+// =====================================================================================================================
 GAMresult CmdProcessor::translate(std::uint32_t     channelId,
                                   std::uint64_t     virtAddr,
                                   gmmu::AccessType  accessType,
@@ -415,6 +498,17 @@ void CmdProcessor::reset()
     {
         channel.reset();
     }
+
+    for (std::uint32_t tsgId = 0; tsgId < kMaxTsgCount; ++tsgId)
+    {
+        m_tsgs[tsgId] = {};
+    }
+
+    for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+    {
+        m_fetchUnits[fetchUnitIndex] = {};
+    }
+
     m_submitOrderCount = 0;
 }
 
