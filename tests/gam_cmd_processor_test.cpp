@@ -110,11 +110,11 @@ protected:
         }
     }
 
-    void expectNoTsgListed()
+    void expectNoTsgOnRunlist()
     {
         for (std::uint32_t tsgId = 0; tsgId < gam::cp::kMaxTsgCount; ++tsgId)
         {
-            EXPECT_FALSE(m_pCmdProcessor->isTsgListed(tsgId)) << "tsg=" << tsgId;
+            EXPECT_FALSE(m_pCmdProcessor->isTsgOnRunlist(tsgId)) << "tsg=" << tsgId;
         }
     }
 
@@ -198,7 +198,7 @@ TEST_F(GamCmdProcessorTest, CreateStartsWithEveryChannelUnboundAndNotPending)
         expectUnbound(channelId);
         EXPECT_FALSE(m_pCmdProcessor->getChannel(channelId)->isPending()) << "channel=" << channelId;
     }
-    expectNoTsgListed();
+    expectNoTsgOnRunlist();
     expectFetchUnitsIdle();
 }
 
@@ -247,14 +247,14 @@ TEST_F(GamCmdProcessorTest, EmptyRunlistUnbindsEveryChannelWithoutReadingMemory)
     writeChannel(1, 5, inst, 1);
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
     expectBound(5, inst);
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(0));
 
     // An empty runlist reads no entry, so its base does not have to lie in device memory.
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(
                   gam::memory::Aperture::DeviceMemory, m_pPhysicalMemory->getDeviceMemorySize(), 0),
               GAM_SUCCESS);
     expectUnbound(5);
-    expectNoTsgListed();
+    expectNoTsgOnRunlist();
     expectFetchUnitsIdle();
 }
 
@@ -268,7 +268,7 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
     expectBound(9, inst);
     EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getTsgId(), 0U);
     EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getRunqueueSelector(), 1U);
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(0));
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(0), 4U);
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(0), 9U);
 
@@ -280,7 +280,7 @@ TEST_F(GamCmdProcessorTest, RejectedRunlistsLeaveEveryBindingUnchanged)
         expectUnbound(10);
         EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getTsgId(), 0U) << pName;
         EXPECT_EQ(m_pCmdProcessor->getChannel(9)->getRunqueueSelector(), 1U) << pName;
-        EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0)) << pName;
+        EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(0)) << pName;
         EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(0), 4U) << pName;
         EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(0), 9U) << pName;
         EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(0), 1U) << pName;
@@ -377,7 +377,7 @@ TEST_F(GamCmdProcessorTest, TimesliceAndRunqueueFieldsAreSavedOnSubmit)
     expectBound(6, inst);
     EXPECT_EQ(m_pCmdProcessor->getChannel(6)->getTsgId(), 2U);
     EXPECT_EQ(m_pCmdProcessor->getChannel(6)->getRunqueueSelector(), 1U);
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(2));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(2));
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(2), 0xFU);
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(2), 0xFFU);
     EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(2), 1U);
@@ -408,19 +408,19 @@ TEST_F(GamCmdProcessorTest, SubmitStoresTsgMembershipTimesliceAndRunqueue)
     EXPECT_EQ(m_pCmdProcessor->getChannel(31)->getRunqueueSelector(), 1U);
     EXPECT_EQ(m_pCmdProcessor->getChannel(0)->getRunqueueSelector(), 1U);
 
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(7));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(7));
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(7), 2U);
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(7), 10U);
     EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(7), 2U);
     EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(7, 0), 3U);
     EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(7, 1), 31U);
 
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(0));
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(0), 0U);
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(0), 0U);
     EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(0), 1U);
     EXPECT_EQ(m_pCmdProcessor->getTsgMemberChannelId(0, 0), 0U);
-    EXPECT_FALSE(m_pCmdProcessor->isTsgListed(1));
+    EXPECT_FALSE(m_pCmdProcessor->isTsgOnRunlist(1));
     expectFetchUnitsIdle();
 }
 
@@ -431,7 +431,7 @@ TEST_F(GamCmdProcessorTest, ZeroTimesliceFieldsAreStoredAsZero)
     writeChannel(1, 4, inst);
 
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(5));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(5));
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(5), 0U);
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceTimeout(5), 0U);
 }
@@ -459,7 +459,7 @@ TEST_F(GamCmdProcessorTest, ResubmitShortensTsgMembership)
     writeChannel(2, 2, instB, 1);
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 3), GAM_SUCCESS);
     EXPECT_EQ(m_pCmdProcessor->getTsgMemberCount(3), 2U);
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(3));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(3));
 
     writeTsg(0, 8, 1, 6, 7);
     writeChannel(1, 1, instA, 1);
@@ -467,8 +467,8 @@ TEST_F(GamCmdProcessorTest, ResubmitShortensTsgMembership)
 
     expectBound(1, instA);
     expectUnbound(2);
-    EXPECT_FALSE(m_pCmdProcessor->isTsgListed(3));
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(8));
+    EXPECT_FALSE(m_pCmdProcessor->isTsgOnRunlist(3));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(8));
     EXPECT_EQ(m_pCmdProcessor->getChannel(1)->getTsgId(), 8U);
     EXPECT_EQ(m_pCmdProcessor->getChannel(1)->getRunqueueSelector(), 1U);
     EXPECT_EQ(m_pCmdProcessor->getTsgTimesliceScale(8), 6U);
@@ -674,11 +674,11 @@ TEST_F(GamCmdProcessorTest, PendingSurvivesSubmitsAndResetClearsIt)
     EXPECT_TRUE(m_pCmdProcessor->getChannel(12)->isPending());
 
     ASSERT_EQ(m_pCmdProcessor->submitRunlist(gam::memory::Aperture::DeviceMemory, m_runlist, 2), GAM_SUCCESS);
-    EXPECT_TRUE(m_pCmdProcessor->isTsgListed(0));
+    EXPECT_TRUE(m_pCmdProcessor->isTsgOnRunlist(0));
     m_pCmdProcessor->reset();
     expectUnbound(12);
     EXPECT_FALSE(m_pCmdProcessor->getChannel(12)->isPending());
-    expectNoTsgListed();
+    expectNoTsgOnRunlist();
     expectFetchUnitsIdle();
 }
 

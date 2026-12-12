@@ -56,16 +56,16 @@ inline constexpr std::uint32_t kFetchUnitCount = 2;
 /** One TSG slot filled by the last successful runlist submit. */
 struct TsgEntry
 {
-    // True when the last successful runlist submit listed this TSG ID.
-    bool listed;
+    // True when this TSG ID is on the runlist saved by the last successful submit.
+    bool onRunlist;
 
-    // Timeslice scale from the TSG header. Meaningful when listed is true.
+    // Timeslice scale from the TSG header. Meaningful when onRunlist is true.
     std::uint32_t timesliceScale;
 
-    // Timeslice timeout from the TSG header. Meaningful when listed is true.
+    // Timeslice timeout from the TSG header. Meaningful when onRunlist is true.
     std::uint32_t timesliceTimeout;
 
-    // Channel IDs that follow this TSG header, in runlist order. Meaningful when listed is true.
+    // Channel IDs that follow this TSG header, in runlist order. Meaningful when onRunlist is true.
     std::uint32_t memberChannelIds[kMaxChannelCount];
 
     // Number of valid entries in memberChannelIds.
@@ -126,19 +126,19 @@ public:
     // Return the channel channelId in the range 0 .. kMaxChannelCount-1.
     const Channel* getChannel(std::uint32_t channelId) const;
 
-    // Return true when the last successful runlist submit listed tsgId.
-    bool isTsgListed(std::uint32_t tsgId) const;
+    // Return true when tsgId is on the runlist saved by the last successful submit.
+    bool isTsgOnRunlist(std::uint32_t tsgId) const;
 
-    // Return the timeslice scale of listed tsgId.
+    // Return the timeslice scale of tsgId when it is on the saved runlist.
     std::uint32_t getTsgTimesliceScale(std::uint32_t tsgId) const;
 
-    // Return the timeslice timeout of listed tsgId.
+    // Return the timeslice timeout of tsgId when it is on the saved runlist.
     std::uint32_t getTsgTimesliceTimeout(std::uint32_t tsgId) const;
 
-    // Return the number of member channels of listed tsgId.
+    // Return the number of member channels of tsgId when it is on the saved runlist.
     std::uint32_t getTsgMemberCount(std::uint32_t tsgId) const;
 
-    // Return the channel ID at index in the member list of listed tsgId.
+    // Return the channel ID at index in the member list of tsgId when it is on the saved runlist.
     std::uint32_t getTsgMemberChannelId(std::uint32_t tsgId, std::uint32_t index) const;
 
     // Return the number of fetch units that serve one runlist.

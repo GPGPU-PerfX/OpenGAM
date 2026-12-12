@@ -171,14 +171,14 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
             const std::uint32_t timesliceScale   = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_SCALE, word0);
             const std::uint32_t timesliceTimeout = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_TIMEOUT, word0);
             if ((tsgRemaining != 0U) || (tsgLength < kMinTsgLength) || (tsgLength > kMaxTsgLength) ||
-                (id >= kMaxTsgCount) || pendingTsgs[id].listed)
+                (id >= kMaxTsgCount) || pendingTsgs[id].onRunlist)
             {
                 result = GAM_ERROR_INVALID_VALUE;
                 GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
                 return result;
             }
 
-            pendingTsgs[id].listed           = true;
+            pendingTsgs[id].onRunlist        = true;
             pendingTsgs[id].timesliceScale   = timesliceScale;
             pendingTsgs[id].timesliceTimeout = timesliceTimeout;
             pendingTsgs[id].memberCount      = 0;
@@ -394,17 +394,17 @@ const Channel* CmdProcessor::getChannel(std::uint32_t channelId) const
 }
 
 // =====================================================================================================================
-bool CmdProcessor::isTsgListed(std::uint32_t tsgId) const
+bool CmdProcessor::isTsgOnRunlist(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
-    return m_tsgs[tsgId].listed;
+    return m_tsgs[tsgId].onRunlist;
 }
 
 // =====================================================================================================================
 std::uint32_t CmdProcessor::getTsgTimesliceScale(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
-    GAM_ASSERT(m_tsgs[tsgId].listed);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
     return m_tsgs[tsgId].timesliceScale;
 }
 
@@ -412,7 +412,7 @@ std::uint32_t CmdProcessor::getTsgTimesliceScale(std::uint32_t tsgId) const
 std::uint32_t CmdProcessor::getTsgTimesliceTimeout(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
-    GAM_ASSERT(m_tsgs[tsgId].listed);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
     return m_tsgs[tsgId].timesliceTimeout;
 }
 
@@ -420,7 +420,7 @@ std::uint32_t CmdProcessor::getTsgTimesliceTimeout(std::uint32_t tsgId) const
 std::uint32_t CmdProcessor::getTsgMemberCount(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
-    GAM_ASSERT(m_tsgs[tsgId].listed);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
     return m_tsgs[tsgId].memberCount;
 }
 
@@ -428,7 +428,7 @@ std::uint32_t CmdProcessor::getTsgMemberCount(std::uint32_t tsgId) const
 std::uint32_t CmdProcessor::getTsgMemberChannelId(std::uint32_t tsgId, std::uint32_t index) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
-    GAM_ASSERT(m_tsgs[tsgId].listed);
+    GAM_ASSERT(m_tsgs[tsgId].onRunlist);
     GAM_ASSERT(index < m_tsgs[tsgId].memberCount);
     return m_tsgs[tsgId].memberChannelIds[index];
 }
