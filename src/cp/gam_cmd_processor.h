@@ -256,9 +256,12 @@ private:
     // selected.
     bool selectRunnableChannelOnFetchUnit(std::uint32_t fetchUnitIndex);
 
-    // Switch fetchUnitIndex to the next pending channel in the same TSG and run queue after currentChannelId. Return
-    // true when the current channel changed.
-    bool switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex, std::uint32_t currentChannelId);
+    // Switch fetchUnitIndex to the next pending channel in the same TSG and run queue after currentChannelId. When
+    // skipAcquireWaiters is true, skip channels already stopped on an unsatisfied acquire. Return true when the current
+    // channel changed.
+    bool switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex,
+                                         std::uint32_t currentChannelId,
+                                         bool          skipAcquireWaiters);
 
     // Leave the current TSG on fetchUnitIndex and select the next runnable TSG. Return true when a new channel was
     // selected.

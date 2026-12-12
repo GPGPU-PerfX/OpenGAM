@@ -504,7 +504,9 @@ bool CmdProcessor::selectRunnableChannelOnFetchUnit(std::uint32_t fetchUnitIndex
 }
 
 // =====================================================================================================================
-bool CmdProcessor::switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex, std::uint32_t currentChannelId)
+bool CmdProcessor::switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex,
+                                                   std::uint32_t currentChannelId,
+                                                   bool          skipAcquireWaiters)
 {
     GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
     GAM_ASSERT(currentChannelId < kMaxChannelCount);
@@ -536,6 +538,10 @@ bool CmdProcessor::switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex,
         const std::uint32_t memberIndex = (startIndex + offset) % tsg.memberCount;
         const std::uint32_t channelId   = tsg.memberChannelIds[memberIndex];
         if (!isChannelRunnableOnFetchUnit(channelId, fetchUnitIndex))
+        {
+            continue;
+        }
+        if (skipAcquireWaiters && m_channels[channelId].getSemaphoreAcquireWaitState().active)
         {
             continue;
         }
@@ -608,7 +614,7 @@ bool CmdProcessor::handleUnsatisfiedAcquireSwitch(std::uint32_t fetchUnitIndex, 
     FetchUnit& fetchUnit       = m_fetchUnits[fetchUnitIndex];
     fetchUnit.stoppedOnAcquire = true;
 
-    if (switchToNextPendingChannelInTsg(fetchUnitIndex, channelId))
+    if (switchToNextPendingChannelInTsg(fetchUnitIndex, channelId, true))
     {
         return true;
     }
@@ -726,7 +732,7 @@ CmdProcessor::FetchUnitStepStatus CmdProcessor::stepFetchUnit(std::uint32_t fetc
         {
             --m_tsgs[tsgId].remainingLogicalSteps;
         }
-        if (switchToNextPendingChannelInTsg(fetchUnitIndex, channelId))
+        if (switchToNextPendingChannelInTsg(fetchUnitIndex, channelId, false))
         {
             return FetchUnitStepStatus::CompletedMethod;
         }
@@ -1131,8 +1137,6 @@ GAMresult CmdProcessor::saveChannelHostState(const Channel& channel, const Chann
 
     return result;
 }
-
-// =====================================================================================================================
 
 // =====================================================================================================================
 GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
