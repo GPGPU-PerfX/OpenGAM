@@ -1079,16 +1079,30 @@ GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::ui
     {
         return executeMemoryBarrier(*pState, data);
     }
-
-    if ((operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
-        (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
+    else if ((operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
     {
         return executeTlbInvalidate(*pState, data);
     }
-
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to execute unsupported memory operation, result=%d", result);
-    return result;
+    else if ((operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY) ||
+             (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS))
+    {
+        return executeL2Maintenance(*pState, data);
+    }
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPRESSION_TAGS)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute l2 clean compression tags, result=%d", result);
+        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute unsupported memory operation, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
@@ -1096,9 +1110,8 @@ GAMresult CmdProcessor::executeMemoryBarrier(const ChannelHostState& state, std:
 {
     GAMresult result = GAM_SUCCESS;
 
-    // A memory barrier orders every earlier memory access of this channel before the accesses that follow. The model
-    // executes each method synchronously, so every earlier access has completed when this method runs and both barrier
-    // types are already satisfied. The method therefore only validates its fields; full barrier semantics come with L2.
+    // A memory barrier orders every earlier memory access of this channel before the accesses that follow. A GPU-level
+    // barrier only validates fields because clients share one L2. A system-level barrier also flushes dirty L2 sectors.
     if (state.memoryOperationA != 0U)
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -1137,7 +1150,89 @@ GAMresult CmdProcessor::executeMemoryBarrier(const ChannelHostState& state, std:
         return result;
     }
 
+    if (barrierType == GAM_HOST_MEM_OP_C_MEMORY_BARRIER_TYPE_SYSTEM)
+    {
+        GAM_ASSERT(m_pPhysicalMemory != nullptr);
+        result = m_pPhysicalMemory->flushDirty();
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to flush dirty l2 sectors for a system memory barrier, result=%d", result);
+            return result;
+        }
+    }
+
     return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::executeL2Maintenance(const ChannelHostState& state, std::uint32_t data)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(m_pPhysicalMemory != nullptr);
+
+    if (state.memoryOperationA != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute l2 maintenance with a nonzero word a, result=%d", result);
+        return result;
+    }
+
+    if (state.memoryOperationB != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute l2 maintenance with a nonzero word b, result=%d", result);
+        return result;
+    }
+
+    if (state.memoryOperationC != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute l2 maintenance with a nonzero word c, result=%d", result);
+        return result;
+    }
+
+    if ((data & ~GAM_FIELD_MASK(GAM_HOST_MEM_OP_D_OPERATION)) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute l2 maintenance with nonzero bits in word d below the operation, result=%d",
+                      result);
+        return result;
+    }
+
+    const std::uint32_t operation = GAM_FIELD_GET(GAM_HOST_MEM_OP_D_OPERATION, data);
+    if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE)
+    {
+        m_pPhysicalMemory->invalidatePeerMemory();
+        return result;
+    }
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE)
+    {
+        m_pPhysicalMemory->invalidateSystemMemory();
+        return result;
+    }
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY)
+    {
+        result = m_pPhysicalMemory->flushDirty();
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to flush dirty l2 sectors, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+    else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS)
+    {
+        m_pPhysicalMemory->waitForSystemMemoryPendingReads();
+        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute l2 maintenance, result=%d", result);
+        return result;
+    }
 }
 
 // =====================================================================================================================
@@ -1166,10 +1261,8 @@ GAMresult CmdProcessor::executeTlbInvalidate(const ChannelHostState& state, std:
     const std::uint32_t gpcInvalidate = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_GPC_INVALIDATE, wordC);
     if (gpcInvalidate == GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE)
     {
-        // Acknowledge types none, global, and intranode are legal. Global and intranode ask the invalidate to wait
-        // until earlier memory accesses are visible, and the system-memory barrier bit adds a system-wide barrier after
-        // that. Both are no-ops here: the model is synchronous, so every earlier memory access has completed when the
-        // invalidate executes and the ordering is already satisfied. Full barrier semantics come with L2.
+        // Acknowledge types none, global, and intranode are legal. Global and intranode are treated as a GPU-level
+        // barrier after the invalidate. The system-memory barrier bit adds a system-wide flush after that.
         const std::uint32_t acknowledgeType = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE, wordC);
         if (acknowledgeType > GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE)
         {
@@ -1353,6 +1446,27 @@ GAMresult CmdProcessor::executeTlbInvalidate(const ChannelHostState& state, std:
         }
 
         m_pGmmu->invalidatePageRange(pageDirectoryAperture, pageDirectoryBase, regionBase, regionSize);
+    }
+
+    if (gpcInvalidate == GAM_HOST_MEM_OP_C_GPC_INVALIDATE_ENABLE)
+    {
+        const std::uint32_t acknowledgeType = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE, wordC);
+        if ((acknowledgeType == GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_GLOBAL) ||
+            (acknowledgeType == GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE))
+        {
+            // GPU-level barrier: clients share one L2, so no flush is required.
+        }
+
+        const std::uint32_t systemMemoryBarrier = GAM_FIELD_GET(GAM_HOST_MEM_OP_A_SYSTEM_MEMORY_BARRIER, wordA);
+        if (systemMemoryBarrier != 0U)
+        {
+            result = m_pPhysicalMemory->flushDirty();
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to flush dirty l2 sectors after tlb invalidate, result=%d", result);
+                return result;
+            }
+        }
     }
 
     return result;

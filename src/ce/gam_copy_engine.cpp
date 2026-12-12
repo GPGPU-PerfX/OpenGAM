@@ -452,6 +452,18 @@ GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
         }
     }
 
+    const std::uint32_t flushEnable = GAM_FIELD_GET(GAM_CE_LAUNCH_DMA_FLUSH_ENABLE, data);
+    if (flushEnable != 0U)
+    {
+        GAM_ASSERT(m_pPhysicalMemory != nullptr);
+        result = m_pPhysicalMemory->flushDirty();
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to flush dirty l2 sectors for copy engine dma, result=%d", result);
+            return result;
+        }
+    }
+
     if (semaphoreType == GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD)
     {
         result = releaseSemaphore(instBlockAperture, instBlockPhysAddr, *pMethodState);

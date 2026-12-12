@@ -8,7 +8,8 @@
  * @brief Test-only builder that writes OpenGAM page tables through the public C ABI.
  *
  * `GamTestPageTableBuilder` builds page tables in the device memory of one GPU the way software does: it takes table
- * pages from a `GamTestPageAllocator`, writes PDEs and PTEs with ::gamGpuWritePhysicalMemory, and encodes them with
+ * pages from a `GamTestPageAllocator`, writes PDEs and PTEs through physical-memory backing (bypassing L2, matching the
+ * walker), and encodes them with
  * the internal page-table format in `gam_page_table.h`. It does not write instance blocks or bind a BAR window.
  * This type is linked only into `gamUnittests`.
  */

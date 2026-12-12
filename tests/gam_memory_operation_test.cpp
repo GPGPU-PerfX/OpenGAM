@@ -956,7 +956,11 @@ TEST_F(GamMemoryOperationTest, EveryUnsupportedOperationIsRejected)
     {
         if ((operation == GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER) ||
             (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE) ||
-            (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED))
+            (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED) ||
+            (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE) ||
+            (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE) ||
+            (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY) ||
+            (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS))
         {
             continue;
         }

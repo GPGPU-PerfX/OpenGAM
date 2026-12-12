@@ -125,9 +125,8 @@
 #define GAM_HOST_MEM_OP_A_TLB_INVALIDATE_ALLOWED_MASK 0xFFFFF8FFU
 
 /**
- * MEM_OP_A: system-memory barrier after the invalidate. Accepted as a no-op: the model is synchronous, so every earlier
- * memory access has completed when the invalidate executes. Only meaningful when the GPC invalidate is enabled; it must
- * be 0 when the GPC invalidate is disabled.
+ * MEM_OP_A: system-memory barrier after the invalidate. When GPC invalidate is enabled, a set bit flushes dirty L2
+ * sectors after the invalidate and acknowledge. It must be 0 when the GPC invalidate is disabled.
  */
 #define GAM_HOST_MEM_OP_A_SYSTEM_MEMORY_BARRIER 11 : 11
 
@@ -171,10 +170,13 @@
 /** MEM_OP_C acknowledge type: none. */
 #define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_NONE 0U
 
-/** MEM_OP_C acknowledge type: wait until earlier accesses are globally visible. Accepted as a no-op. */
+/** MEM_OP_C acknowledge type: wait until earlier accesses are globally visible. Treated as a GPU-level barrier. */
 #define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_GLOBAL 1U
 
-/** MEM_OP_C acknowledge type: wait until earlier accesses are visible within the node. Accepted as a no-op. */
+/**
+ * MEM_OP_C acknowledge type: wait until earlier accesses are visible within the node. Treated as a GPU-level barrier;
+ * the model has no inter-node fabric.
+ */
 #define GAM_HOST_MEM_OP_C_ACKNOWLEDGE_TYPE_INTRANODE 2U
 
 /** MEM_OP_C: barrier type of a memory barrier operation. All other bits of the word must be 0. */
@@ -202,8 +204,8 @@
 #define GAM_HOST_MEM_OP_D_OPERATION 31 : 27
 
 /**
- * MEM_OP_D operation: memory barrier. Accepted as a no-op: the model is synchronous, so every earlier memory access has
- * completed when the method executes and the ordering is already satisfied. Full barrier semantics come with L2.
+ * MEM_OP_D operation: memory barrier. A GPU-level barrier is a no-op beyond field checks because clients share one L2.
+ * A system-level barrier flushes dirty L2 sectors to backing.
  */
 #define GAM_HOST_MEM_OP_D_OPERATION_MEMORY_BARRIER 0x05U
 
@@ -212,6 +214,27 @@
 
 /** MEM_OP_D operation: invalidate a targeted virtual-address region of one page directory. */
 #define GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED 0x0AU
+
+/** MEM_OP_D operation: invalidate peer-memory data cached in L2. Accepted; this model has no peer lines. */
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE 0x0DU
+
+/**
+ * MEM_OP_D operation: invalidate system-memory data cached in L2. Accepted; system memory does not enter L2, so there
+ * is nothing to discard.
+ */
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE 0x0EU
+
+/** MEM_OP_D operation: clean the L2 compression-tag cache. Rejected; compression is not modeled. */
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_CLEAN_COMPRESSION_TAGS 0x0FU
+
+/** MEM_OP_D operation: flush dirty lines from L2 to backing. */
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY 0x10U
+
+/**
+ * MEM_OP_D operation: wait until outstanding system-memory reads cannot be modified by a later reflected write.
+ * Accepted as a no-op: the model has no asynchronous system-memory reads.
+ */
+#define GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS 0x15U
 
 /** Host method: set reference. Rejected. */
 #define GAM_HOST_METHOD_SET_REFERENCE 0x00000050U

@@ -160,7 +160,8 @@ struct PageAttributes
     // True when atomic accesses to the page are disabled. Not enforced yet.
     bool atomicDisabled;
 
-    // True when the page is not cached. Kept for a later cache model; it has no behavior yet.
+    // True when the page is not cached. Device-memory leaves still enter L2 in this model; system-memory leaves
+    // always bypass L2 as pinned or registered pageable host memory on a discrete GPU.
     bool uncached;
 
     // True when access counting is disabled for the page. Kept only; access counters are not modeled.

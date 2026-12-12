@@ -5,8 +5,12 @@
 
 #include "gam_test_page_table_builder.h"
 
+#include "gam_aperture.h"
+#include "gam_global_manager.h"
+#include "gam_gpu.h"
 #include "gam_log.h"
 #include "gam_page_table.h"
+#include "gam_physical_memory.h"
 
 #include <cstdint>
 
@@ -142,7 +146,25 @@ GAMresult GamTestPageTableBuilder::writeEntry(std::uint64_t entryPhysAddr, std::
 {
     GAMresult result = GAM_SUCCESS;
 
-    result = gamGpuWritePhysicalMemory(m_gpu, entryPhysAddr, &entry, sizeof(entry));
+    // Page-table walks bypass L2, so test PTE/PDE stores must reach backing directly. A write through the ordinary
+    // physical path would leave the new entry only in a dirty L2 line that the walker does not read.
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu);
+    if (pGpu == nullptr)
+    {
+        result = GAM_ERROR_INVALID_HANDLE;
+        GAM_LOG_ERROR("failed to write test page-table entry, result=%d", result);
+        return result;
+    }
+
+    gam::memory::PhysicalMemory* pPhysicalMemory = const_cast<gam::core::Gpu*>(pGpu)->getPhysicalMemory();
+    if (pPhysicalMemory == nullptr)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to write test page-table entry, result=%d", result);
+        return result;
+    }
+
+    result = pPhysicalMemory->writeBacking(gam::memory::Aperture::DeviceMemory, entryPhysAddr, &entry, sizeof(entry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to write test page-table entry, result=%d", result);
@@ -157,7 +179,24 @@ GAMresult GamTestPageTableBuilder::readEntry(std::uint64_t entryPhysAddr, std::u
 {
     GAMresult result = GAM_SUCCESS;
 
-    result = gamGpuReadPhysicalMemory(m_gpu, entryPhysAddr, pEntry, sizeof(*pEntry));
+    // Match writeEntry and the walker: page-table bytes are maintained in backing, not in L2.
+    const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu);
+    if (pGpu == nullptr)
+    {
+        result = GAM_ERROR_INVALID_HANDLE;
+        GAM_LOG_ERROR("failed to read test page-table entry, result=%d", result);
+        return result;
+    }
+
+    gam::memory::PhysicalMemory* pPhysicalMemory = const_cast<gam::core::Gpu*>(pGpu)->getPhysicalMemory();
+    if (pPhysicalMemory == nullptr)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to read test page-table entry, result=%d", result);
+        return result;
+    }
+
+    result = pPhysicalMemory->readBacking(gam::memory::Aperture::DeviceMemory, entryPhysAddr, pEntry, sizeof(*pEntry));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read test page-table entry, result=%d", result);
