@@ -357,14 +357,11 @@ GAMresult PhysicalMemory::readBacking(Aperture aperture, std::uint64_t physAddr,
         GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
         return result;
     }
-    else
-    {
-        // Any other aperture is unknown and is rejected.
-        // Do not fold an unknown aperture into device, system, or peer memory.
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
-        return result;
-    }
+    // Any other aperture is unknown and is rejected.
+    // Do not fold an unknown aperture into device, system, or peer memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to read physical memory backing, result=%d", result);
+    return result;
 }
 
 // =====================================================================================================================
@@ -405,14 +402,11 @@ GAMresult PhysicalMemory::writeBacking(Aperture aperture, std::uint64_t physAddr
         GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
         return result;
     }
-    else
-    {
-        // Any other aperture is unknown and is rejected.
-        // Do not fold an unknown aperture into device, system, or peer memory.
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
-        return result;
-    }
+    // Any other aperture is unknown and is rejected.
+    // Do not fold an unknown aperture into device, system, or peer memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to write physical memory backing, result=%d", result);
+    return result;
 }
 
 // =====================================================================================================================
@@ -468,14 +462,11 @@ GAMresult PhysicalMemory::read(Aperture aperture, std::uint64_t physAddr, void* 
         GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
         return result;
     }
-    else
-    {
-        // Any other aperture is unknown and is rejected.
-        // Do not fold an unknown aperture into device, system, or peer memory.
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
-        return result;
-    }
+    // Any other aperture is unknown and is rejected.
+    // Do not fold an unknown aperture into device, system, or peer memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to read physical memory, result=%d", result);
+    return result;
 }
 
 // =====================================================================================================================
@@ -531,14 +522,11 @@ GAMresult PhysicalMemory::write(Aperture aperture, std::uint64_t physAddr, const
         GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
         return result;
     }
-    else
-    {
-        // Any other aperture is unknown and is rejected.
-        // Do not fold an unknown aperture into device, system, or peer memory.
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
-        return result;
-    }
+    // Any other aperture is unknown and is rejected.
+    // Do not fold an unknown aperture into device, system, or peer memory.
+    result = GAM_ERROR_INVALID_VALUE;
+    GAM_LOG_ERROR("failed to write physical memory, result=%d", result);
+    return result;
 }
 
 // =====================================================================================================================

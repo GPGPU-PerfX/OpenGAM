@@ -95,13 +95,10 @@ L2Cache::LineApertureClass L2Cache::getApertureClass(Aperture aperture)
     {
         return LineApertureClass::Peer;
     }
-    else
-    {
-        // Aperture is internal, so any other value breaks an internal invariant. Debug builds stop here. Release builds
-        // keep the previous result instead of inventing a new class.
-        GAM_ASSERT(false);
-        return LineApertureClass::Peer;
-    }
+    // Aperture is internal, so any other value breaks an internal invariant. Debug builds stop here. Release builds
+    // keep the previous result instead of inventing a new class.
+    GAM_ASSERT(false);
+    return LineApertureClass::Peer;
 }
 
 // =====================================================================================================================
