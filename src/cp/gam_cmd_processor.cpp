@@ -107,8 +107,6 @@ GAMresult CmdProcessor::readRunlistEntry(memory::Aperture aperture,
 }
 
 // =====================================================================================================================
-
-// =====================================================================================================================
 GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
                                       std::uint64_t    runlistPhysAddr,
                                       std::uint32_t    entryCount)
@@ -313,7 +311,7 @@ GAMresult CmdProcessor::serviceFetchUnits()
                 GAM_LOG_ERROR("failed to service fetch units, result=%d", result);
                 return result;
             }
-            if ((status == FetchUnitStepStatus::CompletedMethod) || (status == FetchUnitStepStatus::Switched))
+            else if ((status == FetchUnitStepStatus::CompletedMethod) || (status == FetchUnitStepStatus::Switched))
             {
                 progress = true;
             }
@@ -422,10 +420,11 @@ bool CmdProcessor::isChannelRunnableOnFetchUnit(std::uint32_t channelId, std::ui
     GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
 
     const Channel& channel = m_channels[channelId];
-    if ((!channel.isBound()) || channel.isFaulted() || (!channel.isPending()))
+    if (!channel.isBound() || channel.isFaulted() || !channel.isPending())
     {
         return false;
     }
+
     if (channel.getRunqueueSelector() != fetchUnitIndex)
     {
         return false;
@@ -770,7 +769,7 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
     GAM_ASSERT(pLeafAperture != nullptr);
 
     const Channel& channel = m_channels[channelId];
-    if ((!channel.isBound()) || (!gmmu::isVirtualAddressInRange(virtAddr)))
+    if (!channel.isBound() || !gmmu::isVirtualAddressInRange(virtAddr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
