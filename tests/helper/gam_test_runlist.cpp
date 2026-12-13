@@ -31,9 +31,11 @@ void GamTestRunlist::makeTsgEntry(std::uint32_t  tsgId,
     }
 
     std::uint32_t word0 = 0;
-    word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, word0, GAM_RUNLIST_ENTRY_WORD_0_TYPE_TSG);
-    word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_SCALE, word0, timesliceScale);
-    word0               = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_TIMEOUT, word0, timesliceTimeout);
+
+    word0 = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TYPE, word0, GAM_RUNLIST_ENTRY_WORD_0_TYPE_TSG);
+    word0 = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_SCALE, word0, timesliceScale);
+    word0 = GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_0_TIMESLICE_TIMEOUT, word0, timesliceTimeout);
+
     pWords[GAM_RUNLIST_ENTRY_WORD_0 / sizeof(std::uint32_t)] = word0;
     pWords[GAM_RUNLIST_ENTRY_WORD_1 / sizeof(std::uint32_t)] =
         GAM_FIELD_SET(GAM_RUNLIST_ENTRY_WORD_1_TSG_LENGTH, 0U, tsgLength);

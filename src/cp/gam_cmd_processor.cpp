@@ -138,7 +138,7 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
 
     // Decode the whole runlist before any channel, TSG, or fetch-unit changes, so a rejected runlist leaves every
     // binding and every new state unchanged.
-    bool             listed[kMaxChannelCount]                   = {};
+    bool             onRunlist[kMaxChannelCount]                = {};
     std::uint64_t    instBlockPhysAddrs[kMaxChannelCount]       = {};
     std::uint64_t    userdPhysAddrs[kMaxChannelCount]           = {};
     memory::Aperture instBlockApertures[kMaxChannelCount]       = {};
@@ -155,7 +155,8 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
     for (std::uint32_t i = 0; i < entryCount; ++i)
     {
         std::uint32_t words[kRunlistEntryWordCount] = {};
-        result                                      = readRunlistEntry(
+
+        result = readRunlistEntry(
             runlistAperture, runlistPhysAddr + (static_cast<std::uint64_t>(i) * kRunlistEntrySize), words);
         if (result != GAM_SUCCESS)
         {
@@ -194,7 +195,7 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
         else
         {
             // A channel entry must belong to a TSG, and each channel ID appears once.
-            if ((tsgRemaining == 0U) || (id >= kMaxChannelCount) || listed[id])
+            if ((tsgRemaining == 0U) || (id >= kMaxChannelCount) || onRunlist[id])
             {
                 result = GAM_ERROR_INVALID_VALUE;
                 GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
@@ -224,13 +225,15 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
             const std::uint64_t userdPtrLo       = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_USERD_PTR, word0);
             const std::uint64_t userdPtrHi       = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_1_USERD_PTR, word1);
             const std::uint32_t runqueueSelector = GAM_FIELD_GET(GAM_RUNLIST_ENTRY_WORD_0_RUNQUEUE_SELECTOR, word0);
-            listed[id]                           = true;
-            instBlockApertures[id]               = instAperture;
-            instBlockPhysAddrs[id]               = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
-            userdApertures[id]                   = userdAperture;
+
+            onRunlist[id]                = true;
+            instBlockApertures[id]       = instAperture;
+            instBlockPhysAddrs[id]       = (instPtrHi << 32) | (instPtrLo << gmmu::kInstanceBlockShift);
+            userdApertures[id]           = userdAperture;
             userdPhysAddrs[id]           = (userdPtrHi << 32) | (userdPtrLo << GAM_RUNLIST_ENTRY_USERD_PTR_SHIFT);
             channelTsgIds[id]            = currentTsgId;
             channelRunqueueSelectors[id] = runqueueSelector;
+
             GAM_ASSERT(pendingTsgs[currentTsgId].memberCount < kMaxChannelCount);
             pendingTsgs[currentTsgId].memberChannelIds[pendingTsgs[currentTsgId].memberCount] = id;
             ++pendingTsgs[currentTsgId].memberCount;
@@ -250,7 +253,7 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
 
     for (std::uint32_t channelId = 0; channelId < kMaxChannelCount; ++channelId)
     {
-        if (listed[channelId])
+        if (onRunlist[channelId])
         {
             m_channels[channelId].bind(instBlockApertures[channelId],
                                        instBlockPhysAddrs[channelId],
@@ -300,7 +303,7 @@ GAMresult CmdProcessor::serviceFetchUnits()
     GAMresult result   = GAM_SUCCESS;
     bool      progress = true;
 
-    for (std::uint32_t step = 0; (progress) && (step < kMaxServiceLogicalSteps); ++step)
+    for (std::uint32_t step = 0; progress && (step < kMaxServiceLogicalSteps); ++step)
     {
         progress = false;
         for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
@@ -403,14 +406,7 @@ void CmdProcessor::reloadTsgLogicalStepBudget(std::uint32_t tsgId)
     GAM_ASSERT(m_tsgs[tsgId].onRunlist);
 
     const std::uint32_t budget = m_tsgs[tsgId].timesliceTimeout << m_tsgs[tsgId].timesliceScale;
-    if (budget == 0U)
-    {
-        m_tsgs[tsgId].remainingLogicalSteps = kMinLogicalStepsPerTimeslice;
-    }
-    else
-    {
-        m_tsgs[tsgId].remainingLogicalSteps = budget;
-    }
+    m_tsgs[tsgId].remainingLogicalSteps = (budget == 0U) ? kMinLogicalStepsPerTimeslice : budget;
 }
 
 // =====================================================================================================================
@@ -429,6 +425,7 @@ bool CmdProcessor::isChannelRunnableOnFetchUnit(std::uint32_t channelId, std::ui
     {
         return false;
     }
+
     return true;
 }
 
@@ -450,6 +447,7 @@ bool CmdProcessor::isTsgRunnableOnFetchUnit(std::uint32_t tsgId, std::uint32_t f
             return true;
         }
     }
+
     return false;
 }
 
@@ -494,6 +492,7 @@ bool CmdProcessor::selectRunnableChannelOnFetchUnit(std::uint32_t fetchUnitIndex
             {
                 reloadTsgLogicalStepBudget(tsgId);
             }
+
             return true;
         }
     }
@@ -540,6 +539,7 @@ bool CmdProcessor::switchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex,
         {
             continue;
         }
+
         if (skipAcquireWaiters && m_channels[channelId].getSemaphoreAcquireWaitState().active)
         {
             continue;
@@ -640,6 +640,7 @@ bool CmdProcessor::handleUnsatisfiedAcquireSwitch(std::uint32_t fetchUnitIndex, 
         {
             return false;
         }
+
         haveWaitingPending = true;
     }
 
@@ -731,6 +732,7 @@ CmdProcessor::FetchUnitStepStatus CmdProcessor::stepFetchUnit(std::uint32_t fetc
         {
             --m_tsgs[tsgId].remainingLogicalSteps;
         }
+
         if (switchToNextPendingChannelInTsg(fetchUnitIndex, channelId, false))
         {
             return FetchUnitStepStatus::CompletedMethod;
@@ -744,7 +746,7 @@ CmdProcessor::FetchUnitStepStatus CmdProcessor::stepFetchUnit(std::uint32_t fetc
         {
             --m_tsgs[tsgId].remainingLogicalSteps;
         }
-        if (m_tsgs[tsgId].remainingLogicalSteps == 0U)
+        else if (m_tsgs[tsgId].remainingLogicalSteps == 0U)
         {
             if (rotateToNextRunnableTsg(fetchUnitIndex))
             {
@@ -752,10 +754,12 @@ CmdProcessor::FetchUnitStepStatus CmdProcessor::stepFetchUnit(std::uint32_t fetc
             }
             fetchUnit = {};
         }
+
         return FetchUnitStepStatus::CompletedMethod;
     }
 }
 
+// =====================================================================================================================
 GAMresult CmdProcessor::translate(std::uint32_t     channelId,
                                   std::uint64_t     virtAddr,
                                   gmmu::AccessType  accessType,
@@ -778,7 +782,7 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
 
     memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
     std::uint64_t    pageDirectoryBase     = 0;
-    result                                 = gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
+    result = gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
                                                       channel.getInstanceBlockAperture(),
                                                       channel.getInstanceBlockPhysAddr(),
                                                       &pageDirectoryAperture,
@@ -1284,6 +1288,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
     {
         channel.clearPending();
     }
+
     return result;
 }
 
@@ -1495,12 +1500,12 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
 
         bool waitingOnAcquire = false;
         result                = executeMethod(channelId,
-                               pState,
-                               pbState.methodDwordAddr << 2,
-                               word,
-                               pbState.subchannel,
-                               &waitingOnAcquire,
-                               pSchedulerEffect);
+                                              pState,
+                                              pbState.methodDwordAddr << 2,
+                                              word,
+                                              pbState.subchannel,
+                                              &waitingOnAcquire,
+                                              pSchedulerEffect);
         if (result != GAM_SUCCESS)
         {
             channel.setPushbufferDecodeState(pbState);

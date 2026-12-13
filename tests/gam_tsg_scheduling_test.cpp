@@ -46,17 +46,19 @@ constexpr std::uint64_t kSemaphoreVirtBase         = 0x0000000030000000ULL;
 std::uint32_t makeIncrHeader(std::uint32_t methodByteAddr, std::uint32_t count)
 {
     std::uint32_t header = 0;
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING);
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING);
     return header;
 }
 
 std::uint32_t makeNonIncrHeader(std::uint32_t methodByteAddr, std::uint32_t count)
 {
     std::uint32_t header = 0;
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
-    header               = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
     header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING);
     return header;
 }
@@ -74,10 +76,11 @@ std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwor
     return word1;
 }
 
-std::uint32_t makeSemExecuteAcquire(bool acquireSwitchTsg)
+std::uint32_t makeSemaExecuteAcquire(bool acquireSwitchTsg)
 {
     std::uint32_t data = 0;
-    data               = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, data, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE);
+
+    data = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, data, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE);
     data = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, data, GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
     data = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_ACQUIRE_SWITCH_TSG,
                          data,
@@ -86,10 +89,11 @@ std::uint32_t makeSemExecuteAcquire(bool acquireSwitchTsg)
     return data;
 }
 
-std::uint32_t makeSemExecuteRelease()
+std::uint32_t makeSemaExecuteRelease()
 {
     std::uint32_t data = 0;
-    data               = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, data, GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE);
+
+    data = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, data, GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE);
     data = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, data, GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
     data =
         GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP, data, GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DISABLED);
@@ -260,7 +264,7 @@ TEST_F(GamTsgSchedulingTest, SameTsgAcquireThenReleaseCompletesInOneService)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(true),
+        makeSemaExecuteAcquire(true),
     };
     writePushbuffer(0, acquirePb);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(acquirePb.size()));
@@ -273,7 +277,7 @@ TEST_F(GamTsgSchedulingTest, SameTsgAcquireThenReleaseCompletesInOneService)
         0U,
         1U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(1, releasePb);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(releasePb.size()));
@@ -327,7 +331,7 @@ TEST_F(GamTsgSchedulingTest, TwoTsgsWithBudgetOneAlternateMethods)
         0U,
         0x12U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(0, pbA);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(pbA.size()));
@@ -341,7 +345,7 @@ TEST_F(GamTsgSchedulingTest, TwoTsgsWithBudgetOneAlternateMethods)
         0U,
         0x22U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(1, pbB);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(pbB.size()));
@@ -390,7 +394,7 @@ TEST_F(GamTsgSchedulingTest, AcquireSwitchTsgDisabledStaysInTsg)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(false),
+        makeSemaExecuteAcquire(false),
     };
     writePushbuffer(0, acquirePb);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(acquirePb.size()));
@@ -402,7 +406,7 @@ TEST_F(GamTsgSchedulingTest, AcquireSwitchTsgDisabledStaysInTsg)
         0U,
         0x99U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(1, releasePb);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(releasePb.size()));
@@ -453,7 +457,7 @@ TEST_F(GamTsgSchedulingTest, YieldLeaveTsgAllowsNextTsg)
         0U,
         0x44U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(0, yieldPb);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(yieldPb.size()));
@@ -465,7 +469,7 @@ TEST_F(GamTsgSchedulingTest, YieldLeaveTsgAllowsNextTsg)
         0U,
         0x55U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(1, releasePb);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(releasePb.size()));
@@ -517,7 +521,7 @@ TEST_F(GamTsgSchedulingTest, DualFetchUnitsDoNotStealOtherRunqueue)
         0U,
         0xA1U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(0, pbA);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(pbA.size()));
@@ -529,7 +533,7 @@ TEST_F(GamTsgSchedulingTest, DualFetchUnitsDoNotStealOtherRunqueue)
         0U,
         0xB1U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(1, pbB);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(pbB.size()));
@@ -601,7 +605,7 @@ TEST_F(GamTsgSchedulingTest, TwoWaitingChannelsWithSwitchEnabledLeaveTsg)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(true),
+        makeSemaExecuteAcquire(true),
     };
     writePushbuffer(0, acquireA);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(acquireA.size()));
@@ -613,7 +617,7 @@ TEST_F(GamTsgSchedulingTest, TwoWaitingChannelsWithSwitchEnabledLeaveTsg)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(true),
+        makeSemaExecuteAcquire(true),
     };
     writePushbuffer(1, acquireB);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(acquireB.size()));
@@ -625,7 +629,7 @@ TEST_F(GamTsgSchedulingTest, TwoWaitingChannelsWithSwitchEnabledLeaveTsg)
         0U,
         0x77U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(2, releaseC);
     writeGpfifoEntry(2, 0, kPbC, static_cast<std::uint32_t>(releaseC.size()));
@@ -678,7 +682,7 @@ TEST_F(GamTsgSchedulingTest, TwoWaitingChannelsWithSwitchDisabledStayInTsg)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(false),
+        makeSemaExecuteAcquire(false),
     };
     writePushbuffer(0, acquireA);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(acquireA.size()));
@@ -690,7 +694,7 @@ TEST_F(GamTsgSchedulingTest, TwoWaitingChannelsWithSwitchDisabledStayInTsg)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(false),
+        makeSemaExecuteAcquire(false),
     };
     writePushbuffer(1, acquireB);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(acquireB.size()));
@@ -702,7 +706,7 @@ TEST_F(GamTsgSchedulingTest, TwoWaitingChannelsWithSwitchDisabledStayInTsg)
         0U,
         0x77U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(2, releaseC);
     writeGpfifoEntry(2, 0, kPbC, static_cast<std::uint32_t>(releaseC.size()));
@@ -756,7 +760,7 @@ TEST_F(GamTsgSchedulingTest, ReleaseFromOtherTsgWakesAcquireInSameService)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(true),
+        makeSemaExecuteAcquire(true),
     };
     writePushbuffer(0, acquireA);
     writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(acquireA.size()));
@@ -768,7 +772,7 @@ TEST_F(GamTsgSchedulingTest, ReleaseFromOtherTsgWakesAcquireInSameService)
         0U,
         1U,
         0U,
-        makeSemExecuteAcquire(true),
+        makeSemaExecuteAcquire(true),
     };
     writePushbuffer(1, acquireB);
     writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(acquireB.size()));
@@ -780,7 +784,7 @@ TEST_F(GamTsgSchedulingTest, ReleaseFromOtherTsgWakesAcquireInSameService)
         0U,
         1U,
         0U,
-        makeSemExecuteRelease(),
+        makeSemaExecuteRelease(),
     };
     writePushbuffer(2, releaseA);
     writeGpfifoEntry(2, 0, kPbC, static_cast<std::uint32_t>(releaseA.size()));

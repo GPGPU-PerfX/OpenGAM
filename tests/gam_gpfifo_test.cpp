@@ -96,7 +96,7 @@ std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwor
     return word1;
 }
 
-std::uint32_t makeSemExecuteRelease(bool payload64)
+std::uint32_t makeSemaExecuteRelease(bool payload64)
 {
     std::uint32_t data = 0;
     data               = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, data, GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE);
@@ -279,7 +279,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease32WritesPayloadAndAdvancesGet)
         static_cast<std::uint32_t>(kSemaphoreVirtBase >> 32),
         payload,
         0U,
-        makeSemExecuteRelease(false),
+        makeSemaExecuteRelease(false),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
@@ -305,7 +305,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease64RequiresEightByteAlignment)
         0U,
         0x11111111U,
         0x22222222U,
-        makeSemExecuteRelease(true),
+        makeSemaExecuteRelease(true),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
@@ -326,7 +326,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease64WritesEightBytes)
         0U,
         static_cast<std::uint32_t>(payload),
         static_cast<std::uint32_t>(payload >> 32),
-        makeSemExecuteRelease(true),
+        makeSemaExecuteRelease(true),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
@@ -447,7 +447,7 @@ TEST_F(GamGpfifoTest, SemaphoreReleaseToReadOnlyPageReturnsNotPermittedAndStopsT
         static_cast<std::uint32_t>(kSemaphoreVirtBase >> 32),
         0xA5A5A5A5U,
         0U,
-        makeSemExecuteRelease(false),
+        makeSemaExecuteRelease(false),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
@@ -476,7 +476,7 @@ TEST_F(GamGpfifoTest, ReadOnlyGpfifoAndPushbufferPagesStillExecute)
         static_cast<std::uint32_t>(kSemaphoreVirtBase >> 32),
         payload,
         0U,
-        makeSemExecuteRelease(false),
+        makeSemaExecuteRelease(false),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
@@ -527,7 +527,7 @@ TEST_F(GamGpfifoTest, SubmitServicesAlreadyPendingWork)
         0U,
         payload,
         0U,
-        makeSemExecuteRelease(false),
+        makeSemaExecuteRelease(false),
     };
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));

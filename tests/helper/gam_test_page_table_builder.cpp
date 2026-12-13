@@ -67,7 +67,8 @@ GAMresult GamTestPageTableBuilder::mapPage(std::uint64_t rootPhysAddr,
         const std::uint64_t entryPhysAddr =
             tablePhysAddr + (getIndex(virtAddr, level) * gam::gmmu::kPageTableEntrySize);
         std::uint64_t entry = 0;
-        result              = readEntry(entryPhysAddr, &entry);
+
+        result = readEntry(entryPhysAddr, &entry);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to map test page, result=%d", result);
@@ -77,7 +78,8 @@ GAMresult GamTestPageTableBuilder::mapPage(std::uint64_t rootPhysAddr,
         if (!gam::gmmu::pageDirectoryEntryIsValid(entry))
         {
             std::uint64_t nextPhysAddr = 0;
-            result                     = m_pAllocator->allocate(1, &nextPhysAddr);
+
+            result = m_pAllocator->allocate(1, &nextPhysAddr);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to map test page, result=%d", result);
