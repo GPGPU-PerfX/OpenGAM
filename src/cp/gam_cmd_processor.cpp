@@ -416,6 +416,7 @@ bool CmdProcessor::isTsgOnRunlist(std::uint32_t tsgId) const
     return m_tsgs[tsgId].onRunlist;
 }
 
+// =====================================================================================================================
 bool CmdProcessor::isTsgPreempted(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
