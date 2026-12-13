@@ -142,6 +142,15 @@ std::uint32_t GamTestRunlist::makeDoorbell(std::uint32_t channelId, std::uint32_
 }
 
 // =====================================================================================================================
+std::uint32_t GamTestRunlist::makePreempt(std::uint32_t type, std::uint32_t id)
+{
+    std::uint32_t value = 0;
+    value               = GAM_FIELD_SET(GAM_REG_RUNLIST_PREEMPT_ID, value, id);
+    value               = GAM_FIELD_SET(GAM_REG_RUNLIST_PREEMPT_TYPE, value, type);
+    return value;
+}
+
+// =====================================================================================================================
 GAMresult GamTestRunlist::submit(GAMgpu gpu, std::uint64_t runlistPhysAddr, std::uint32_t length)
 {
     GAMresult result = GAM_SUCCESS;

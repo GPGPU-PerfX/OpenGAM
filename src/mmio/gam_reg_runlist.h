@@ -45,13 +45,23 @@ inline constexpr std::uint32_t kRunlistSubmitInfo = GAM_REG_RUNLIST_SUBMIT_INFO 
 // Bank-relative offset of GAM_REG_RUNLIST_DOORBELL.
 inline constexpr std::uint32_t kRunlistDoorbell = GAM_REG_RUNLIST_DOORBELL - kRunlistBankBase;
 
+// Bank-relative offset of GAM_REG_RUNLIST_PREEMPT.
+inline constexpr std::uint32_t kRunlistPreempt = GAM_REG_RUNLIST_PREEMPT - kRunlistBankBase;
+
+// Bank-relative offset of GAM_REG_RUNLIST_INTR.
+inline constexpr std::uint32_t kRunlistIntr = GAM_REG_RUNLIST_INTR - kRunlistBankBase;
+
 static_assert(GAM_REG_RUNLIST_SUBMIT_BASE_LO >= kRunlistBankBase,
               "GAM_REG_RUNLIST_SUBMIT_BASE_LO must lie in the bank");
 static_assert(kRunlistDoorbell < kRunlistBankSize, "GAM_REG_RUNLIST_DOORBELL must lie in the runlist bank");
+static_assert(kRunlistPreempt < kRunlistBankSize, "GAM_REG_RUNLIST_PREEMPT must lie in the runlist bank");
+static_assert(kRunlistIntr < kRunlistBankSize, "GAM_REG_RUNLIST_INTR must lie in the runlist bank");
 static_assert(kRunlistSubmitBaseLo < kRunlistSubmitBaseHi, "submit base registers must be in address order");
 static_assert(kRunlistSubmitBaseHi < kRunlistSubmit, "the submit register must follow the submit base registers");
 static_assert(kRunlistSubmit < kRunlistSubmitInfo, "the submit status register must follow the submit register");
 static_assert(kRunlistSubmitInfo < kRunlistDoorbell, "the doorbell register must follow the submit registers");
+static_assert(kRunlistDoorbell < kRunlistPreempt, "the preempt register must follow the doorbell register");
+static_assert(kRunlistPreempt < kRunlistIntr, "the interrupt register must follow the preempt register");
 
 } // namespace mmio
 } // namespace gam

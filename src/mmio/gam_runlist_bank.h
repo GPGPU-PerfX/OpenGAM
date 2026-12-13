@@ -7,11 +7,14 @@
  * @file gam_runlist_bank.h
  * @brief Internal runlist register bank.
  *
- * A `gam::mmio::RunlistBank` holds the runlist submit registers and the doorbell register. Writes to the submit base
- * registers only stage values. A write to `GAM_REG_RUNLIST_SUBMIT` submits the runlist to the command processor and
- * completes in the same call, so the submit status never reads pending. A write to `GAM_REG_RUNLIST_DOORBELL` marks a
- * channel as pending and, when the channel is bound, services its GPFIFO. The bank holds a non-owning pointer to the
- * GPU's command processor, which must outlive the bank. The bank takes no locks; the owning GPU serializes every call.
+ * A `gam::mmio::RunlistBank` holds the runlist submit registers, the doorbell register, the preemption register, and
+ * the interrupt status latch. Writes to the submit base registers only stage values. A write to
+ * `GAM_REG_RUNLIST_SUBMIT` submits the runlist to the command processor and completes in the same call, so the submit
+ * status never reads pending. A write to `GAM_REG_RUNLIST_DOORBELL` marks a channel as pending and, when the channel is
+ * bound, services its GPFIFO. A write to `GAM_REG_RUNLIST_PREEMPT` swaps out the target timeslice group or the whole
+ * runlist at a method boundary and sets the matching completion bit in `GAM_REG_RUNLIST_INTR`. The bank holds a
+ * non-owning pointer to the GPU's command processor, which must outlive the bank. The bank takes no locks; the owning
+ * GPU serializes every call.
  */
 
 #ifndef OPENGAM_MMIO_GAM_RUNLIST_BANK_H
@@ -32,8 +35,8 @@ namespace mmio
 class RunlistBank
 {
 public:
-    // Construct the bank with every register at its reset value. pCmdProcessor receives runlist submits and doorbells
-    // and must outlive the bank.
+    // Construct the bank with every register at its reset value. pCmdProcessor receives runlist submits, doorbells, and
+    // preemption requests and must outlive the bank.
     explicit RunlistBank(cp::CmdProcessor* pCmdProcessor);
 
     // Not copyable.
@@ -63,6 +66,13 @@ private:
     // no channel changes. A service failure leaves the channel pending and faulted.
     GAMresult ringDoorbell(std::uint32_t value);
 
+    // Request a TSG or runlist preemption from the command processor and update the preempt, submit-info, and interrupt
+    // shadows on success.
+    GAMresult writePreempt(std::uint32_t value);
+
+    // Clear interrupt completion bits that are set in value. Writing 0 to a bit leaves it unchanged.
+    void writeIntr(std::uint32_t value);
+
     // Non-owning pointer to the command processor that owns the channels.
     cp::CmdProcessor* m_pCmdProcessor;
 
@@ -74,6 +84,15 @@ private:
 
     // Last successfully submitted value of GAM_REG_RUNLIST_SUBMIT.
     std::uint32_t m_submit;
+
+    // Shadow of GAM_REG_RUNLIST_SUBMIT_INFO. PENDING and PREEMPTED_OFFSET always read 0.
+    std::uint32_t m_submitInfo;
+
+    // Last successful TYPE and ID written to GAM_REG_RUNLIST_PREEMPT. Pending bits always read 0.
+    std::uint32_t m_preempt;
+
+    // Shadow of GAM_REG_RUNLIST_INTR completion bits.
+    std::uint32_t m_intr;
 };
 
 } // namespace mmio

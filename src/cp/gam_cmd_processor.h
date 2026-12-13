@@ -12,14 +12,16 @@
  * channels with the channels it lists; each listed channel is bound to the instance block and USERD named by its
  * runlist entry, and records that entry's TSG ID and run-queue selector. Each listed TSG stores its timeslice scale,
  * timeslice timeout, ordered member channel IDs, and a remaining logical-step budget. The command processor also holds
- * a table of fetch units. A successful submit clears the fetch units to idle and reloads every listed TSG budget. After
- * a successful bind, or after a doorbell write marks a channel pending, `serviceFetchUnits` advances each fetch unit by
- * logical steps until every unit has no progress or an explicit step cap is reached. One logical step is one Host or
- * engine method. An unsatisfied Host semaphore acquire leaves the channel on that method, keeps it pending, and first
- * switches to the next pending channel in the same TSG and run queue. Host methods implemented here include SET_OBJECT
- * (checks the copy-engine class), NOP, WFI, YIELD, semaphore address and payload, semaphore acquire and release, and
- * memory-operation words A through D. Engine methods on subchannels 0 through 4 are forwarded to the GPU copy engine.
- * The command processor does not expose a public handle.
+ * a table of fetch units. A successful submit clears the fetch units to idle, reloads every listed TSG budget, and
+ * clears every preempted mark. A preemption request marks the target TSG or every on-runlist TSG as preempted and
+ * clears the matching fetch-unit current channel. After a successful bind, or after a doorbell write marks a channel
+ * pending, `serviceFetchUnits` advances each fetch unit by logical steps until every unit has no progress or an
+ * explicit step cap is reached. One logical step is one Host or engine method. An unsatisfied Host semaphore acquire
+ * leaves the channel on that method, keeps it pending, and first switches to the next pending channel in the same TSG
+ * and run queue. Host methods implemented here include SET_OBJECT (checks the copy-engine class), NOP, WFI, YIELD,
+ * semaphore address and payload, semaphore acquire and release, and memory-operation words A through D. Engine methods
+ * on subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor does not expose a public
+ * handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -64,6 +66,9 @@ struct TsgEntry
 {
     // True when this TSG ID is on the runlist saved by the last successful submit.
     bool onRunlist;
+
+    // True when this TSG was preempted and must not be scheduled until a later successful submit lists it again.
+    bool preempted;
 
     // Timeslice scale from the TSG header. Meaningful when onRunlist is true.
     std::uint32_t timesliceScale;
@@ -131,6 +136,16 @@ public:
     // Advance every fetch unit by logical steps until each unit has no progress or kMaxServiceLogicalSteps is reached.
     GAMresult serviceFetchUnits();
 
+    // Preempt the target named by type and id. type is GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST or
+    // GAM_REG_RUNLIST_PREEMPT_TYPE_TSG. For a TSG preemption of an on-runlist ID, set *pPreemptedTsgValid and
+    // *pPreemptedTsgId. Host channel state is already at the last method boundary; this call clears matching fetch-unit
+    // current channels and marks the target TSG or every on-runlist TSG as preempted. Semaphore acquire wait snapshots
+    // are kept. Channel pending bits are not cleared.
+    GAMresult requestPreemption(std::uint32_t  type,
+                                std::uint32_t  id,
+                                bool*          pPreemptedTsgValid,
+                                std::uint32_t* pPreemptedTsgId);
+
     // Mark the channel channelId, in the range 0 .. kMaxChannelCount-1, as pending.
     void notifyChannelPending(std::uint32_t channelId);
 
@@ -139,6 +154,9 @@ public:
 
     // Return true when tsgId is on the runlist saved by the last successful submit.
     bool isTsgOnRunlist(std::uint32_t tsgId) const;
+
+    // Return true when tsgId is marked preempted.
+    bool isTsgPreempted(std::uint32_t tsgId) const;
 
     // Return the timeslice scale of tsgId when it is on the saved runlist.
     std::uint32_t getTsgTimesliceScale(std::uint32_t tsgId) const;
