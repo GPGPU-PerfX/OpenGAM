@@ -5,6 +5,8 @@
 
 #include "gam_cmd_processor.h"
 
+#include <opengam_registers.h>
+
 #include "gam_aperture.h"
 #include "gam_assert.h"
 #include "gam_copy_engine_methods.h"
@@ -325,6 +327,76 @@ GAMresult CmdProcessor::serviceFetchUnits()
 }
 
 // =====================================================================================================================
+GAMresult CmdProcessor::requestPreemption(std::uint32_t  type,
+                                          std::uint32_t  id,
+                                          bool*          pPreemptedTsgValid,
+                                          std::uint32_t* pPreemptedTsgId)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pPreemptedTsgValid != nullptr);
+    GAM_ASSERT(pPreemptedTsgId != nullptr);
+
+    *pPreemptedTsgValid = false;
+    *pPreemptedTsgId    = 0;
+
+    if (type == GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST)
+    {
+        for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+        {
+            m_fetchUnits[fetchUnitIndex] = {};
+        }
+
+        for (std::uint32_t tsgId = 0; tsgId < kMaxTsgCount; ++tsgId)
+        {
+            if (m_tsgs[tsgId].onRunlist)
+            {
+                m_tsgs[tsgId].preempted = true;
+            }
+        }
+
+        return result;
+    }
+
+    if (type != GAM_REG_RUNLIST_PREEMPT_TYPE_TSG)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to request preemption, result=%d", result);
+        return result;
+    }
+
+    if (id >= kMaxTsgCount)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to request preemption, result=%d", result);
+        return result;
+    }
+
+    if (!m_tsgs[id].onRunlist)
+    {
+        // Accept a TSG preemption of an ID that is not on the runlist and report no SUBMIT_INFO TSG.
+        return result;
+    }
+
+    m_tsgs[id].preempted = true;
+
+    for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+    {
+        FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+        if (fetchUnit.hasCurrentChannel && (fetchUnit.currentTsgId == id))
+        {
+            // Host state was written back at the end of the last logical step.
+            fetchUnit = {};
+        }
+    }
+
+    *pPreemptedTsgValid = true;
+    *pPreemptedTsgId    = id;
+
+    return result;
+}
+
+// =====================================================================================================================
 void CmdProcessor::notifyChannelPending(std::uint32_t channelId)
 {
     GAM_ASSERT(channelId < kMaxChannelCount);
@@ -343,6 +415,13 @@ bool CmdProcessor::isTsgOnRunlist(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
     return m_tsgs[tsgId].onRunlist;
+}
+
+bool CmdProcessor::isTsgPreempted(std::uint32_t tsgId) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+
+    return m_tsgs[tsgId].preempted;
 }
 
 // =====================================================================================================================
@@ -437,6 +516,11 @@ bool CmdProcessor::isTsgRunnableOnFetchUnit(std::uint32_t tsgId, std::uint32_t f
     GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
 
     if (!m_tsgs[tsgId].onRunlist)
+    {
+        return false;
+    }
+
+    if (m_tsgs[tsgId].preempted)
     {
         return false;
     }

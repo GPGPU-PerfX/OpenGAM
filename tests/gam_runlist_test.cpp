@@ -138,6 +138,8 @@ TEST_F(GamRunlistTest, RegistersResetToZeroAndUnimplementedOffsetsAreRejected)
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT_BASE_HI), 0U);
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT), 0U);
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT_INFO), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_RUNLIST_PREEMPT), 0U);
+    EXPECT_EQ(readRegister(GAM_REG_RUNLIST_INTR), 0U);
 
     std::uint32_t value = kSentinelValue;
     for (std::uint32_t offset : kUnimplementedRunlistOffsets)

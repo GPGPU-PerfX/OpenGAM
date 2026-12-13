@@ -364,11 +364,29 @@
 /** Starting entry offset in the runlist. Only 0 is accepted. */
 #define GAM_REG_RUNLIST_SUBMIT_OFFSET 31 : 16
 
-/** Runlist submit status register. Read-only. A write returns ::GAM_ERROR_INVALID_VALUE. */
+/**
+ * Runlist submit status register. Read-only. A write returns ::GAM_ERROR_INVALID_VALUE. Resets to 0 when the GPU is
+ * created and on ::gamGpuReset.
+ *
+ * After a successful TSG preemption of a timeslice group that is on the runlist,
+ * ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID holds that TSG ID and
+ * ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID_VALID reads 1. After a runlist preemption, or after a TSG preemption of
+ * an ID that is not on the runlist, the valid bit reads 0. ::GAM_REG_RUNLIST_SUBMIT_INFO_PENDING always reads 0 after a
+ * submit write returns. ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_OFFSET always reads 0.
+ */
 #define GAM_REG_RUNLIST_SUBMIT_INFO 0x0000300CU
+
+/** TSG ID reported after a successful TSG preemption. Meaningful when the valid bit is 1. */
+#define GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID 13 : 0
+
+/** 1 when ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID holds a TSG ID from the last successful TSG preemption. */
+#define GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID_VALID 14 : 14
 
 /** 1 while a submitted runlist is being processed and 0 when idle. Always reads 0 after a submit write returns. */
 #define GAM_REG_RUNLIST_SUBMIT_INFO_PENDING 15 : 15
+
+/** Entry offset reported with a preemption. Always reads 0. */
+#define GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_OFFSET 31 : 16
 
 /**
  * Runlist doorbell register. Write-only; a read returns ::GAM_ERROR_INVALID_VALUE.
@@ -387,6 +405,59 @@
 
 /** GPU function that owns the channel. Only 0, the physical function, is accepted. */
 #define GAM_REG_RUNLIST_DOORBELL_FUNCTION_ID 21 : 16
+
+/**
+ * Runlist preemption register. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset.
+ *
+ * A write requests a timeslice-group or runlist preemption and completes before ::gamGpuWriteRegister returns, so
+ * ::GAM_REG_RUNLIST_PREEMPT_TSG_PREEMPT_PENDING and ::GAM_REG_RUNLIST_PREEMPT_RUNLIST_PREEMPT_PENDING always read 0
+ * afterward. ::GAM_REG_RUNLIST_PREEMPT_TYPE selects the target: ::GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST stops every
+ * timeslice group on the runlist, and ::GAM_REG_RUNLIST_PREEMPT_TYPE_TSG stops the timeslice group named by
+ * ::GAM_REG_RUNLIST_PREEMPT_ID. On success the matching completion bit in ::GAM_REG_RUNLIST_INTR is set. Host channel
+ * state stays at the last method boundary; engine context is not saved. A preempted timeslice group is not scheduled
+ * again until a later successful runlist submit lists it. An unsupported TYPE returns ::GAM_ERROR_INVALID_VALUE and
+ * changes nothing. A read returns the TYPE and ID of the last successful write.
+ */
+#define GAM_REG_RUNLIST_PREEMPT 0x00003098U
+
+/** Timeslice group ID used when ::GAM_REG_RUNLIST_PREEMPT_TYPE is ::GAM_REG_RUNLIST_PREEMPT_TYPE_TSG. */
+#define GAM_REG_RUNLIST_PREEMPT_ID 11 : 0
+
+/**
+ * Read-only. 1 while a TSG preemption is in progress and 0 when idle. Writes ignore this bit. Always reads 0 after a
+ * preemption write returns.
+ */
+#define GAM_REG_RUNLIST_PREEMPT_TSG_PREEMPT_PENDING 20 : 20
+
+/**
+ * Read-only. 1 while a runlist preemption is in progress and 0 when idle. Writes ignore this bit. Always reads 0 after
+ * a preemption write returns.
+ */
+#define GAM_REG_RUNLIST_PREEMPT_RUNLIST_PREEMPT_PENDING 21 : 21
+
+/** Kind of preemption requested by a write. */
+#define GAM_REG_RUNLIST_PREEMPT_TYPE 25 : 24
+
+/** Preempt every timeslice group on the runlist. */
+#define GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST 0U
+
+/** Preempt the timeslice group named by ::GAM_REG_RUNLIST_PREEMPT_ID. */
+#define GAM_REG_RUNLIST_PREEMPT_TYPE_TSG 1U
+
+/**
+ * Runlist interrupt status register. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset.
+ *
+ * Preemption completion bits become 1 when the matching preemption write finishes successfully. Writing 1 to a
+ * completion bit clears it; writing 0 has no effect. Other bits are reserved: reads return 0 and writes ignore them.
+ * This register is a model-visible latch only; it does not deliver a host interrupt.
+ */
+#define GAM_REG_RUNLIST_INTR 0x00003100U
+
+/** 1 after a successful TSG preemption until software clears it. */
+#define GAM_REG_RUNLIST_INTR_TSG_PREEMPT_COMPLETE 8 : 8
+
+/** 1 after a successful runlist preemption until software clears it. */
+#define GAM_REG_RUNLIST_INTR_RUNLIST_PREEMPT_COMPLETE 9 : 9
 
 /** @} */
 

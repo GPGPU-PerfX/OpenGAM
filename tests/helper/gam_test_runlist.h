@@ -70,6 +70,9 @@ public:
     // Return the GAM_REG_RUNLIST_DOORBELL value for channelId of functionId.
     static std::uint32_t makeDoorbell(std::uint32_t channelId, std::uint32_t functionId);
 
+    // Return the GAM_REG_RUNLIST_PREEMPT value for type and id.
+    static std::uint32_t makePreempt(std::uint32_t type, std::uint32_t id);
+
     // Stage the device-memory runlist at runlistPhysAddr and submit length entries from offset 0 on gpu.
     static GAMresult submit(GAMgpu gpu, std::uint64_t runlistPhysAddr, std::uint32_t length);
 
