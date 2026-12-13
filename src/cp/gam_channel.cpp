@@ -25,9 +25,11 @@ Channel::Channel()
     , m_pending(false)
     , m_faulted(false)
     , m_pbState()
+    , m_acquireWait()
     , m_copyEngineMethodState()
 {
     clearPushbufferDecodeState();
+    clearSemaphoreAcquireWaitState();
     clearCopyEngineMethodState();
 }
 
@@ -98,6 +100,12 @@ const PushbufferDecodeState& Channel::getPushbufferDecodeState() const
 }
 
 // =====================================================================================================================
+const SemaphoreAcquireWaitState& Channel::getSemaphoreAcquireWaitState() const
+{
+    return m_acquireWait;
+}
+
+// =====================================================================================================================
 void Channel::bind(memory::Aperture instBlockAperture,
                    std::uint64_t    instBlockPhysAddr,
                    memory::Aperture userdAperture,
@@ -127,6 +135,7 @@ void Channel::unbind()
     m_runqueueSelector  = 0;
     m_faulted           = false;
     clearPushbufferDecodeState();
+    clearSemaphoreAcquireWaitState();
     clearCopyEngineMethodState();
 }
 
@@ -147,6 +156,7 @@ void Channel::setFaulted()
 {
     m_faulted = true;
     clearPushbufferDecodeState();
+    clearSemaphoreAcquireWaitState();
 }
 
 // =====================================================================================================================
@@ -158,11 +168,29 @@ void Channel::setPushbufferDecodeState(const PushbufferDecodeState& state)
 // =====================================================================================================================
 void Channel::clearPushbufferDecodeState()
 {
-    m_pbState.active          = false;
-    m_pbState.secondaryOp     = 0;
-    m_pbState.methodDwordAddr = 0;
-    m_pbState.remainingCount  = 0;
-    m_pbState.subchannel      = 0;
+    m_pbState.active           = false;
+    m_pbState.secondaryOp      = 0;
+    m_pbState.methodDwordAddr  = 0;
+    m_pbState.remainingCount   = 0;
+    m_pbState.subchannel       = 0;
+    m_pbState.segmentWordIndex = 0;
+}
+
+// =====================================================================================================================
+void Channel::setSemaphoreAcquireWaitState(const SemaphoreAcquireWaitState& state)
+{
+    m_acquireWait = state;
+}
+
+// =====================================================================================================================
+void Channel::clearSemaphoreAcquireWaitState()
+{
+    m_acquireWait.active           = false;
+    m_acquireWait.operation        = 0;
+    m_acquireWait.acquireSwitchTsg = false;
+    m_acquireWait.virtAddr         = 0;
+    m_acquireWait.payload          = 0;
+    m_acquireWait.payloadSize      = 0;
 }
 
 // =====================================================================================================================
