@@ -1201,38 +1201,28 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
         return result;
     }
 
-    // Skip empty GPFIFO work and control NOP entries until one method runs or the ring is empty.
+    // Skip empty GPFIFO work and control NOP entries until one method runs, an acquire waits, or the ring is empty.
+    // The instance block and USERD are written once, after the loop stops.
+    bool waitingOnAcquire = false;
+    bool executedMethod   = false;
+    bool entryComplete    = false;
     while (state.gpfifoGet != state.gpfifoPut)
     {
-        bool waitingOnAcquire = false;
-        bool executedMethod   = false;
-        bool entryComplete    = false;
+        waitingOnAcquire = false;
+        executedMethod   = false;
+        entryComplete    = false;
 
         result = processGpfifoEntryOneStep(
             channelId, &state, &waitingOnAcquire, &executedMethod, &entryComplete, pSchedulerEffect);
         if (result != GAM_SUCCESS)
         {
-            const GAMresult saveResult = saveChannelHostState(channel, state);
             channel.setFaulted();
-            if (saveResult != GAM_SUCCESS)
-            {
-                result = saveResult;
-            }
-            GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
-            return result;
+            break;
         }
 
         if (waitingOnAcquire)
         {
-            result = saveChannelHostState(channel, state);
-            if (result != GAM_SUCCESS)
-            {
-                channel.setFaulted();
-                GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
-                return result;
-            }
-            *pWaitingOnAcquire = true;
-            return result;
+            break;
         }
 
         if (entryComplete)
@@ -1245,44 +1235,46 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
 
         if (executedMethod)
         {
-            result = saveChannelHostState(channel, state);
-            if (result != GAM_SUCCESS)
-            {
-                channel.setFaulted();
-                GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
-                return result;
-            }
-
-            if ((state.gpfifoGet == state.gpfifoPut) && (!channel.getPushbufferDecodeState().active) &&
-                (!channel.getSemaphoreAcquireWaitState().active))
-            {
-                channel.clearPending();
-            }
-
-            *pMadeProgress = true;
-            return result;
+            break;
         }
 
-        // Entry produced no method (control NOP or empty length). Advance and continue.
+        // A GPFIFO entry that neither completes nor executes a method is invalid.
         if (!entryComplete)
         {
             channel.setFaulted();
-            result                     = GAM_ERROR_INVALID_VALUE;
-            const GAMresult saveResult = saveChannelHostState(channel, state);
-            if (saveResult != GAM_SUCCESS)
-            {
-                result = saveResult;
-            }
-            GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
-            return result;
+            result = GAM_ERROR_INVALID_VALUE;
+            break;
         }
     }
 
-    result = saveChannelHostState(channel, state);
-    if (result != GAM_SUCCESS)
+    const GAMresult saveResult = saveChannelHostState(channel, state);
+    if (saveResult != GAM_SUCCESS)
     {
         channel.setFaulted();
+        result = saveResult;
+    }
+
+    if (result != GAM_SUCCESS)
+    {
         GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
+        return result;
+    }
+
+    if (waitingOnAcquire)
+    {
+        *pWaitingOnAcquire = true;
+        return result;
+    }
+
+    if (executedMethod)
+    {
+        if ((state.gpfifoGet == state.gpfifoPut) && (!channel.getPushbufferDecodeState().active) &&
+            (!channel.getSemaphoreAcquireWaitState().active))
+        {
+            channel.clearPending();
+        }
+
+        *pMadeProgress = true;
         return result;
     }
 
