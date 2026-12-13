@@ -274,6 +274,278 @@
 /** Write the trigger, then poll until ::GAM_REG_MMU_INVALIDATE_TRIGGER reads 0. This is the only accepted value. */
 #define GAM_REG_MMU_INVALIDATE_ACK_POLL_TRIGGER 0U
 
+/**
+ * Number of MMU fault-buffer register sets. Index 0 is the non-replayable buffer. Index 1 is the replayable buffer.
+ * The first version writes fault records only to index 0.
+ */
+#define GAM_REG_MMU_FAULT_BUFFER__COUNT 2U
+
+/**
+ * Fault-buffer base address, low word, for buffer index i. Read-write; resets to 0 when the GPU is created and on
+ * ::gamGpuReset. Software programs the buffer's BAR2 virtual address, not a physical address. Bit 0 selects the
+ * address mode: 0 is virtual and is the only accepted value. A write with bit 0 set returns ::GAM_ERROR_INVALID_VALUE
+ * and leaves the register unchanged. Bits 31:12 hold bits 31:12 of the 4 KiB-aligned BAR2 virtual address.
+ */
+#define GAM_REG_MMU_FAULT_BUFFER_LO(i) (0x00002100U + ((unsigned)(i) * 32U))
+
+/** Address mode of the fault-buffer base. 0 is a BAR2 virtual address. 1 is rejected. */
+#define GAM_REG_MMU_FAULT_BUFFER_LO_ADDRESS_MODE 0 : 0
+
+/** The base is a BAR2 virtual address. */
+#define GAM_REG_MMU_FAULT_BUFFER_LO_ADDRESS_MODE_VIRTUAL 0U
+
+/** The base is a physical address. This mode is not accepted. */
+#define GAM_REG_MMU_FAULT_BUFFER_LO_ADDRESS_MODE_PHYSICAL 1U
+
+/** Bits 31:12 of the 4 KiB-aligned BAR2 virtual address of the fault buffer. */
+#define GAM_REG_MMU_FAULT_BUFFER_LO_PTR 31 : 12
+
+/**
+ * Fault-buffer base address, high word, for buffer index i. Read-write; resets to 0 when the GPU is created and on
+ * ::gamGpuReset. Holds bits 63:32 of the BAR2 virtual address.
+ */
+#define GAM_REG_MMU_FAULT_BUFFER_HI(i) (0x00002104U + ((unsigned)(i) * 32U))
+
+/** Bits 63:32 of the BAR2 virtual address of the fault buffer. */
+#define GAM_REG_MMU_FAULT_BUFFER_HI_PTR 31 : 0
+
+/**
+ * Fault-buffer get pointer for buffer index i. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset.
+ * Bits 19:0 are the entry index of the next record software will consume. While the buffer is disabled, a read of the
+ * pointer field returns 0. Writing the register may clear ::GAM_REG_MMU_FAULT_BUFFER_GET_OVERFLOW when that bit is set
+ * in the written value.
+ */
+#define GAM_REG_MMU_FAULT_BUFFER_GET(i) (0x00002108U + ((unsigned)(i) * 32U))
+
+/** Entry index of the next fault record software will consume. */
+#define GAM_REG_MMU_FAULT_BUFFER_GET_PTR 19 : 0
+
+/** Set when a fault could not be written because the buffer was full. Write 1 to clear. */
+#define GAM_REG_MMU_FAULT_BUFFER_GET_OVERFLOW 31 : 31
+
+/**
+ * Fault-buffer put pointer for buffer index i. Read-only; resets to 0 when the GPU is created and on ::gamGpuReset.
+ * Bits 19:0 are the entry index where the model will write the next fault record. A write returns
+ * ::GAM_ERROR_INVALID_VALUE.
+ */
+#define GAM_REG_MMU_FAULT_BUFFER_PUT(i) (0x0000210CU + ((unsigned)(i) * 32U))
+
+/** Entry index where the model will write the next fault record. */
+#define GAM_REG_MMU_FAULT_BUFFER_PUT_PTR 19 : 0
+
+/**
+ * Fault-buffer size and enable for buffer index i. Read-write; resets to 0 when the GPU is created and on
+ * ::gamGpuReset. Bits 19:0 are the number of 32-byte entries in the ring. Bit 31 enables the buffer. Enabling with
+ * fewer than two entries returns ::GAM_ERROR_INVALID_VALUE. Disabling stops further writes and leaves entries already
+ * stored in memory unchanged.
+ */
+#define GAM_REG_MMU_FAULT_BUFFER_SIZE(i) (0x00002110U + ((unsigned)(i) * 32U))
+
+/** Number of 32-byte entries in the fault buffer. */
+#define GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL 19 : 0
+
+/** When 1, an overflow sets the model-visible overflow status latch. No host interrupt is delivered. */
+#define GAM_REG_MMU_FAULT_BUFFER_SIZE_OVERFLOW_INTR 29 : 29
+
+/** When 1, the fault buffer accepts new records. */
+#define GAM_REG_MMU_FAULT_BUFFER_SIZE_ENABLE 31 : 31
+
+/**
+ * Fault status and notification latch. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. Bits that
+ * report an event are cleared by writing 1. The model does not deliver MSI or MSI-X.
+ */
+#define GAM_REG_MMU_FAULT_STATUS 0x00002180U
+
+/** Set when a non-replayable fault record was written. Write 1 to clear. */
+#define GAM_REG_MMU_FAULT_STATUS_NON_REPLAYABLE_FAULT 0 : 0
+
+/** Set when a replayable fault record was written. Write 1 to clear. Reserved for a later producer. */
+#define GAM_REG_MMU_FAULT_STATUS_REPLAYABLE_FAULT 1 : 1
+
+/** Set when the non-replayable buffer overflowed. Write 1 to clear. */
+#define GAM_REG_MMU_FAULT_STATUS_NON_REPLAYABLE_OVERFLOW 8 : 8
+
+/** Set when the replayable buffer overflowed. Write 1 to clear. */
+#define GAM_REG_MMU_FAULT_STATUS_REPLAYABLE_OVERFLOW 9 : 9
+
+/** 1 when the fault-info snapshot registers hold a valid last-fault snapshot. */
+#define GAM_REG_MMU_FAULT_STATUS_VALID 30 : 30
+
+/** Busy indicator. Always reads 0. */
+#define GAM_REG_MMU_FAULT_STATUS_BUSY 31 : 31
+
+/**
+ * Snapshot of the faulting virtual page, low word. Read-only. Holds bits 31:12 of the faulting virtual address as a
+ * 4 KiB page number in bits 31:12 when ::GAM_REG_MMU_FAULT_STATUS_VALID is 1.
+ */
+#define GAM_REG_MMU_FAULT_ADDR_LO 0x00002184U
+
+/** Bits 31:12 of the faulting virtual address, stored as a page number field. */
+#define GAM_REG_MMU_FAULT_ADDR_LO_PTR 31 : 12
+
+/** Snapshot of the faulting virtual page, high word. Read-only. Holds bits 63:32 of the faulting virtual address. */
+#define GAM_REG_MMU_FAULT_ADDR_HI 0x00002188U
+
+/** Bits 63:32 of the faulting virtual address. */
+#define GAM_REG_MMU_FAULT_ADDR_HI_PTR 31 : 0
+
+/**
+ * Snapshot of the instance-block address that owned the faulting translation, low word. Read-only. Bits 9:8 are the
+ * instance-block aperture. Bits 31:12 are bits 31:12 of the instance-block physical address.
+ */
+#define GAM_REG_MMU_FAULT_INST_LO 0x0000218CU
+
+/** Instance-block aperture in the fault snapshot. */
+#define GAM_REG_MMU_FAULT_INST_LO_APERTURE 9 : 8
+
+/** The instance block is in device memory. */
+#define GAM_REG_MMU_FAULT_INST_LO_APERTURE_DEVICE_MEMORY 0U
+
+/** The instance block is in coherent system memory. */
+#define GAM_REG_MMU_FAULT_INST_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+
+/** The instance block is in non-coherent system memory. */
+#define GAM_REG_MMU_FAULT_INST_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
+
+/** Bits 31:12 of the 4 KiB-aligned instance-block physical address. */
+#define GAM_REG_MMU_FAULT_INST_LO_PTR 31 : 12
+
+/** Snapshot of the instance-block address, high word. Read-only. Holds bits 63:32 of the instance-block physical
+ * address. */
+#define GAM_REG_MMU_FAULT_INST_HI 0x00002190U
+
+/** Bits 63:32 of the instance-block physical address. */
+#define GAM_REG_MMU_FAULT_INST_HI_PTR 31 : 0
+
+/**
+ * Snapshot of the fault info word. Read-only. The fields match word 7 of a fault-buffer entry: fault type, replayable,
+ * client, access type, client type, and valid.
+ */
+#define GAM_REG_MMU_FAULT_INFO 0x00002194U
+
+/** Fault type of the last recorded fault. */
+#define GAM_REG_MMU_FAULT_INFO_FAULT_TYPE 4 : 0
+
+/** Replayable bit of the last recorded fault. The first version always writes 0. */
+#define GAM_REG_MMU_FAULT_INFO_REPLAYABLE 7 : 7
+
+/** Client identifier of the last recorded fault. */
+#define GAM_REG_MMU_FAULT_INFO_CLIENT 14 : 8
+
+/** Access type of the last recorded fault. */
+#define GAM_REG_MMU_FAULT_INFO_ACCESS_TYPE 19 : 16
+
+/** Client type of the last recorded fault. */
+#define GAM_REG_MMU_FAULT_INFO_CLIENT_TYPE 20 : 20
+
+/** 1 when the snapshot describes a recorded fault. */
+#define GAM_REG_MMU_FAULT_INFO_VALID 31 : 31
+
+/** Size in bytes of one fault-buffer entry. */
+#define GAM_MMU_FAULT_ENTRY_SIZE 32U
+
+/** Fault-entry instance-block aperture field. */
+#define GAM_MMU_FAULT_ENTRY_INST_APERTURE 9 : 8
+
+/** The instance block is in device memory. */
+#define GAM_MMU_FAULT_ENTRY_INST_APERTURE_DEVICE_MEMORY 0U
+
+/** The instance block is in coherent system memory. */
+#define GAM_MMU_FAULT_ENTRY_INST_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+
+/** The instance block is in non-coherent system memory. */
+#define GAM_MMU_FAULT_ENTRY_INST_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
+
+/** Bits 31:12 of the instance-block physical address in entry word 0. */
+#define GAM_MMU_FAULT_ENTRY_INST_LO 31 : 12
+
+/** Bits 63:32 of the instance-block physical address in entry word 1. */
+#define GAM_MMU_FAULT_ENTRY_INST_HI 31 : 0
+
+/** Physical-aperture field of the faulting address in entry word 2. Virtual faults write 0. */
+#define GAM_MMU_FAULT_ENTRY_ADDR_PHYSICAL_APERTURE 1 : 0
+
+/** Bits 31:12 of the faulting virtual address, stored as a 4 KiB page number, in entry word 2. */
+#define GAM_MMU_FAULT_ENTRY_ADDR_LO 31 : 12
+
+/** Bits 63:32 of the faulting virtual address in entry word 3. */
+#define GAM_MMU_FAULT_ENTRY_ADDR_HI 31 : 0
+
+/** Timestamp low word in entry word 4. The first version writes 0. */
+#define GAM_MMU_FAULT_ENTRY_TIMESTAMP_LO 31 : 0
+
+/** Timestamp high word in entry word 5. The first version writes 0. */
+#define GAM_MMU_FAULT_ENTRY_TIMESTAMP_HI 31 : 0
+
+/** Engine identifier in entry word 6. */
+#define GAM_MMU_FAULT_ENTRY_ENGINE_ID 8 : 0
+
+/** Fault type in entry word 7. */
+#define GAM_MMU_FAULT_ENTRY_FAULT_TYPE 4 : 0
+
+/** An invalid page-table entry. */
+#define GAM_MMU_FAULT_ENTRY_FAULT_TYPE_PTE 0x00000002U
+
+/** A write to a read-only page. */
+#define GAM_MMU_FAULT_ENTRY_FAULT_TYPE_RO_VIOLATION 0x00000006U
+
+/** Replayable bit in entry word 7. */
+#define GAM_MMU_FAULT_ENTRY_REPLAYABLE 7 : 7
+
+/** Client identifier in entry word 7. */
+#define GAM_MMU_FAULT_ENTRY_CLIENT 14 : 8
+
+/** Access type in entry word 7. */
+#define GAM_MMU_FAULT_ENTRY_ACCESS_TYPE 19 : 16
+
+/** A virtual read. */
+#define GAM_MMU_FAULT_ENTRY_ACCESS_TYPE_VIRTUAL_READ 0x00000000U
+
+/** A virtual write. */
+#define GAM_MMU_FAULT_ENTRY_ACCESS_TYPE_VIRTUAL_WRITE 0x00000001U
+
+/** Client type in entry word 7. */
+#define GAM_MMU_FAULT_ENTRY_CLIENT_TYPE 20 : 20
+
+/** Graphics-processing-cluster client type. */
+#define GAM_MMU_FAULT_ENTRY_CLIENT_TYPE_GRAPHICS 0x00000000U
+
+/** Hub client type. */
+#define GAM_MMU_FAULT_ENTRY_CLIENT_TYPE_HUB 0x00000001U
+
+/** GPC identifier in entry word 7. The first version writes 0. */
+#define GAM_MMU_FAULT_ENTRY_GPC_ID 28 : 24
+
+/** Protected-mode bit in entry word 7. The first version writes 0. */
+#define GAM_MMU_FAULT_ENTRY_PROTECTED_MODE 29 : 29
+
+/** Replayable-enable bit in entry word 7. The first version writes 0. */
+#define GAM_MMU_FAULT_ENTRY_REPLAYABLE_ENABLE 30 : 30
+
+/** Valid bit in entry word 7. */
+#define GAM_MMU_FAULT_ENTRY_VALID 31 : 31
+
+/** Engine identifier for host fetch unit 0. */
+#define GAM_MMU_FAULT_ENGINE_HOST_0 64U
+
+/** Engine identifier for copy engine 0. */
+#define GAM_MMU_FAULT_ENGINE_COPY_ENGINE_0 43U
+
+/** Engine identifier for BAR1. */
+#define GAM_MMU_FAULT_ENGINE_BAR1 256U
+
+/** Engine identifier for BAR2. */
+#define GAM_MMU_FAULT_ENGINE_BAR2 320U
+
+/** Hub client identifier for host. */
+#define GAM_MMU_FAULT_CLIENT_HUB_HOST 0x00000006U
+
+/** Hub client identifier for copy engine 0. */
+#define GAM_MMU_FAULT_CLIENT_HUB_COPY_ENGINE_0 0x00000001U
+
+/** Hub client identifier for a host CPU access. */
+#define GAM_MMU_FAULT_CLIENT_HUB_HOST_CPU 0x00000007U
+
 /** @} */
 
 /**

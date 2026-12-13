@@ -108,6 +108,12 @@ This file is the working guide for changes in this repository:
     Directory-entry attribute bits are ignored. Privileged, atomic-disabled, uncached,
     access-counting-disabled, and memory kind are decoded into `PageAttributes` and cached
     in the TLB but not checked.
+  - Each GMMU owns a `FaultBuffer` with two register-controlled rings (non-replayable and
+    replayable). When a caller supplies a fault-client context and the non-replayable ring
+    is enabled, an unmapped or read-only violation appends a 32-byte fault entry through
+    BAR2 virtual translation. Ring bases are BAR2 virtual addresses. Existing synchronous
+    error codes and channel `setFaulted` remain. An MMU fault also stops scheduling of the
+    faulting channel's TSG until unbind or reset.
   - `gam_instance_block.h` defines the 4 KiB instance-block format (the hardware
     layout,
     with the channel host state in bytes 0x000 to 0x1FF
@@ -343,6 +349,7 @@ The same sequence works after `./build.sh rel` or `./build.sh dbg_asan`.
   `GamHostWindowInitTest`, and `GamDataPathConcurrencyTest`.
 - MMU invalidate coverage lives in `GamMmuInvalidateTest` and
   `GamMmuInvalidateInitTest`.
+- Fault-buffer coverage lives in `GamFaultBufferTest`.
 - The output destination is selected by `OPENGAM_LOG_FILE` (`stderr`, `stdout`, or a file path).
   The default is both stderr and stdout.
 - Accumulated records can be copied with `dumpLogsToMemory` and `dumpLogsToFile`.

@@ -589,7 +589,7 @@ GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported. Only
+ * Only 4 KiB pages are supported. Only
  * the read-only page attribute is enforced; privilege, atomic, caching, and memory-kind attributes are not checked.
  *
  * @param gpu Handle of the GPU to read.
@@ -621,7 +621,7 @@ GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* ds
  * A prior successful ::gamInit is required. An invalid handle, including handle value 0, a handle that was never
  * issued, or a handle that was already destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * @todo Report translation failures through a fault model when one is defined. Only 4 KiB pages are supported. Only
+ * Only 4 KiB pages are supported. Only
  * the read-only page attribute is enforced; privilege, atomic, caching, and memory-kind attributes are not checked.
  *
  * @param gpu Handle of the GPU to write.

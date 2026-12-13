@@ -5,6 +5,8 @@
 
 #include "gam_gpu.h"
 
+#include <opengam_registers.h>
+
 #include "gam_assert.h"
 #include "gam_log.h"
 #include "gam_settings.h"
@@ -462,7 +464,7 @@ GAMresult Gpu::createBars(std::uint64_t bar1Size, std::uint64_t bar2Size)
         return result;
     }
 
-    bar::Bar* pBar1 = new (std::nothrow) bar::Bar(m_pPhysicalMemory, m_pGmmu, bar1Size);
+    bar::Bar* pBar1 = new (std::nothrow) bar::Bar(m_pPhysicalMemory, m_pGmmu, bar1Size, GAM_MMU_FAULT_ENGINE_BAR1);
     if (pBar1 == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -470,7 +472,7 @@ GAMresult Gpu::createBars(std::uint64_t bar1Size, std::uint64_t bar2Size)
         return result;
     }
 
-    bar::Bar* pBar2 = new (std::nothrow) bar::Bar(m_pPhysicalMemory, m_pGmmu, bar2Size);
+    bar::Bar* pBar2 = new (std::nothrow) bar::Bar(m_pPhysicalMemory, m_pGmmu, bar2Size, GAM_MMU_FAULT_ENGINE_BAR2);
     if (pBar2 == nullptr)
     {
         delete pBar1;
@@ -481,12 +483,18 @@ GAMresult Gpu::createBars(std::uint64_t bar1Size, std::uint64_t bar2Size)
 
     m_pBar1 = pBar1;
     m_pBar2 = pBar2;
+    m_pGmmu->setFaultBufferBar2(m_pBar2);
     return result;
 }
 
 // =====================================================================================================================
 void Gpu::destroyBars()
 {
+    if (m_pGmmu != nullptr)
+    {
+        m_pGmmu->setFaultBufferBar2(nullptr);
+    }
+
     delete m_pBar1;
     m_pBar1 = nullptr;
     delete m_pBar2;

@@ -89,8 +89,11 @@ GAMresult MmuBank::read(std::uint32_t offset, std::uint32_t* pValue) const
     }
     else
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read mmu register, result=%d", result);
+        result = m_pGmmu->getFaultBuffer().readRegister(offset, pValue);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to read mmu register, result=%d", result);
+        }
     }
 
     return result;
@@ -156,8 +159,11 @@ GAMresult MmuBank::write(std::uint32_t offset, std::uint32_t value)
     }
     else
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write mmu register, result=%d", result);
+        result = m_pGmmu->getFaultBuffer().writeRegister(offset, value);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to write mmu register, result=%d", result);
+        }
     }
 
     return result;

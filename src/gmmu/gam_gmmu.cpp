@@ -19,6 +19,7 @@ namespace gmmu
 Gmmu::Gmmu()
     : m_pPhysicalMemory(nullptr)
     , m_tlb()
+    , m_faultBuffer(this)
 {
 }
 
@@ -77,12 +78,13 @@ GAMresult Gmmu::checkPageAccess(const PageAttributes& attributes, AccessType acc
 }
 
 // =====================================================================================================================
-GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
-                                               std::uint64_t     pageDirectoryBase,
-                                               std::uint64_t     virtAddr,
-                                               AccessType        accessType,
-                                               std::uint64_t*    pPhysAddr,
-                                               memory::Aperture* pLeafAperture) const
+GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture          pdbAperture,
+                                               std::uint64_t             pageDirectoryBase,
+                                               std::uint64_t             virtAddr,
+                                               AccessType                accessType,
+                                               std::uint64_t*            pPhysAddr,
+                                               memory::Aperture*         pLeafAperture,
+                                               const FaultClientContext* pFaultClient) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -104,6 +106,15 @@ GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
             pdbAperture, pageDirectoryBase, virtAddr, &physAddrPage, &leafAperture, &attributes);
         if (result != GAM_SUCCESS)
         {
+            if ((pFaultClient != nullptr) && (result == GAM_ERROR_NOT_MAPPED))
+            {
+                m_faultBuffer.record(
+                    virtAddr,
+                    (accessType == AccessType::Write) ? FaultAccessType::VirtualWrite : FaultAccessType::VirtualRead,
+                    FaultType::PageTableEntry,
+                    *pFaultClient);
+            }
+
             GAM_LOG_ERROR("failed to translate from page directory base, result=%d", result);
             return result;
         }
@@ -115,6 +126,11 @@ GAMresult Gmmu::translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
     result = checkPageAccess(attributes, accessType);
     if (result != GAM_SUCCESS)
     {
+        if ((pFaultClient != nullptr) && (result == GAM_ERROR_NOT_PERMITTED))
+        {
+            m_faultBuffer.record(virtAddr, FaultAccessType::VirtualWrite, FaultType::ReadOnlyViolation, *pFaultClient);
+        }
+
         GAM_LOG_ERROR("failed to translate from page directory base, result=%d", result);
         return result;
     }
@@ -307,9 +323,28 @@ GAMresult Gmmu::readTableEntry(memory::Aperture aperture, std::uint64_t physAddr
 }
 
 // =====================================================================================================================
+FaultBuffer& Gmmu::getFaultBuffer()
+{
+    return m_faultBuffer;
+}
+
+// =====================================================================================================================
+const FaultBuffer& Gmmu::getFaultBuffer() const
+{
+    return m_faultBuffer;
+}
+
+// =====================================================================================================================
+void Gmmu::setFaultBufferBar2(bar::Bar* pBar2)
+{
+    m_faultBuffer.setBar2(pBar2);
+}
+
+// =====================================================================================================================
 void Gmmu::reset()
 {
     invalidateAll();
+    m_faultBuffer.reset();
 }
 
 } // namespace gmmu
