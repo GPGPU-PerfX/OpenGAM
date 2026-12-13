@@ -369,18 +369,18 @@
  * created and on ::gamGpuReset.
  *
  * After a successful TSG preemption of a timeslice group that is on the runlist,
- * ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID holds that TSG ID and
- * ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID_VALID reads 1. After a runlist preemption, or after a TSG preemption of
- * an ID that is not on the runlist, the valid bit reads 0. ::GAM_REG_RUNLIST_SUBMIT_INFO_PENDING always reads 0 after a
- * submit write returns. ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_OFFSET always reads 0.
+ * ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSG_ID holds that TSG ID and
+ * ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSG_ID_VALID reads 1. After a runlist preemption, or after a TSG preemption
+ * of an ID that is not on the runlist, the valid bit reads 0. ::GAM_REG_RUNLIST_SUBMIT_INFO_PENDING always reads 0
+ * after a submit write returns. ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_OFFSET always reads 0.
  */
 #define GAM_REG_RUNLIST_SUBMIT_INFO 0x0000300CU
 
 /** TSG ID reported after a successful TSG preemption. Meaningful when the valid bit is 1. */
-#define GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID 13 : 0
+#define GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSG_ID 13 : 0
 
-/** 1 when ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID holds a TSG ID from the last successful TSG preemption. */
-#define GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID_VALID 14 : 14
+/** 1 when ::GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSG_ID holds a TSG ID from the last successful TSG preemption. */
+#define GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSG_ID_VALID 14 : 14
 
 /** 1 while a submitted runlist is being processed and 0 when idle. Always reads 0 after a submit write returns. */
 #define GAM_REG_RUNLIST_SUBMIT_INFO_PENDING 15 : 15

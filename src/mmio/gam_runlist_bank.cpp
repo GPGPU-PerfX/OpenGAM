@@ -254,8 +254,8 @@ GAMresult RunlistBank::writePreempt(std::uint32_t value)
     {
         std::uint32_t submitInfo = 0;
 
-        submitInfo   = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID, submitInfo, preemptedTsgId);
-        submitInfo   = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID_VALID, submitInfo, 1U);
+        submitInfo   = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSG_ID, submitInfo, preemptedTsgId);
+        submitInfo   = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSG_ID_VALID, submitInfo, 1U);
         m_submitInfo = submitInfo;
     }
     else
