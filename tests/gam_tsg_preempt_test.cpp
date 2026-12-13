@@ -541,7 +541,8 @@ TEST_F(GamTsgPreemptTest, IntrCompletionBitsAreWriteOneToClear)
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_RUNLIST_INTR_RUNLIST_PREEMPT_COMPLETE, readRegister(GAM_REG_RUNLIST_INTR)), 1U);
 
     std::uint32_t clear = 0;
-    clear               = GAM_FIELD_SET(GAM_REG_RUNLIST_INTR_RUNLIST_PREEMPT_COMPLETE, clear, 1U);
+
+    clear = GAM_FIELD_SET(GAM_REG_RUNLIST_INTR_RUNLIST_PREEMPT_COMPLETE, clear, 1U);
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_INTR, clear), GAM_SUCCESS);
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_INTR), 0U);
 }

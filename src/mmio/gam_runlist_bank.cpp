@@ -227,7 +227,7 @@ GAMresult RunlistBank::writePreempt(std::uint32_t value)
 
     const std::uint32_t type = GAM_FIELD_GET(GAM_REG_RUNLIST_PREEMPT_TYPE, value);
     const std::uint32_t id   = GAM_FIELD_GET(GAM_REG_RUNLIST_PREEMPT_ID, value);
-    if ((type != GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST) && (type != GAM_REG_RUNLIST_PREEMPT_TYPE_TSG))
+    if (type != GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST && type != GAM_REG_RUNLIST_PREEMPT_TYPE_TSG)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to write runlist preempt register, result=%d", result);
@@ -245,13 +245,15 @@ GAMresult RunlistBank::writePreempt(std::uint32_t value)
     }
 
     std::uint32_t preempt = 0;
-    preempt               = GAM_FIELD_SET(GAM_REG_RUNLIST_PREEMPT_ID, preempt, id);
-    preempt               = GAM_FIELD_SET(GAM_REG_RUNLIST_PREEMPT_TYPE, preempt, type);
-    m_preempt             = preempt;
+
+    preempt   = GAM_FIELD_SET(GAM_REG_RUNLIST_PREEMPT_ID, preempt, id);
+    preempt   = GAM_FIELD_SET(GAM_REG_RUNLIST_PREEMPT_TYPE, preempt, type);
+    m_preempt = preempt;
 
     if (preemptedTsgValid)
     {
         std::uint32_t submitInfo = 0;
+
         submitInfo   = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID, submitInfo, preemptedTsgId);
         submitInfo   = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_INFO_PREEMPTED_TSGID_VALID, submitInfo, 1U);
         m_submitInfo = submitInfo;

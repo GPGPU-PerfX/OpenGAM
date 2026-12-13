@@ -354,44 +354,43 @@ GAMresult CmdProcessor::requestPreemption(std::uint32_t  type,
                 m_tsgs[tsgId].preempted = true;
             }
         }
-
-        return result;
     }
-
-    if (type != GAM_REG_RUNLIST_PREEMPT_TYPE_TSG)
+    else if (type != GAM_REG_RUNLIST_PREEMPT_TYPE_TSG)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to request preemption, result=%d", result);
         return result;
     }
-
-    if (id >= kMaxTsgCount)
+    else
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to request preemption, result=%d", result);
-        return result;
-    }
-
-    if (!m_tsgs[id].onRunlist)
-    {
-        // Accept a TSG preemption of an ID that is not on the runlist and report no SUBMIT_INFO TSG.
-        return result;
-    }
-
-    m_tsgs[id].preempted = true;
-
-    for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
-    {
-        FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
-        if (fetchUnit.hasCurrentChannel && (fetchUnit.currentTsgId == id))
+        if (id >= kMaxTsgCount)
         {
-            // Host state was written back at the end of the last logical step.
-            fetchUnit = {};
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to request preemption, result=%d", result);
+            return result;
         }
-    }
 
-    *pPreemptedTsgValid = true;
-    *pPreemptedTsgId    = id;
+        if (!m_tsgs[id].onRunlist)
+        {
+            // Accept a TSG preemption of an ID that is not on the runlist and report no SUBMIT_INFO TSG.
+            return result;
+        }
+
+        m_tsgs[id].preempted = true;
+
+        for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+        {
+            FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+            if (fetchUnit.hasCurrentChannel && (fetchUnit.currentTsgId == id))
+            {
+                // Host state was written back at the end of the last logical step.
+                fetchUnit = {};
+            }
+        }
+
+        *pPreemptedTsgValid = true;
+        *pPreemptedTsgId    = id;
+    }
 
     return result;
 }
