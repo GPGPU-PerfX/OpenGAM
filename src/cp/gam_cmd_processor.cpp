@@ -406,6 +406,7 @@ void CmdProcessor::reloadTsgLogicalStepBudget(std::uint32_t tsgId)
     GAM_ASSERT(m_tsgs[tsgId].onRunlist);
 
     const std::uint32_t budget = m_tsgs[tsgId].timesliceTimeout << m_tsgs[tsgId].timesliceScale;
+
     m_tsgs[tsgId].remainingLogicalSteps = (budget == 0U) ? kMinLogicalStepsPerTimeslice : budget;
 }
 
@@ -782,6 +783,7 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
 
     memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
     std::uint64_t    pageDirectoryBase     = 0;
+
     result = gmmu::readInstanceBlockPageDirectoryBase(m_pPhysicalMemory,
                                                       channel.getInstanceBlockAperture(),
                                                       channel.getInstanceBlockPhysAddr(),
@@ -1500,12 +1502,12 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
 
         bool waitingOnAcquire = false;
         result                = executeMethod(channelId,
-                                              pState,
-                                              pbState.methodDwordAddr << 2,
-                                              word,
-                                              pbState.subchannel,
-                                              &waitingOnAcquire,
-                                              pSchedulerEffect);
+                               pState,
+                               pbState.methodDwordAddr << 2,
+                               word,
+                               pbState.subchannel,
+                               &waitingOnAcquire,
+                               pSchedulerEffect);
         if (result != GAM_SUCCESS)
         {
             channel.setPushbufferDecodeState(pbState);
