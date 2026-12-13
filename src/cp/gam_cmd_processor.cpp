@@ -1310,11 +1310,13 @@ GAMresult CmdProcessor::processGpfifoEntryOneStep(std::uint32_t          channel
         pState->gpfifoBase + (static_cast<std::uint64_t>(pState->gpfifoGet) * kGpfifoEntrySize);
     std::uint32_t word0 = 0;
     std::uint32_t word1 = 0;
-    result              = readChannelWord(channelId, entryVirtAddr, &word0);
+
+    result = readChannelWord(channelId, entryVirtAddr, &word0);
     if (result != GAM_SUCCESS)
     {
         return result;
     }
+
     result = readChannelWord(channelId, entryVirtAddr + sizeof(std::uint32_t), &word1);
     if (result != GAM_SUCCESS)
     {
@@ -1331,6 +1333,7 @@ GAMresult CmdProcessor::processGpfifoEntryOneStep(std::uint32_t          channel
             GAM_LOG_ERROR("failed to process GPFIFO entry, result=%d", result);
             return result;
         }
+
         *pEntryComplete = true;
         return result;
     }
@@ -1363,6 +1366,7 @@ GAMresult CmdProcessor::processGpfifoEntryOneStep(std::uint32_t          channel
     {
         *pEntryComplete = true;
     }
+
     return result;
 }
 
@@ -1390,7 +1394,6 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
 
     Channel&              channel = m_channels[channelId];
     PushbufferDecodeState pbState = channel.getPushbufferDecodeState();
-
     if (pbState.segmentWordIndex > lengthDwords)
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -1401,9 +1404,11 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
 
     for (std::uint32_t index = pbState.segmentWordIndex; index < lengthDwords; ++index)
     {
-        const std::uint64_t wordVirtAddr = pbVirtAddr + (static_cast<std::uint64_t>(index) * kPushbufferWordSize);
-        std::uint32_t       word         = 0;
-        result                           = readChannelWord(channelId, wordVirtAddr, &word);
+        const std::uint64_t wordVirtAddr     = pbVirtAddr + (static_cast<std::uint64_t>(index) * kPushbufferWordSize);
+        std::uint32_t       word             = 0;
+        bool                waitingOnAcquire = false;
+
+        result = readChannelWord(channelId, wordVirtAddr, &word);
         if (result != GAM_SUCCESS)
         {
             channel.setPushbufferDecodeState(pbState);
@@ -1421,7 +1426,6 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
             const std::uint32_t secondaryOp = GAM_FIELD_GET(GAM_PUSHBUFFER_SECONDARY_OP, word);
             const std::uint32_t address     = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_ADDRESS, word);
             const std::uint32_t count       = GAM_FIELD_GET(GAM_PUSHBUFFER_METHOD_COUNT, word);
-
             if (secondaryOp == GAM_PUSHBUFFER_SECONDARY_OP_END_SEGMENT)
             {
                 pbState.segmentWordIndex = lengthDwords;
@@ -1442,6 +1446,7 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
                     channel.setPushbufferDecodeState(pbState);
                     return result;
                 }
+
                 if (waitingOnAcquire)
                 {
                     // Immediate methods are not used for semaphore execute; treat as invalid if it happens.
@@ -1492,8 +1497,7 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
             }
         }
 
-        bool waitingOnAcquire = false;
-        result                = executeMethod(channelId,
+        result = executeMethod(channelId,
                                pState,
                                pbState.methodDwordAddr << 2,
                                word,
@@ -1536,6 +1540,7 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
 
         pbState.segmentWordIndex = index + 1U;
         channel.setPushbufferDecodeState(pbState);
+
         *pExecutedMethod  = true;
         *pSegmentComplete = (pbState.segmentWordIndex >= lengthDwords) && (!pbState.active);
         return result;
@@ -1543,7 +1548,9 @@ GAMresult CmdProcessor::processPushbufferSegmentOneStep(std::uint32_t          c
 
     pbState.segmentWordIndex = lengthDwords;
     channel.setPushbufferDecodeState(pbState);
+
     *pSegmentComplete = !pbState.active;
+
     return result;
 }
 
@@ -1582,6 +1589,7 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
             GAM_LOG_ERROR("failed to execute set object, result=%d", result);
             return result;
         }
+
         return result;
     }
 
@@ -1683,7 +1691,6 @@ bool CmdProcessor::semaphoreAcquireSatisfied(std::uint32_t operation,
 
     const std::uint32_t memoryValue32 = static_cast<std::uint32_t>(memoryValue);
     const std::uint32_t payload32     = static_cast<std::uint32_t>(payload);
-
     if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
     {
         return memoryValue32 == payload32;
@@ -1692,10 +1699,8 @@ bool CmdProcessor::semaphoreAcquireSatisfied(std::uint32_t operation,
     {
         return static_cast<std::int32_t>(memoryValue32 - payload32) >= 0;
     }
-    else
-    {
-        return false;
-    }
+
+    return false;
 }
 
 // =====================================================================================================================
@@ -1715,7 +1720,6 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
     const std::uint32_t payloadSize = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, data);
     const std::uint32_t timestamp   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP, data);
     const std::uint32_t switchTsg   = GAM_FIELD_GET(GAM_HOST_SEMA_EXECUTE_ACQUIRE_SWITCH_TSG, data);
-
     if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_RELEASE)
     {
         if (timestamp != GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DISABLED)
@@ -1738,8 +1742,10 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
             result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payloadLo, sizeof(payloadLo));
             if (result != GAM_SUCCESS)
             {
+                GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
                 return result;
             }
+
             return result;
         }
         else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
@@ -1755,8 +1761,10 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
             result = writeChannelBytes(channelId, pState->semaphoreVirtAddr, &payload, sizeof(payload));
             if (result != GAM_SUCCESS)
             {
+                GAM_LOG_ERROR("failed to execute semaphore release, result=%d", result);
                 return result;
             }
+
             return result;
         }
         else
@@ -1819,6 +1827,7 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
     }
 }
 
+// =====================================================================================================================
 GAMresult CmdProcessor::executeMemoryOperation(ChannelHostState* pState, std::uint32_t data)
 {
     GAMresult result = GAM_SUCCESS;
@@ -1955,12 +1964,10 @@ GAMresult CmdProcessor::executeL2Maintenance(const ChannelHostState& state, std:
     if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_PEER_MEMORY_INVALIDATE)
     {
         m_pPhysicalMemory->invalidatePeerMemory();
-        return result;
     }
     else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_SYSTEM_MEMORY_INVALIDATE)
     {
         m_pPhysicalMemory->invalidateSystemMemory();
-        return result;
     }
     else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_FLUSH_DIRTY)
     {
@@ -1968,22 +1975,19 @@ GAMresult CmdProcessor::executeL2Maintenance(const ChannelHostState& state, std:
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to flush dirty l2 sectors, result=%d", result);
-            return result;
         }
-
-        return result;
     }
     else if (operation == GAM_HOST_MEM_OP_D_OPERATION_L2_WAIT_FOR_SYS_PENDING_READS)
     {
         m_pPhysicalMemory->waitForSystemMemoryPendingReads();
-        return result;
     }
     else
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute l2 maintenance, result=%d", result);
-        return result;
     }
+
+    return result;
 }
 
 // =====================================================================================================================
@@ -1994,14 +1998,12 @@ GAMresult CmdProcessor::executeTlbInvalidate(const ChannelHostState& state, std:
     GAM_ASSERT(m_pGmmu != nullptr);
     GAM_ASSERT(m_pPhysicalMemory != nullptr);
 
-    const std::uint32_t wordA = state.memoryOperationA;
-    const std::uint32_t wordB = state.memoryOperationB;
-    const std::uint32_t wordC = state.memoryOperationC;
-
+    const std::uint32_t wordA     = state.memoryOperationA;
+    const std::uint32_t wordB     = state.memoryOperationB;
+    const std::uint32_t wordC     = state.memoryOperationC;
     const std::uint32_t operation = GAM_FIELD_GET(GAM_HOST_MEM_OP_D_OPERATION, data);
     const bool          targeted  = (operation == GAM_HOST_MEM_OP_D_OPERATION_TLB_INVALIDATE_TARGETED);
-
-    const std::uint32_t replay = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_REPLAY, wordC);
+    const std::uint32_t replay    = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_REPLAY, wordC);
     if (replay != GAM_HOST_MEM_OP_C_REPLAY_NONE)
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -2057,7 +2059,6 @@ GAMresult CmdProcessor::executeTlbInvalidate(const ChannelHostState& state, std:
     const std::uint32_t pageDirectorySelect   = GAM_FIELD_GET(GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT, wordC);
     memory::Aperture    pageDirectoryAperture = memory::Aperture::DeviceMemory;
     std::uint64_t       pageDirectoryBase     = 0;
-
     if (pageDirectorySelect == GAM_HOST_MEM_OP_C_PAGE_DIRECTORY_SELECT_ALL)
     {
         if (targeted)
@@ -2131,7 +2132,6 @@ GAMresult CmdProcessor::executeTlbInvalidate(const ChannelHostState& state, std:
     const std::uint64_t targetVirtAddr =
         (static_cast<std::uint64_t>(wordB) << 32) |
         (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_HOST_MEM_OP_A_TARGET_ADDRESS_LO, wordA)) << 12);
-
     if (!targeted)
     {
         if (invalidationSize != 0U)
