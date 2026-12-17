@@ -174,7 +174,7 @@ protected:
         ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_FAULT_BUFFER_HI(0), 0), GAM_SUCCESS);
 
         std::uint32_t size = 0;
-        size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL, size, entryCount);
+        size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VALUE, size, entryCount);
         size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_ENABLE, size, 1U);
         ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_FAULT_BUFFER_SIZE(0), size), GAM_SUCCESS);
         ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_FAULT_BUFFER_GET(0), 0), GAM_SUCCESS);
@@ -371,7 +371,7 @@ TEST_F(GamFaultBufferTest, OverflowSetsBitAndDoesNotOverwrite)
 TEST_F(GamFaultBufferTest, ReplayableRegistersExistWithoutProducer)
 {
     std::uint32_t size = 0;
-    size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL, size, 4U);
+    size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VALUE, size, 4U);
     size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_ENABLE, size, 1U);
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_MMU_FAULT_BUFFER_SIZE(1), size), GAM_SUCCESS);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_PUT_PTR, readRegister(GAM_REG_MMU_FAULT_BUFFER_PUT(1))), 0U);

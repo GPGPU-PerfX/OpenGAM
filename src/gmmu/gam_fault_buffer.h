@@ -132,7 +132,7 @@ private:
     // Return true when offset names a fault-buffer register handled by this object.
     static bool isFaultBufferOffset(std::uint32_t offset);
 
-    // Return the programmed entry count for ringIndex, or 0 when the SIZE.VAL field is 0.
+    // Return the programmed entry count for ringIndex, or 0 when the SIZE.VALUE field is 0.
     std::uint32_t getEntryCount(std::uint32_t ringIndex) const;
 
     // Return true when SIZE.ENABLE is set for ringIndex.

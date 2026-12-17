@@ -342,7 +342,7 @@
 #define GAM_REG_MMU_FAULT_BUFFER_SIZE(i) (0x00002110U + ((unsigned)(i) * 32U))
 
 /** Number of 32-byte entries in the fault buffer. */
-#define GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL 19 : 0
+#define GAM_REG_MMU_FAULT_BUFFER_SIZE_VALUE 19 : 0
 
 /** When 1, an overflow sets the model-visible overflow status latch. No host interrupt is delivered. */
 #define GAM_REG_MMU_FAULT_BUFFER_SIZE_OVERFLOW_INTR 29 : 29

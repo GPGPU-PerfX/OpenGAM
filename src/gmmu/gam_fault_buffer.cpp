@@ -80,7 +80,7 @@ bool FaultBuffer::isFaultBufferOffset(std::uint32_t offset)
 std::uint32_t FaultBuffer::getEntryCount(std::uint32_t ringIndex) const
 {
     GAM_ASSERT(ringIndex < kFaultBufferCount);
-    return GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL, m_rings[ringIndex].size);
+    return GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VALUE, m_rings[ringIndex].size);
 }
 
 // =====================================================================================================================
@@ -443,7 +443,7 @@ GAMresult FaultBuffer::writeRegister(std::uint32_t offset, std::uint32_t value)
         }
         else if (offset == mmio::kMmuFaultBufferSize(i))
         {
-            const std::uint32_t entryCount = GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL, value);
+            const std::uint32_t entryCount = GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VALUE, value);
             const std::uint32_t enable     = GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_ENABLE, value);
             if ((enable != 0U) && (entryCount < kMinEntryCount))
             {
@@ -453,7 +453,7 @@ GAMresult FaultBuffer::writeRegister(std::uint32_t offset, std::uint32_t value)
             }
 
             std::uint32_t size = 0;
-            size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL, size, entryCount);
+            size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VALUE, size, entryCount);
             size               = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_SIZE_OVERFLOW_INTR,
                                  size,
                                  GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_OVERFLOW_INTR, value));
