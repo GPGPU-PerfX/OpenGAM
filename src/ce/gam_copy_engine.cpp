@@ -101,7 +101,8 @@ GAMresult CopyEngine::translate(memory::Aperture  instBlockAperture,
                                 std::uint64_t     virtAddr,
                                 gmmu::AccessType  accessType,
                                 std::uint64_t*    pPhysAddr,
-                                memory::Aperture* pLeafAperture) const
+                                memory::Aperture* pLeafAperture,
+                                bool*             pMmuTranslationFault) const
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -137,6 +138,12 @@ GAMresult CopyEngine::translate(memory::Aperture  instBlockAperture,
         pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture, &faultClient);
     if (result != GAM_SUCCESS)
     {
+        if ((pMmuTranslationFault != nullptr) &&
+            ((result == GAM_ERROR_NOT_MAPPED) || (result == GAM_ERROR_NOT_PERMITTED)))
+        {
+            *pMmuTranslationFault = true;
+        }
+
         GAM_LOG_ERROR("failed to translate copy engine virtual address, result=%d", result);
         return result;
     }
@@ -147,7 +154,8 @@ GAMresult CopyEngine::translate(memory::Aperture  instBlockAperture,
 // =====================================================================================================================
 GAMresult CopyEngine::releaseSemaphore(memory::Aperture             instBlockAperture,
                                        std::uint64_t                instBlockPhysAddr,
-                                       const CopyEngineMethodState& methodState)
+                                       const CopyEngineMethodState& methodState,
+                                       bool*                        pMmuTranslationFault)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -166,7 +174,8 @@ GAMresult CopyEngine::releaseSemaphore(memory::Aperture             instBlockApe
                        methodState.semaphoreVirtAddr,
                        gmmu::AccessType::Write,
                        &physAddr,
-                       &leafAperture);
+                       &leafAperture,
+                       pMmuTranslationFault);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate copy engine semaphore address, result=%d", result);
@@ -193,7 +202,8 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
                                 bool                         dstVirtual,
                                 std::uint64_t                srcAddr,
                                 std::uint64_t                dstAddr,
-                                std::uint64_t                length)
+                                std::uint64_t                length,
+                                bool*                        pMmuTranslationFault)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -245,8 +255,13 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
         memory::Aperture srcAperture = srcPhysAperture;
         if (srcVirtual)
         {
-            result = translate(
-                instBlockAperture, instBlockPhysAddr, srcCursor, gmmu::AccessType::Read, &srcPhys, &srcAperture);
+            result = translate(instBlockAperture,
+                               instBlockPhysAddr,
+                               srcCursor,
+                               gmmu::AccessType::Read,
+                               &srcPhys,
+                               &srcAperture,
+                               pMmuTranslationFault);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to translate copy engine source address, result=%d", result);
@@ -258,8 +273,13 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
         memory::Aperture dstAperture = dstPhysAperture;
         if (dstVirtual)
         {
-            result = translate(
-                instBlockAperture, instBlockPhysAddr, dstCursor, gmmu::AccessType::Write, &dstPhys, &dstAperture);
+            result = translate(instBlockAperture,
+                               instBlockPhysAddr,
+                               dstCursor,
+                               gmmu::AccessType::Write,
+                               &dstPhys,
+                               &dstAperture,
+                               pMmuTranslationFault);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to translate copy engine destination address, result=%d", result);
@@ -293,7 +313,8 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
 GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
                                 std::uint64_t          instBlockPhysAddr,
                                 CopyEngineMethodState* pMethodState,
-                                std::uint32_t          data)
+                                std::uint32_t          data,
+                                bool*                  pMmuTranslationFault)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -453,7 +474,8 @@ GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
                            dstVirtual,
                            pMethodState->offsetIn,
                            pMethodState->offsetOut,
-                           length);
+                           length,
+                           pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to copy bytes for copy engine dma, result=%d", result);
@@ -475,7 +497,7 @@ GAMresult CopyEngine::launchDma(memory::Aperture       instBlockAperture,
 
     if (semaphoreType == GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD)
     {
-        result = releaseSemaphore(instBlockAperture, instBlockPhysAddr, *pMethodState);
+        result = releaseSemaphore(instBlockAperture, instBlockPhysAddr, *pMethodState, pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to release copy engine dma semaphore, result=%d", result);
@@ -491,11 +513,17 @@ GAMresult CopyEngine::executeMethod(memory::Aperture       instBlockAperture,
                                     std::uint64_t          instBlockPhysAddr,
                                     CopyEngineMethodState* pMethodState,
                                     std::uint32_t          methodByteAddr,
-                                    std::uint32_t          data)
+                                    std::uint32_t          data,
+                                    bool*                  pMmuTranslationFault)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pMethodState != nullptr);
+
+    if (pMmuTranslationFault != nullptr)
+    {
+        *pMmuTranslationFault = false;
+    }
 
     if (methodByteAddr == GAM_CE_METHOD_NOP)
     {
@@ -605,7 +633,7 @@ GAMresult CopyEngine::executeMethod(memory::Aperture       instBlockAperture,
     }
     else if (methodByteAddr == GAM_CE_METHOD_LAUNCH_DMA)
     {
-        return launchDma(instBlockAperture, instBlockPhysAddr, pMethodState, data);
+        return launchDma(instBlockAperture, instBlockPhysAddr, pMethodState, data, pMmuTranslationFault);
     }
     else
     {
