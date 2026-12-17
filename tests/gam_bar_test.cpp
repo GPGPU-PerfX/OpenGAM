@@ -72,8 +72,10 @@ protected:
         ASSERT_EQ(gam::ce::CopyEngine::create(&m_pCopyEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(&m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine),
                   GAM_SUCCESS);
-        m_pBar1 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar1Size);
-        m_pBar2 = new gam::bar::Bar(m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar2Size);
+        m_pBar1 = new gam::bar::Bar(
+            m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar1Size, GAM_MMU_FAULT_ENGINE_BAR1);
+        m_pBar2 = new gam::bar::Bar(
+            m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar2Size, GAM_MMU_FAULT_ENGINE_BAR2);
         ASSERT_EQ(gam::mmio::RegisterFile::create(&m_pRegisterFile,
                                                   {0x01, 0x00, 0x01, 0x00},
                                                   m_pPhysicalMemory,

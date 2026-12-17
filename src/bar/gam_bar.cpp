@@ -9,6 +9,8 @@
 #include "gam_instance_block.h"
 #include "gam_log.h"
 
+#include <opengam_registers.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <new>
@@ -27,12 +29,14 @@ constexpr std::uint64_t kInlineTranslatedPageCount = 16;
 } // namespace
 
 // =====================================================================================================================
-Bar::Bar(memory::PhysicalMemory* pPhysicalMemory, gmmu::Gmmu* pGmmu, std::uint64_t size)
+Bar::Bar(memory::PhysicalMemory* pPhysicalMemory, gmmu::Gmmu* pGmmu, std::uint64_t size, std::uint32_t engineId)
     : m_pPhysicalMemory(pPhysicalMemory)
     , m_pGmmu(pGmmu)
     , m_size(size)
+    , m_engineId(engineId)
     , m_mode(Mode::Physical)
     , m_target(memory::Aperture::DeviceMemory)
+    , m_instanceBlockPhysAddr(0)
     , m_pageDirectoryAperture(memory::Aperture::DeviceMemory)
     , m_pageDirectoryBase(0)
 {
@@ -54,6 +58,7 @@ GAMresult Bar::commitBind(bool modePhysical, memory::Aperture target, std::uint6
         // matching the hardware unreachable-BAR idiom.
         m_mode                  = Mode::Physical;
         m_target                = target;
+        m_instanceBlockPhysAddr = 0;
         m_pageDirectoryAperture = memory::Aperture::DeviceMemory;
         m_pageDirectoryBase     = 0;
         return result;
@@ -71,6 +76,7 @@ GAMresult Bar::commitBind(bool modePhysical, memory::Aperture target, std::uint6
 
     m_mode                  = Mode::Virtual;
     m_target                = target;
+    m_instanceBlockPhysAddr = instBlockPhysAddr;
     m_pageDirectoryAperture = pageDirectoryAperture;
     m_pageDirectoryBase     = pageDirectoryBase;
     return result;
@@ -81,6 +87,7 @@ void Bar::reset()
 {
     m_mode                  = Mode::Physical;
     m_target                = memory::Aperture::DeviceMemory;
+    m_instanceBlockPhysAddr = 0;
     m_pageDirectoryAperture = memory::Aperture::DeviceMemory;
     m_pageDirectoryBase     = 0;
 }
@@ -118,6 +125,18 @@ std::uint64_t Bar::getSize() const
 }
 
 // =====================================================================================================================
+std::uint32_t Bar::getEngineId() const
+{
+    return m_engineId;
+}
+
+// =====================================================================================================================
+std::uint64_t Bar::getInstanceBlockPhysAddr() const
+{
+    return m_instanceBlockPhysAddr;
+}
+
+// =====================================================================================================================
 bool Bar::isRangeInBar(std::uint64_t offset, std::size_t size) const
 {
     return (offset <= m_size) && (static_cast<std::uint64_t>(size) <= (m_size - offset));
@@ -149,12 +168,20 @@ GAMresult Bar::translateRange(std::uint64_t     offset,
         std::uint64_t       physAddr     = 0;
         memory::Aperture    leafAperture = memory::Aperture::DeviceMemory;
 
+        gmmu::FaultClientContext faultClient = {};
+        faultClient.engineId                 = m_engineId;
+        faultClient.clientId                 = GAM_MMU_FAULT_CLIENT_HUB_HOST_CPU;
+        faultClient.clientType               = GAM_MMU_FAULT_ENTRY_CLIENT_TYPE_HUB;
+        faultClient.instanceAperture         = m_target;
+        faultClient.instancePhysAddr         = m_instanceBlockPhysAddr;
+
         result = m_pGmmu->translateFromPageDirectoryBase(m_pageDirectoryAperture,
                                                          m_pageDirectoryBase,
                                                          pageVirtAddr + pageOffset,
                                                          accessType,
                                                          &physAddr,
-                                                         &leafAperture);
+                                                         &leafAperture,
+                                                         &faultClient);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to translate bar virtual address range, result=%d", result);

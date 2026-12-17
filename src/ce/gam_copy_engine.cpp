@@ -12,6 +12,8 @@
 #include "gam_log.h"
 #include "gam_page_table.h"
 
+#include <opengam_registers.h>
+
 #include <new>
 
 namespace gam
@@ -124,8 +126,15 @@ GAMresult CopyEngine::translate(memory::Aperture  instBlockAperture,
         return result;
     }
 
+    gmmu::FaultClientContext faultClient = {};
+    faultClient.engineId                 = GAM_MMU_FAULT_ENGINE_COPY_ENGINE_0;
+    faultClient.clientId                 = GAM_MMU_FAULT_CLIENT_HUB_COPY_ENGINE_0;
+    faultClient.clientType               = GAM_MMU_FAULT_ENTRY_CLIENT_TYPE_HUB;
+    faultClient.instanceAperture         = instBlockAperture;
+    faultClient.instancePhysAddr         = instBlockPhysAddr;
+
     result = m_pGmmu->translateFromPageDirectoryBase(
-        pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture);
+        pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture, &faultClient);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate copy engine virtual address, result=%d", result);

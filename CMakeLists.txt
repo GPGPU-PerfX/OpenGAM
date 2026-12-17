@@ -114,6 +114,7 @@ add_executable(gamUnittests
     tests/gam_register_test.cpp
     tests/gam_bar_test.cpp
     tests/gam_mmu_invalidate_test.cpp
+    tests/gam_fault_buffer_test.cpp
     tests/gam_runlist_test.cpp
     tests/gam_instance_block_test.cpp
     tests/gam_gpfifo_test.cpp

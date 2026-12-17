@@ -23,13 +23,15 @@
  *
  * Each requester states whether it reads or writes. After the lookup or walk, the GMMU checks that access against the
  * attributes of the leaf PTE, on a TLB hit and on a miss alike. Only the read-only attribute is enforced: a write to a
- * read-only page returns GAM_ERROR_NOT_PERMITTED. A fault record for the violation is not modeled yet.
+ * read-only page returns GAM_ERROR_NOT_PERMITTED. A fault record is written to the non-replayable fault buffer when
+ * that buffer is enabled and the caller supplies a fault-client context.
  */
 
 #ifndef OPENGAM_GMMU_GAM_GMMU_H
 #define OPENGAM_GMMU_GAM_GMMU_H
 
 #include "gam_aperture.h"
+#include "gam_fault_buffer.h"
 #include "gam_page_table.h"
 #include "gam_physical_memory.h"
 #include "gam_tlb.h"
@@ -80,12 +82,13 @@ public:
     // A walk that meets an invalid PDE, a clear PTE valid bit, or a failed physical read returns GAM_ERROR_NOT_MAPPED.
     // A peer PTE is decoded then rejected with GAM_ERROR_INVALID_VALUE until a peer path exists. A write to a
     // read-only page returns GAM_ERROR_NOT_PERMITTED; the translation is still filled into the TLB.
-    GAMresult translateFromPageDirectoryBase(memory::Aperture  pdbAperture,
-                                             std::uint64_t     pageDirectoryBase,
-                                             std::uint64_t     virtAddr,
-                                             AccessType        accessType,
-                                             std::uint64_t*    pPhysAddr,
-                                             memory::Aperture* pLeafAperture) const;
+    GAMresult translateFromPageDirectoryBase(memory::Aperture          pdbAperture,
+                                             std::uint64_t             pageDirectoryBase,
+                                             std::uint64_t             virtAddr,
+                                             AccessType                accessType,
+                                             std::uint64_t*            pPhysAddr,
+                                             memory::Aperture*         pLeafAperture,
+                                             const FaultClientContext* pFaultClient = nullptr) const;
 
     // Invalidate every TLB entry for the given page-directory identity. pdbAperture must already be normalized for the
     // TLB (device memory, or the shared system-memory tag).
@@ -125,7 +128,16 @@ public:
                                         memory::Aperture* pLeafAperture,
                                         PageAttributes*   pAttributes) const;
 
-    // Clear the TLB. The GMMU and physical memory remain valid.
+    // Return the fault buffer owned by this GMMU.
+    FaultBuffer& getFaultBuffer();
+
+    // Return the fault buffer owned by this GMMU.
+    const FaultBuffer& getFaultBuffer() const;
+
+    // Bind BAR2 used when the fault buffer writes ring entries.
+    void setFaultBufferBar2(bar::Bar* pBar2);
+
+    // Clear the TLB and restore the fault-buffer registers. The GMMU and physical memory remain valid.
     void reset();
 
 private:
@@ -141,6 +153,9 @@ private:
 
     // Shared PDB-tagged TLB. Mutable so translateFromPageDirectoryBase() can fill it while remaining const.
     mutable Tlb m_tlb;
+
+    // Fault-buffer rings and status. Mutable so translateFromPageDirectoryBase() can record while remaining const.
+    mutable FaultBuffer m_faultBuffer;
 };
 
 } // namespace gmmu

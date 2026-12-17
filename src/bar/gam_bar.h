@@ -49,8 +49,9 @@ class Bar
 {
 public:
     // Construct a BAR window of size bytes that reads instance blocks and page tables through pPhysicalMemory and
-    // translates through pGmmu. Both pointers must outlive the BAR. size must be non-zero.
-    Bar(memory::PhysicalMemory* pPhysicalMemory, gmmu::Gmmu* pGmmu, std::uint64_t size);
+    // translates through pGmmu. engineId is the MMU fault engine identifier recorded on a virtual translation fault.
+    // Both pointers must outlive the BAR. size must be non-zero.
+    Bar(memory::PhysicalMemory* pPhysicalMemory, gmmu::Gmmu* pGmmu, std::uint64_t size, std::uint32_t engineId);
 
     // Not copyable.
     Bar(const Bar&) = delete;
@@ -80,6 +81,12 @@ public:
 
     // Return the BAR size in bytes.
     std::uint64_t getSize() const;
+
+    // Return the MMU fault engine identifier for this BAR window.
+    std::uint32_t getEngineId() const;
+
+    // Return the instance-block physical address from the last successful virtual-mode commit, or 0.
+    std::uint64_t getInstanceBlockPhysAddr() const;
 
     // Copy size bytes from BAR offset into pDst.
     GAMresult read(std::uint64_t offset, void* pDst, std::size_t size) const;
@@ -121,11 +128,17 @@ private:
     // Size in bytes of this BAR window.
     std::uint64_t m_size;
 
+    // MMU fault engine identifier for this BAR window.
+    std::uint32_t m_engineId;
+
     // Committed mode.
     Mode m_mode;
 
     // TARGET aperture used in physical mode, and the instance-block aperture used by the last virtual commit.
     memory::Aperture m_target;
+
+    // Instance-block physical address from the last successful virtual-mode commit, or 0.
+    std::uint64_t m_instanceBlockPhysAddr;
 
     // Page directory aperture copied from the instance block at the last successful virtual-mode commit.
     memory::Aperture m_pageDirectoryAperture;

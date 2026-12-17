@@ -45,12 +45,64 @@ inline constexpr std::uint32_t kMmuInvalidateVaHi = GAM_REG_MMU_INVALIDATE_VA_HI
 // Bank-relative offset of GAM_REG_MMU_INVALIDATE.
 inline constexpr std::uint32_t kMmuInvalidate = GAM_REG_MMU_INVALIDATE - kMmuBankBase;
 
+// Bank-relative offset of GAM_REG_MMU_FAULT_BUFFER_LO(i).
+inline constexpr std::uint32_t kMmuFaultBufferLo(std::uint32_t i)
+{
+    return GAM_REG_MMU_FAULT_BUFFER_LO(i) - kMmuBankBase;
+}
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_BUFFER_HI(i).
+inline constexpr std::uint32_t kMmuFaultBufferHi(std::uint32_t i)
+{
+    return GAM_REG_MMU_FAULT_BUFFER_HI(i) - kMmuBankBase;
+}
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_BUFFER_GET(i).
+inline constexpr std::uint32_t kMmuFaultBufferGet(std::uint32_t i)
+{
+    return GAM_REG_MMU_FAULT_BUFFER_GET(i) - kMmuBankBase;
+}
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_BUFFER_PUT(i).
+inline constexpr std::uint32_t kMmuFaultBufferPut(std::uint32_t i)
+{
+    return GAM_REG_MMU_FAULT_BUFFER_PUT(i) - kMmuBankBase;
+}
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_BUFFER_SIZE(i).
+inline constexpr std::uint32_t kMmuFaultBufferSize(std::uint32_t i)
+{
+    return GAM_REG_MMU_FAULT_BUFFER_SIZE(i) - kMmuBankBase;
+}
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_STATUS.
+inline constexpr std::uint32_t kMmuFaultStatus = GAM_REG_MMU_FAULT_STATUS - kMmuBankBase;
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_ADDR_LO.
+inline constexpr std::uint32_t kMmuFaultAddrLo = GAM_REG_MMU_FAULT_ADDR_LO - kMmuBankBase;
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_ADDR_HI.
+inline constexpr std::uint32_t kMmuFaultAddrHi = GAM_REG_MMU_FAULT_ADDR_HI - kMmuBankBase;
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_INST_ADDR_LO.
+inline constexpr std::uint32_t kMmuFaultInstAddrLo = GAM_REG_MMU_FAULT_INST_ADDR_LO - kMmuBankBase;
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_INST_ADDR_HI.
+inline constexpr std::uint32_t kMmuFaultInstAddrHi = GAM_REG_MMU_FAULT_INST_ADDR_HI - kMmuBankBase;
+
+// Bank-relative offset of GAM_REG_MMU_FAULT_INFO.
+inline constexpr std::uint32_t kMmuFaultInfo = GAM_REG_MMU_FAULT_INFO - kMmuBankBase;
+
 static_assert(GAM_REG_MMU_INVALIDATE_PDB_LO >= kMmuBankBase, "GAM_REG_MMU_INVALIDATE_PDB_LO must lie in the MMU bank");
 static_assert(kMmuInvalidate < kMmuBankSize, "GAM_REG_MMU_INVALIDATE must lie in the MMU bank");
 static_assert(kMmuInvalidatePdbLo < kMmuInvalidatePdbHi, "invalidate PDB registers must be in address order");
 static_assert(kMmuInvalidatePdbHi < kMmuInvalidateVaLo, "invalidate VA registers must follow the PDB registers");
 static_assert(kMmuInvalidateVaLo < kMmuInvalidateVaHi, "invalidate VA registers must be in address order");
 static_assert(kMmuInvalidateVaHi < kMmuInvalidate, "the control register must follow the staging registers");
+static_assert(kMmuFaultBufferLo(0) > kMmuInvalidate, "fault-buffer registers must follow the invalidate registers");
+static_assert(kMmuFaultBufferLo(1) == (kMmuFaultBufferLo(0) + 32U),
+              "fault-buffer register sets must be 32 bytes apart");
+static_assert(kMmuFaultInfo < kMmuBankSize, "fault snapshot registers must lie in the MMU bank");
 
 } // namespace mmio
 } // namespace gam

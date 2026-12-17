@@ -70,6 +70,9 @@ struct TsgEntry
     // True when this TSG was preempted and must not be scheduled until a later successful submit lists it again.
     bool preempted;
 
+    // True when an MMU fault stopped scheduling of this TSG until unbind or reset.
+    bool mmuFaulted;
+
     // Timeslice scale from the TSG header. Meaningful when onRunlist is true.
     std::uint32_t timesliceScale;
 
@@ -193,6 +196,9 @@ public:
     void reset();
 
 private:
+    // Mark channelId faulted. When faultResult is an MMU translation failure, also stop scheduling of its TSG.
+    void faultChannel(std::uint32_t channelId, GAMresult faultResult);
+
     // Loaded channel host state used while servicing one channel.
     struct ChannelHostState
     {

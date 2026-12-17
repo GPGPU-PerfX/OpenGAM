@@ -525,6 +525,11 @@ bool CmdProcessor::isTsgRunnableOnFetchUnit(std::uint32_t tsgId, std::uint32_t f
         return false;
     }
 
+    if (m_tsgs[tsgId].mmuFaulted)
+    {
+        return false;
+    }
+
     for (std::uint32_t i = 0; i < m_tsgs[tsgId].memberCount; ++i)
     {
         if (isChannelRunnableOnFetchUnit(m_tsgs[tsgId].memberChannelIds[i], fetchUnitIndex))
@@ -879,8 +884,15 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
         return result;
     }
 
+    gmmu::FaultClientContext faultClient = {};
+    faultClient.engineId                 = GAM_MMU_FAULT_ENGINE_HOST_0;
+    faultClient.clientId                 = GAM_MMU_FAULT_CLIENT_HUB_HOST;
+    faultClient.clientType               = GAM_MMU_FAULT_ENTRY_CLIENT_TYPE_HUB;
+    faultClient.instanceAperture         = channel.getInstanceBlockAperture();
+    faultClient.instancePhysAddr         = channel.getInstanceBlockPhysAddr();
+
     result = m_pGmmu->translateFromPageDirectoryBase(
-        pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture);
+        pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture, &faultClient);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
@@ -888,6 +900,28 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
     }
 
     return result;
+}
+
+// =====================================================================================================================
+void CmdProcessor::faultChannel(std::uint32_t channelId, GAMresult faultResult)
+{
+    GAM_ASSERT(channelId < kMaxChannelCount);
+
+    Channel& channel = m_channels[channelId];
+    channel.setFaulted();
+
+    if ((faultResult == GAM_ERROR_NOT_MAPPED) || (faultResult == GAM_ERROR_NOT_PERMITTED))
+    {
+        if (channel.isBound())
+        {
+            const std::uint32_t tsgId = channel.getTsgId();
+            GAM_ASSERT(tsgId < kMaxTsgCount);
+            if (m_tsgs[tsgId].onRunlist)
+            {
+                m_tsgs[tsgId].mmuFaulted = true;
+            }
+        }
+    }
 }
 
 // =====================================================================================================================
@@ -1261,7 +1295,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
     result                 = loadChannelHostState(channel, &state);
     if (result != GAM_SUCCESS)
     {
-        channel.setFaulted();
+        faultChannel(channelId, result);
         GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
         return result;
     }
@@ -1300,7 +1334,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
             channelId, &state, &waitingOnAcquire, &executedMethod, &entryComplete, pSchedulerEffect);
         if (result != GAM_SUCCESS)
         {
-            channel.setFaulted();
+            faultChannel(channelId, result);
             break;
         }
 
@@ -1334,7 +1368,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
     const GAMresult saveResult = saveChannelHostState(channel, state);
     if (saveResult != GAM_SUCCESS)
     {
-        channel.setFaulted();
+        faultChannel(channelId, saveResult);
         result = saveResult;
     }
 

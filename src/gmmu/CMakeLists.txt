@@ -6,6 +6,7 @@
 # public C ABI.
 
 add_library(gmmu STATIC
+    gam_fault_buffer.cpp
     gam_gmmu.cpp
     gam_instance_block.cpp
     gam_tlb.cpp
@@ -23,6 +24,8 @@ target_include_directories(gmmu
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/bar>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/mmio>
 )
 
 # The shared library is built with exceptions and RTTI disabled.
