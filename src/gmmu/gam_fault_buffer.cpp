@@ -321,14 +321,12 @@ GAMresult FaultBuffer::readRegister(std::uint32_t offset, std::uint32_t* pValue)
             *pValue = m_rings[i].baseLo;
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferHi(i))
+        else if (offset == mmio::kMmuFaultBufferHi(i))
         {
             *pValue = m_rings[i].baseHi;
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferGet(i))
+        else if (offset == mmio::kMmuFaultBufferGet(i))
         {
             std::uint32_t getReg = 0;
             if (isEnabled(i))
@@ -344,14 +342,12 @@ GAMresult FaultBuffer::readRegister(std::uint32_t offset, std::uint32_t* pValue)
             *pValue = getReg;
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferPut(i))
+        else if (offset == mmio::kMmuFaultBufferPut(i))
         {
             *pValue = GAM_FIELD_SET(GAM_REG_MMU_FAULT_BUFFER_PUT_PTR, 0U, m_rings[i].putPtr);
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferSize(i))
+        else if (offset == mmio::kMmuFaultBufferSize(i))
         {
             *pValue = m_rings[i].size;
             return result;
@@ -361,41 +357,33 @@ GAMresult FaultBuffer::readRegister(std::uint32_t offset, std::uint32_t* pValue)
     if (offset == mmio::kMmuFaultStatus)
     {
         *pValue = m_status;
-        return result;
     }
-
-    if (offset == mmio::kMmuFaultAddrLo)
+    else if (offset == mmio::kMmuFaultAddrLo)
     {
         *pValue = m_faultAddrLo;
-        return result;
     }
-
-    if (offset == mmio::kMmuFaultAddrHi)
+    else if (offset == mmio::kMmuFaultAddrHi)
     {
         *pValue = m_faultAddrHi;
-        return result;
     }
-
-    if (offset == mmio::kMmuFaultInstAddrLo)
+    else if (offset == mmio::kMmuFaultInstAddrLo)
     {
         *pValue = m_faultInstAddrLo;
-        return result;
     }
-
-    if (offset == mmio::kMmuFaultInstAddrHi)
+    else if (offset == mmio::kMmuFaultInstAddrHi)
     {
         *pValue = m_faultInstAddrHi;
-        return result;
     }
-
-    if (offset == mmio::kMmuFaultInfo)
+    else if (offset == mmio::kMmuFaultInfo)
     {
         *pValue = m_faultInfo;
-        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read mmu fault register, result=%d", result);
     }
 
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to read mmu fault register, result=%d", result);
     return result;
 }
 
@@ -423,15 +411,13 @@ GAMresult FaultBuffer::writeRegister(std::uint32_t offset, std::uint32_t value)
             m_rings[i].baseLo = baseLo;
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferHi(i))
+        else if (offset == mmio::kMmuFaultBufferHi(i))
         {
             m_rings[i].baseHi = GAM_FIELD_SET(
                 GAM_REG_MMU_FAULT_BUFFER_HI_PTR, 0U, GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_HI_PTR, value));
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferGet(i))
+        else if (offset == mmio::kMmuFaultBufferGet(i))
         {
             m_rings[i].getPtr = GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_GET_PTR, value);
             if (GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_GET_OVERFLOW, value) != 0U)
@@ -449,15 +435,13 @@ GAMresult FaultBuffer::writeRegister(std::uint32_t offset, std::uint32_t value)
 
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferPut(i))
+        else if (offset == mmio::kMmuFaultBufferPut(i))
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to write mmu fault buffer put register, result=%d", result);
             return result;
         }
-
-        if (offset == mmio::kMmuFaultBufferSize(i))
+        else if (offset == mmio::kMmuFaultBufferSize(i))
         {
             const std::uint32_t entryCount = GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_VAL, value);
             const std::uint32_t enable     = GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_SIZE_ENABLE, value);
@@ -502,21 +486,20 @@ GAMresult FaultBuffer::writeRegister(std::uint32_t offset, std::uint32_t value)
             m_status            = GAM_FIELD_SET(GAM_REG_MMU_FAULT_STATUS_REPLAYABLE_OVERFLOW, m_status, 0U);
             m_rings[1].overflow = false;
         }
-
-        return result;
     }
-
-    if ((offset == mmio::kMmuFaultAddrLo) || (offset == mmio::kMmuFaultAddrHi) ||
-        (offset == mmio::kMmuFaultInstAddrLo) || (offset == mmio::kMmuFaultInstAddrHi) ||
-        (offset == mmio::kMmuFaultInfo))
+    else if ((offset == mmio::kMmuFaultAddrLo) || (offset == mmio::kMmuFaultAddrHi) ||
+             (offset == mmio::kMmuFaultInstAddrLo) || (offset == mmio::kMmuFaultInstAddrHi) ||
+             (offset == mmio::kMmuFaultInfo))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to write mmu fault snapshot register, result=%d", result);
-        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write mmu fault register, result=%d", result);
     }
 
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to write mmu fault register, result=%d", result);
     return result;
 }
 
