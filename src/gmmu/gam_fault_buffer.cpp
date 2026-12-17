@@ -40,8 +40,8 @@ FaultBuffer::FaultBuffer(Gmmu* pGmmu)
     , m_status(0)
     , m_faultAddrLo(0)
     , m_faultAddrHi(0)
-    , m_faultInstLo(0)
-    , m_faultInstHi(0)
+    , m_faultInstAddrLo(0)
+    , m_faultInstAddrHi(0)
     , m_faultInfo(0)
 {
     GAM_ASSERT(pGmmu != nullptr);
@@ -67,7 +67,8 @@ bool FaultBuffer::isFaultBufferOffset(std::uint32_t offset)
     }
 
     if ((offset == mmio::kMmuFaultStatus) || (offset == mmio::kMmuFaultAddrLo) || (offset == mmio::kMmuFaultAddrHi) ||
-        (offset == mmio::kMmuFaultInstLo) || (offset == mmio::kMmuFaultInstHi) || (offset == mmio::kMmuFaultInfo))
+        (offset == mmio::kMmuFaultInstAddrLo) || (offset == mmio::kMmuFaultInstAddrHi) ||
+        (offset == mmio::kMmuFaultInfo))
     {
         return true;
     }
@@ -143,8 +144,9 @@ void FaultBuffer::encodeEntry(std::uint32_t             entryWords[8],
     const std::uint32_t instAperture = encodeInstanceAperture(client.instanceAperture);
 
     entryWords[0] = GAM_FIELD_SET(GAM_MMU_FAULT_ENTRY_INST_APERTURE, 0U, instAperture);
-    entryWords[0] = GAM_FIELD_SET(
-        GAM_MMU_FAULT_ENTRY_INST_LO, entryWords[0], static_cast<std::uint32_t>(client.instancePhysAddr >> kPageShift));
+    entryWords[0] = GAM_FIELD_SET(GAM_MMU_FAULT_ENTRY_INST_ADDR_LO,
+                                  entryWords[0],
+                                  static_cast<std::uint32_t>(client.instancePhysAddr >> kPageShift));
     entryWords[1] = static_cast<std::uint32_t>(client.instancePhysAddr >> 32U);
 
     // Word 2 bits 31:12 and word 3 hold the faulting address as a 4 KiB page number. Word 2 bits 1:0 stay 0 for
@@ -173,12 +175,12 @@ void FaultBuffer::encodeEntry(std::uint32_t             entryWords[8],
 // =====================================================================================================================
 void FaultBuffer::updateSnapshot(const std::uint32_t entryWords[8])
 {
-    m_faultAddrLo = entryWords[2];
-    m_faultAddrHi = entryWords[3];
-    m_faultInstLo = entryWords[0];
-    m_faultInstHi = entryWords[1];
-    m_faultInfo   = entryWords[7];
-    m_status      = GAM_FIELD_SET(GAM_REG_MMU_FAULT_STATUS_VALID, m_status, 1U);
+    m_faultAddrLo     = entryWords[2];
+    m_faultAddrHi     = entryWords[3];
+    m_faultInstAddrLo = entryWords[0];
+    m_faultInstAddrHi = entryWords[1];
+    m_faultInfo       = entryWords[7];
+    m_status          = GAM_FIELD_SET(GAM_REG_MMU_FAULT_STATUS_VALID, m_status, 1U);
 }
 
 // =====================================================================================================================
@@ -374,15 +376,15 @@ GAMresult FaultBuffer::readRegister(std::uint32_t offset, std::uint32_t* pValue)
         return result;
     }
 
-    if (offset == mmio::kMmuFaultInstLo)
+    if (offset == mmio::kMmuFaultInstAddrLo)
     {
-        *pValue = m_faultInstLo;
+        *pValue = m_faultInstAddrLo;
         return result;
     }
 
-    if (offset == mmio::kMmuFaultInstHi)
+    if (offset == mmio::kMmuFaultInstAddrHi)
     {
-        *pValue = m_faultInstHi;
+        *pValue = m_faultInstAddrHi;
         return result;
     }
 
@@ -504,8 +506,9 @@ GAMresult FaultBuffer::writeRegister(std::uint32_t offset, std::uint32_t value)
         return result;
     }
 
-    if ((offset == mmio::kMmuFaultAddrLo) || (offset == mmio::kMmuFaultAddrHi) || (offset == mmio::kMmuFaultInstLo) ||
-        (offset == mmio::kMmuFaultInstHi) || (offset == mmio::kMmuFaultInfo))
+    if ((offset == mmio::kMmuFaultAddrLo) || (offset == mmio::kMmuFaultAddrHi) ||
+        (offset == mmio::kMmuFaultInstAddrLo) || (offset == mmio::kMmuFaultInstAddrHi) ||
+        (offset == mmio::kMmuFaultInfo))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to write mmu fault snapshot register, result=%d", result);
@@ -525,12 +528,12 @@ void FaultBuffer::reset()
         m_rings[i] = {};
     }
 
-    m_status      = 0;
-    m_faultAddrLo = 0;
-    m_faultAddrHi = 0;
-    m_faultInstLo = 0;
-    m_faultInstHi = 0;
-    m_faultInfo   = 0;
+    m_status          = 0;
+    m_faultAddrLo     = 0;
+    m_faultAddrHi     = 0;
+    m_faultInstAddrLo = 0;
+    m_faultInstAddrHi = 0;
+    m_faultInfo       = 0;
 }
 
 } // namespace gmmu

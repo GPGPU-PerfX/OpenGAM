@@ -180,10 +180,10 @@ private:
     std::uint32_t m_faultAddrHi;
 
     // Snapshot of the instance-block address, low word.
-    std::uint32_t m_faultInstLo;
+    std::uint32_t m_faultInstAddrLo;
 
     // Snapshot of the instance-block address, high word.
-    std::uint32_t m_faultInstHi;
+    std::uint32_t m_faultInstAddrHi;
 
     // Snapshot of the fault info word.
     std::uint32_t m_faultInfo;

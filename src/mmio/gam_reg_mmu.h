@@ -84,11 +84,11 @@ inline constexpr std::uint32_t kMmuFaultAddrLo = GAM_REG_MMU_FAULT_ADDR_LO - kMm
 // Bank-relative offset of GAM_REG_MMU_FAULT_ADDR_HI.
 inline constexpr std::uint32_t kMmuFaultAddrHi = GAM_REG_MMU_FAULT_ADDR_HI - kMmuBankBase;
 
-// Bank-relative offset of GAM_REG_MMU_FAULT_INST_LO.
-inline constexpr std::uint32_t kMmuFaultInstLo = GAM_REG_MMU_FAULT_INST_LO - kMmuBankBase;
+// Bank-relative offset of GAM_REG_MMU_FAULT_INST_ADDR_LO.
+inline constexpr std::uint32_t kMmuFaultInstAddrLo = GAM_REG_MMU_FAULT_INST_ADDR_LO - kMmuBankBase;
 
-// Bank-relative offset of GAM_REG_MMU_FAULT_INST_HI.
-inline constexpr std::uint32_t kMmuFaultInstHi = GAM_REG_MMU_FAULT_INST_HI - kMmuBankBase;
+// Bank-relative offset of GAM_REG_MMU_FAULT_INST_ADDR_HI.
+inline constexpr std::uint32_t kMmuFaultInstAddrHi = GAM_REG_MMU_FAULT_INST_ADDR_HI - kMmuBankBase;
 
 // Bank-relative offset of GAM_REG_MMU_FAULT_INFO.
 inline constexpr std::uint32_t kMmuFaultInfo = GAM_REG_MMU_FAULT_INFO - kMmuBankBase;

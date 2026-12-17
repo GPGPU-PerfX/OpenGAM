@@ -393,29 +393,29 @@
  * Snapshot of the instance-block address that owned the faulting translation, low word. Read-only. Bits 9:8 are the
  * instance-block aperture. Bits 31:12 are bits 31:12 of the instance-block physical address.
  */
-#define GAM_REG_MMU_FAULT_INST_LO 0x0000218CU
+#define GAM_REG_MMU_FAULT_INST_ADDR_LO 0x0000218CU
 
 /** Instance-block aperture in the fault snapshot. */
-#define GAM_REG_MMU_FAULT_INST_LO_APERTURE 9 : 8
+#define GAM_REG_MMU_FAULT_INST_ADDR_LO_APERTURE 9 : 8
 
 /** The instance block is in device memory. */
-#define GAM_REG_MMU_FAULT_INST_LO_APERTURE_DEVICE_MEMORY 0U
+#define GAM_REG_MMU_FAULT_INST_ADDR_LO_APERTURE_DEVICE_MEMORY 0U
 
 /** The instance block is in coherent system memory. */
-#define GAM_REG_MMU_FAULT_INST_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
+#define GAM_REG_MMU_FAULT_INST_ADDR_LO_APERTURE_SYSTEM_MEMORY_COHERENT 2U
 
 /** The instance block is in non-coherent system memory. */
-#define GAM_REG_MMU_FAULT_INST_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
+#define GAM_REG_MMU_FAULT_INST_ADDR_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
 /** Bits 31:12 of the 4 KiB-aligned instance-block physical address. */
-#define GAM_REG_MMU_FAULT_INST_LO_PTR 31 : 12
+#define GAM_REG_MMU_FAULT_INST_ADDR_LO_PTR 31 : 12
 
 /** Snapshot of the instance-block address, high word. Read-only. Holds bits 63:32 of the instance-block physical
  * address. */
-#define GAM_REG_MMU_FAULT_INST_HI 0x00002190U
+#define GAM_REG_MMU_FAULT_INST_ADDR_HI 0x00002190U
 
 /** Bits 63:32 of the instance-block physical address. */
-#define GAM_REG_MMU_FAULT_INST_HI_PTR 31 : 0
+#define GAM_REG_MMU_FAULT_INST_ADDR_HI_PTR 31 : 0
 
 /**
  * Snapshot of the fault info word. Read-only. The fields match word 7 of a fault-buffer entry: fault type, replayable,
@@ -457,10 +457,10 @@
 #define GAM_MMU_FAULT_ENTRY_INST_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
 /** Bits 31:12 of the instance-block physical address in entry word 0. */
-#define GAM_MMU_FAULT_ENTRY_INST_LO 31 : 12
+#define GAM_MMU_FAULT_ENTRY_INST_ADDR_LO 31 : 12
 
 /** Bits 63:32 of the instance-block physical address in entry word 1. */
-#define GAM_MMU_FAULT_ENTRY_INST_HI 31 : 0
+#define GAM_MMU_FAULT_ENTRY_INST_ADDR_HI 31 : 0
 
 /** Physical-aperture field of the faulting address in entry word 2. Virtual faults write 0. */
 #define GAM_MMU_FAULT_ENTRY_ADDR_PHYSICAL_APERTURE 1 : 0
