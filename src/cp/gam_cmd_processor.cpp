@@ -46,6 +46,7 @@ CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalM
     , m_pCopyEngine(pCopyEngine)
     , m_channels()
     , m_tsgs()
+    , m_mmuTranslationFault(false)
     , m_fetchUnits()
     , m_submitOrder()
     , m_submitOrderCount(0)
@@ -272,7 +273,13 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
 
     for (std::uint32_t tsgId = 0; tsgId < kMaxTsgCount; ++tsgId)
     {
-        m_tsgs[tsgId] = pendingTsgs[tsgId];
+        const bool preserveMmuFaulted = m_tsgs[tsgId].mmuFaulted && pendingTsgs[tsgId].onRunlist;
+        m_tsgs[tsgId]                 = pendingTsgs[tsgId];
+        if (preserveMmuFaulted)
+        {
+            m_tsgs[tsgId].mmuFaulted = true;
+        }
+
         if (m_tsgs[tsgId].onRunlist)
         {
             reloadTsgLogicalStepBudget(tsgId);
@@ -422,6 +429,14 @@ bool CmdProcessor::isTsgPreempted(std::uint32_t tsgId) const
     GAM_ASSERT(tsgId < kMaxTsgCount);
 
     return m_tsgs[tsgId].preempted;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::isTsgMmuFaulted(std::uint32_t tsgId) const
+{
+    GAM_ASSERT(tsgId < kMaxTsgCount);
+
+    return m_tsgs[tsgId].mmuFaulted;
 }
 
 // =====================================================================================================================
@@ -895,6 +910,11 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
         pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture, &faultClient);
     if (result != GAM_SUCCESS)
     {
+        if ((result == GAM_ERROR_NOT_MAPPED) || (result == GAM_ERROR_NOT_PERMITTED))
+        {
+            m_mmuTranslationFault = true;
+        }
+
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
         return result;
     }
@@ -903,14 +923,14 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
 }
 
 // =====================================================================================================================
-void CmdProcessor::faultChannel(std::uint32_t channelId, GAMresult faultResult)
+void CmdProcessor::faultChannel(std::uint32_t channelId, bool mmuTranslationFault)
 {
     GAM_ASSERT(channelId < kMaxChannelCount);
 
     Channel& channel = m_channels[channelId];
     channel.setFaulted();
 
-    if ((faultResult == GAM_ERROR_NOT_MAPPED) || (faultResult == GAM_ERROR_NOT_PERMITTED))
+    if (mmuTranslationFault)
     {
         if (channel.isBound())
         {
@@ -1274,9 +1294,10 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
     GAM_ASSERT(pMadeProgress != nullptr);
     GAM_ASSERT(pSchedulerEffect != nullptr);
 
-    *pWaitingOnAcquire = false;
-    *pMadeProgress     = false;
-    *pSchedulerEffect  = MethodSchedulerEffect::None;
+    *pWaitingOnAcquire    = false;
+    *pMadeProgress        = false;
+    *pSchedulerEffect     = MethodSchedulerEffect::None;
+    m_mmuTranslationFault = false;
 
     Channel& channel = m_channels[channelId];
     if (!channel.isBound())
@@ -1295,7 +1316,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
     result                 = loadChannelHostState(channel, &state);
     if (result != GAM_SUCCESS)
     {
-        faultChannel(channelId, result);
+        faultChannel(channelId, false);
         GAM_LOG_ERROR("failed to execute one logical step, result=%d", result);
         return result;
     }
@@ -1334,7 +1355,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
             channelId, &state, &waitingOnAcquire, &executedMethod, &entryComplete, pSchedulerEffect);
         if (result != GAM_SUCCESS)
         {
-            faultChannel(channelId, result);
+            faultChannel(channelId, m_mmuTranslationFault);
             break;
         }
 
@@ -1368,7 +1389,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
     const GAMresult saveResult = saveChannelHostState(channel, state);
     if (saveResult != GAM_SUCCESS)
     {
-        faultChannel(channelId, saveResult);
+        faultChannel(channelId, false);
         result = saveResult;
     }
 
@@ -1720,14 +1741,24 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
             return result;
         }
 
-        Channel&                  channel     = m_channels[channelId];
-        ce::CopyEngineMethodState methodState = channel.getCopyEngineMethodState();
+        Channel&                  channel             = m_channels[channelId];
+        ce::CopyEngineMethodState methodState         = channel.getCopyEngineMethodState();
+        bool                      mmuTranslationFault = false;
 
-        result = m_pCopyEngine->executeMethod(
-            channel.getInstanceBlockAperture(), channel.getInstanceBlockPhysAddr(), &methodState, methodByteAddr, data);
+        result = m_pCopyEngine->executeMethod(channel.getInstanceBlockAperture(),
+                                              channel.getInstanceBlockPhysAddr(),
+                                              &methodState,
+                                              methodByteAddr,
+                                              data,
+                                              &mmuTranslationFault);
         channel.setCopyEngineMethodState(methodState);
         if (result != GAM_SUCCESS)
         {
+            if (mmuTranslationFault)
+            {
+                m_mmuTranslationFault = true;
+            }
+
             GAM_LOG_ERROR("failed to execute copy engine method, result=%d", result);
             return result;
         }

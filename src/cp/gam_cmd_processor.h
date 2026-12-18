@@ -70,7 +70,8 @@ struct TsgEntry
     // True when this TSG was preempted and must not be scheduled until a later successful submit lists it again.
     bool preempted;
 
-    // True when an MMU fault stopped scheduling of this TSG until unbind or reset.
+    // True when an MMU fault stopped scheduling of this TSG until the TSG is unbound or the command processor is reset.
+    // A successful submit that still lists this TSG keeps the mark; preempted is cleared when the TSG is listed again.
     bool mmuFaulted;
 
     // Timeslice scale from the TSG header. Meaningful when onRunlist is true.
@@ -133,7 +134,8 @@ public:
     // Read entryCount runlist entries from the 4 KiB aligned address runlistPhysAddr in runlistAperture, check them,
     // and replace the set of bound channels with the channels they list. On failure no channel, TSG, or fetch-unit
     // state changes. Records the listed channel and TSG order, reloads each listed TSG logical-step budget, and clears
-    // every fetch unit to idle.
+    // every fetch unit to idle. A TSG that stays on the new runlist keeps its MMU-fault stop; a TSG that leaves is
+    // unbound and the stop clears. A TSG listed again after preemption is no longer marked preempted.
     GAMresult submitRunlist(memory::Aperture runlistAperture, std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
 
     // Advance every fetch unit by logical steps until each unit has no progress or kMaxServiceLogicalSteps is reached.
@@ -160,6 +162,9 @@ public:
 
     // Return true when tsgId is marked preempted.
     bool isTsgPreempted(std::uint32_t tsgId) const;
+
+    // Return true when an MMU fault stopped scheduling of tsgId.
+    bool isTsgMmuFaulted(std::uint32_t tsgId) const;
 
     // Return the timeslice scale of tsgId when it is on the saved runlist.
     std::uint32_t getTsgTimesliceScale(std::uint32_t tsgId) const;
@@ -196,8 +201,8 @@ public:
     void reset();
 
 private:
-    // Mark channelId faulted. When faultResult is an MMU translation failure, also stop scheduling of its TSG.
-    void faultChannel(std::uint32_t channelId, GAMresult faultResult);
+    // Mark channelId faulted. When mmuTranslationFault is true, also stop scheduling of its TSG.
+    void faultChannel(std::uint32_t channelId, bool mmuTranslationFault);
 
     // Loaded channel host state used while servicing one channel.
     struct ChannelHostState
@@ -385,6 +390,10 @@ private:
 
     // TSG slots filled by the last successful runlist submit, indexed by TSG ID.
     TsgEntry m_tsgs[kMaxTsgCount];
+
+    // Set during a logical step when translateFromPageDirectoryBase fails with an MMU mapping or permission error.
+    // Cleared at the start of executeOneLogicalStep. Mutable so const translate helpers can record the cause.
+    mutable bool m_mmuTranslationFault;
 
     // Fetch units that serve this runlist. Cleared to idle on every successful submit and on reset.
     FetchUnit m_fetchUnits[kFetchUnitCount];

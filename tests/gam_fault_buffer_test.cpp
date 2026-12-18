@@ -8,6 +8,7 @@
 #include "gam_test_page_allocator.h"
 #include "gam_test_page_table_builder.h"
 #include "gam_test_runlist.h"
+#include "gam_test_system_memory.h"
 
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
@@ -17,6 +18,7 @@
 #include "gam_instance_block.h"
 #include "gam_page_table.h"
 #include "gam_pushbuffer.h"
+#include "gam_runlist.h"
 #include "gam_userd.h"
 
 #include <opengam.h>
@@ -32,6 +34,7 @@ using tests::helper::GamTestInstanceBlock;
 using tests::helper::GamTestPageAllocator;
 using tests::helper::GamTestPageTableBuilder;
 using tests::helper::GamTestRunlist;
+using tests::helper::GamTestSystemMemory;
 
 namespace
 {
@@ -293,7 +296,8 @@ TEST_F(GamFaultBufferTest, ReadOnlyViolationWritesRoFaultType)
 
     std::uint32_t words[8] = {};
     readFaultEntry(putBefore, words);
-    EXPECT_EQ(GAM_FIELD_GET(GAM_MMU_FAULT_ENTRY_FAULT_TYPE, words[7]), GAM_MMU_FAULT_ENTRY_FAULT_TYPE_RO_VIOLATION);
+    EXPECT_EQ(GAM_FIELD_GET(GAM_MMU_FAULT_ENTRY_FAULT_TYPE, words[7]),
+              GAM_MMU_FAULT_ENTRY_FAULT_TYPE_READ_ONLY_VIOLATION);
     EXPECT_EQ(GAM_FIELD_GET(GAM_MMU_FAULT_ENTRY_ACCESS_TYPE, words[7]), GAM_MMU_FAULT_ENTRY_ACCESS_TYPE_VIRTUAL_WRITE);
     EXPECT_EQ(GAM_FIELD_GET(GAM_MMU_FAULT_ENTRY_ENGINE_ID, words[6]), GAM_MMU_FAULT_ENGINE_BAR1);
 }
@@ -471,6 +475,261 @@ TEST_F(GamFaultBufferTest, MmuFaultStopsEntireTsg)
     ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
     EXPECT_FALSE(getChannel(2)->isFaulted());
     EXPECT_TRUE(getChannel(2)->isPending());
+}
+
+TEST_F(GamFaultBufferTest, MmuFaultStopSurvivesResubmitOfSameTsg)
+{
+    enableFaultBuffer();
+
+    std::uint64_t root1  = 0;
+    std::uint64_t root2  = 0;
+    std::uint64_t inst1  = allocatePage();
+    std::uint64_t inst2  = allocatePage();
+    std::uint64_t userd1 = allocatePage();
+    std::uint64_t userd2 = allocatePage();
+    ASSERT_EQ(m_builder.createRoot(&root1), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.createRoot(&root2), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, inst1, root1), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, inst2, root2), GAM_SUCCESS);
+
+    const std::uint64_t gpfifo1 = mapFreshPage(root1, kGpfifoVirtBase);
+    const std::uint64_t gpfifo2 = mapFreshPage(root2, kGpfifoVirtBase);
+    mapFreshPage(root2, kPushbufferVirtBase);
+
+    auto writeGpfifoBase = [&](std::uint64_t inst) {
+        std::uint32_t gpfifoBaseLo = 0;
+        std::uint32_t gpfifoBaseHi = 0;
+        gpfifoBaseLo =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
+        gpfifoBaseHi =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
+        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 2U);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
+        const std::uint32_t zero = 0;
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    };
+    writeGpfifoBase(inst1);
+    writeGpfifoBase(inst2);
+
+    std::uint32_t tsgWords[4] = {};
+    std::uint32_t ch1Words[4] = {};
+    std::uint32_t ch2Words[4] = {};
+    GamTestRunlist::makeTsgEntry(3, 2, tsgWords, 0, 8);
+    GamTestRunlist::makeChannelEntry(1, inst1, userd1, ch1Words, 0);
+    GamTestRunlist::makeChannelEntry(2, inst2, userd2, ch2Words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, tsgWords), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, ch1Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 2, ch2Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
+
+    const std::uint32_t badEntry[2] = {makeGpfifoWord0(kUnmappedVirtAddr), makeGpfifoWord1(kUnmappedVirtAddr, 1U)};
+    ASSERT_EQ(writePhys(gpfifo1, badEntry, sizeof(badEntry)), GAM_SUCCESS);
+    const std::uint32_t put1 = 1;
+    ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put1, sizeof(put1)), GAM_SUCCESS);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_TRUE(getCmdProcessor()->isTsgMmuFaulted(3));
+
+    // Resubmit the same TSG. The MMU-fault stop must survive; channel 1 stays faulted because bind does not clear it.
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
+    EXPECT_TRUE(getCmdProcessor()->isTsgMmuFaulted(3));
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+
+    const std::uint32_t nopEntry[2] = {0U, 0U};
+    ASSERT_EQ(writePhys(gpfifo2, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
+    const std::uint32_t put2 = 1;
+    const std::uint32_t zero = 0;
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &put2, sizeof(put2)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(2)->isFaulted());
+    EXPECT_TRUE(getChannel(2)->isPending());
+}
+
+TEST_F(GamFaultBufferTest, MmuFaultStopClearsWhenTsgUnbound)
+{
+    enableFaultBuffer();
+
+    std::uint64_t root1  = 0;
+    std::uint64_t root2  = 0;
+    std::uint64_t inst1  = allocatePage();
+    std::uint64_t inst2  = allocatePage();
+    std::uint64_t userd1 = allocatePage();
+    std::uint64_t userd2 = allocatePage();
+    ASSERT_EQ(m_builder.createRoot(&root1), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.createRoot(&root2), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, inst1, root1), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, inst2, root2), GAM_SUCCESS);
+
+    const std::uint64_t gpfifo1 = mapFreshPage(root1, kGpfifoVirtBase);
+    const std::uint64_t gpfifo2 = mapFreshPage(root2, kGpfifoVirtBase);
+
+    auto writeGpfifoBase = [&](std::uint64_t inst) {
+        std::uint32_t gpfifoBaseLo = 0;
+        std::uint32_t gpfifoBaseHi = 0;
+        gpfifoBaseLo =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
+        gpfifoBaseHi =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
+        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 2U);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
+        const std::uint32_t zero = 0;
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    };
+    writeGpfifoBase(inst1);
+    writeGpfifoBase(inst2);
+
+    std::uint32_t tsgWords[4] = {};
+    std::uint32_t ch1Words[4] = {};
+    std::uint32_t ch2Words[4] = {};
+    GamTestRunlist::makeTsgEntry(3, 2, tsgWords, 0, 8);
+    GamTestRunlist::makeChannelEntry(1, inst1, userd1, ch1Words, 0);
+    GamTestRunlist::makeChannelEntry(2, inst2, userd2, ch2Words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, tsgWords), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, ch1Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 2, ch2Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
+
+    const std::uint32_t badEntry[2] = {makeGpfifoWord0(kUnmappedVirtAddr), makeGpfifoWord1(kUnmappedVirtAddr, 1U)};
+    ASSERT_EQ(writePhys(gpfifo1, badEntry, sizeof(badEntry)), GAM_SUCCESS);
+    const std::uint32_t put1 = 1;
+    ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put1, sizeof(put1)), GAM_SUCCESS);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_TRUE(getCmdProcessor()->isTsgMmuFaulted(3));
+
+    // Empty runlist unbinds every channel and clears the TSG MMU-fault stop.
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 0), GAM_SUCCESS);
+    EXPECT_FALSE(getCmdProcessor()->isTsgOnRunlist(3));
+    EXPECT_FALSE(getCmdProcessor()->isTsgMmuFaulted(3));
+    EXPECT_FALSE(getChannel(1)->isBound());
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    // Replace the faulting GPFIFO entry before listing the TSG again. Submit runs serviceFetchUnits, and channel 1 may
+    // still be pending from the earlier doorbell across unbind/bind.
+    const std::uint32_t nopEntry[2] = {0U, 0U};
+    ASSERT_EQ(writePhys(gpfifo1, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(gpfifo2, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
+    const std::uint32_t put  = 1;
+    const std::uint32_t zero = 0;
+    ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put, sizeof(put)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(inst1 + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &put, sizeof(put)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(inst2 + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, tsgWords), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, ch1Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 2, ch2Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
+    EXPECT_FALSE(getCmdProcessor()->isTsgMmuFaulted(3));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_FALSE(getChannel(2)->isFaulted());
+    EXPECT_FALSE(getChannel(2)->isPending());
+}
+
+TEST_F(GamFaultBufferTest, SystemMemoryHostStateFailureFaultsChannelOnly)
+{
+    enableFaultBuffer();
+
+    constexpr std::uint64_t kBusInst = 0x100000000ULL;
+
+    GamTestSystemMemory       systemMemory;
+    std::vector<std::uint8_t> instBytes(4096, 0);
+    systemMemory.map(kBusInst, instBytes.data(), instBytes.size());
+    GAMsystemMemoryInterface iface = systemMemory.makeInterface();
+    ASSERT_EQ(gamGpuSetSystemMemoryInterface(m_gpu, &iface, 0), GAM_SUCCESS);
+
+    std::uint64_t root1  = 0;
+    std::uint64_t root2  = 0;
+    std::uint64_t inst2  = allocatePage();
+    std::uint64_t userd1 = allocatePage();
+    std::uint64_t userd2 = allocatePage();
+    ASSERT_EQ(m_builder.createRoot(&root1), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.createRoot(&root2), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, inst2, root2), GAM_SUCCESS);
+
+    const std::uint32_t pdbLo = GamTestInstanceBlock::makePageDirectoryBaseLo(
+        root1, GAM_INST_PAGE_DIRECTORY_BASE_LO_APERTURE_DEVICE_MEMORY, 1U);
+    const std::uint32_t pdbHi = GamTestInstanceBlock::makePageDirectoryBaseHi(root1);
+    std::memcpy(instBytes.data() + GAM_INST_PAGE_DIRECTORY_BASE_LO, &pdbLo, sizeof(pdbLo));
+    std::memcpy(instBytes.data() + GAM_INST_PAGE_DIRECTORY_BASE_HI, &pdbHi, sizeof(pdbHi));
+
+    const std::uint64_t gpfifo1 = mapFreshPage(root1, kGpfifoVirtBase);
+    const std::uint64_t gpfifo2 = mapFreshPage(root2, kGpfifoVirtBase);
+
+    auto writeHostGpfifoBase = [&]() {
+        std::uint32_t gpfifoBaseLo = 0;
+        std::uint32_t gpfifoBaseHi = 0;
+        gpfifoBaseLo =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
+        gpfifoBaseHi =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
+        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 2U);
+        std::memcpy(instBytes.data() + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo));
+        std::memcpy(instBytes.data() + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi));
+        const std::uint32_t zero = 0;
+        std::memcpy(instBytes.data() + GAM_INST_GPFIFO_GET, &zero, sizeof(zero));
+    };
+    auto writeDeviceGpfifoBase = [&](std::uint64_t inst) {
+        std::uint32_t gpfifoBaseLo = 0;
+        std::uint32_t gpfifoBaseHi = 0;
+        gpfifoBaseLo =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
+        gpfifoBaseHi =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
+        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 2U);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
+        const std::uint32_t zero = 0;
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    };
+    writeHostGpfifoBase();
+    writeDeviceGpfifoBase(inst2);
+
+    std::uint32_t tsgWords[4] = {};
+    std::uint32_t ch1Words[4] = {};
+    std::uint32_t ch2Words[4] = {};
+    GamTestRunlist::makeTsgEntry(3, 2, tsgWords, 0, 8);
+    GamTestRunlist::makeChannelEntry(1,
+                                     GAM_RUNLIST_ENTRY_WORD_0_INST_APERTURE_SYSTEM_MEMORY_COHERENT,
+                                     kBusInst,
+                                     GAM_RUNLIST_ENTRY_WORD_0_USERD_APERTURE_DEVICE_MEMORY,
+                                     userd1,
+                                     ch1Words,
+                                     0);
+    GamTestRunlist::makeChannelEntry(2, inst2, userd2, ch2Words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, tsgWords), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, ch1Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 2, ch2Words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
+
+    const std::uint32_t nopEntry[2] = {0U, 0U};
+    ASSERT_EQ(writePhys(gpfifo1, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(gpfifo2, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
+    const std::uint32_t put  = 1;
+    const std::uint32_t zero = 0;
+    ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put, sizeof(put)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &put, sizeof(put)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+
+    const std::uint32_t putBefore =
+        GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_PUT_PTR, readRegister(GAM_REG_MMU_FAULT_BUFFER_PUT(0)));
+
+    // Inject a system-memory failure on the next host instance-block read during loadChannelHostState.
+    systemMemory.setInjectedResult(GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_FALSE(getCmdProcessor()->isTsgMmuFaulted(3));
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_PUT_PTR, readRegister(GAM_REG_MMU_FAULT_BUFFER_PUT(0))),
+              putBefore);
+
+    // Sibling channel in the same TSG can still run.
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(2)->isFaulted());
+    EXPECT_FALSE(getChannel(2)->isPending());
 }
 
 TEST_F(GamFaultBufferTest, StatusLatchIsWriteOneToClear)

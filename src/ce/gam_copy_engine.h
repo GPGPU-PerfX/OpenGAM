@@ -71,12 +71,15 @@ public:
     CopyEngine& operator=(const CopyEngine&) = delete;
 
     // Execute one copy-engine method at byte address methodByteAddr with data, updating *pMethodState. Virtual
-    // translations use the page directory in the instance block at instBlockPhysAddr in instBlockAperture.
+    // translations use the page directory in the instance block at instBlockPhysAddr in instBlockAperture. When
+    // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with an MMU mapping
+    // or permission error.
     GAMresult executeMethod(memory::Aperture       instBlockAperture,
                             std::uint64_t          instBlockPhysAddr,
                             CopyEngineMethodState* pMethodState,
                             std::uint32_t          methodByteAddr,
-                            std::uint32_t          data);
+                            std::uint32_t          data,
+                            bool*                  pMmuTranslationFault = nullptr);
 
     // Clear nothing beyond construction defaults; method state lives on each channel.
     void reset();
@@ -85,13 +88,16 @@ private:
     // Construct a copy engine bound to pGmmu and pPhysicalMemory.
     CopyEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
-    // Translate virtAddr for accessType through the page directory in the named instance block.
+    // Translate virtAddr for accessType through the page directory in the named instance block. When
+    // pMmuTranslationFault is not null, set *pMmuTranslationFault on an MMU mapping or permission failure from the
+    // walk.
     GAMresult translate(memory::Aperture  instBlockAperture,
                         std::uint64_t     instBlockPhysAddr,
                         std::uint64_t     virtAddr,
                         gmmu::AccessType  accessType,
                         std::uint64_t*    pPhysAddr,
-                        memory::Aperture* pLeafAperture) const;
+                        memory::Aperture* pLeafAperture,
+                        bool*             pMmuTranslationFault = nullptr) const;
 
     // Resolve a programmed physical target into *pAperture.
     static GAMresult decodePhysTarget(std::uint32_t target, memory::Aperture* pAperture);
@@ -100,7 +106,8 @@ private:
     GAMresult launchDma(memory::Aperture       instBlockAperture,
                         std::uint64_t          instBlockPhysAddr,
                         CopyEngineMethodState* pMethodState,
-                        std::uint32_t          data);
+                        std::uint32_t          data,
+                        bool*                  pMmuTranslationFault);
 
     // Copy length bytes from srcAddr to dstAddr. Virtual sides translate through the instance block; physical sides
     // use the programmed physical targets. On failure, bytes already written stay written.
@@ -111,12 +118,14 @@ private:
                         bool                         dstVirtual,
                         std::uint64_t                srcAddr,
                         std::uint64_t                dstAddr,
-                        std::uint64_t                length);
+                        std::uint64_t                length,
+                        bool*                        pMmuTranslationFault);
 
     // Release a one-word copy-engine semaphore through the instance block.
     GAMresult releaseSemaphore(memory::Aperture             instBlockAperture,
                                std::uint64_t                instBlockPhysAddr,
-                               const CopyEngineMethodState& methodState);
+                               const CopyEngineMethodState& methodState,
+                               bool*                        pMmuTranslationFault);
 
     // GMMU used for virtual source, destination, and semaphore translations.
     gmmu::Gmmu* m_pGmmu;
