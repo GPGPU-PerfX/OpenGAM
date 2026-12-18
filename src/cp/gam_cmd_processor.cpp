@@ -46,7 +46,7 @@ CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalM
     , m_pCopyEngine(pCopyEngine)
     , m_channels()
     , m_tsgs()
-    , m_seenMmuTranslationFault(false)
+    , m_mmuTranslationFault(false)
     , m_fetchUnits()
     , m_submitOrder()
     , m_submitOrderCount(0)
@@ -912,7 +912,7 @@ GAMresult CmdProcessor::translate(std::uint32_t     channelId,
     {
         if ((result == GAM_ERROR_NOT_MAPPED) || (result == GAM_ERROR_NOT_PERMITTED))
         {
-            m_seenMmuTranslationFault = true;
+            m_mmuTranslationFault = true;
         }
 
         GAM_LOG_ERROR("failed to translate channel virtual address, result=%d", result);
@@ -1294,10 +1294,10 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
     GAM_ASSERT(pMadeProgress != nullptr);
     GAM_ASSERT(pSchedulerEffect != nullptr);
 
-    *pWaitingOnAcquire        = false;
-    *pMadeProgress            = false;
-    *pSchedulerEffect         = MethodSchedulerEffect::None;
-    m_seenMmuTranslationFault = false;
+    *pWaitingOnAcquire    = false;
+    *pMadeProgress        = false;
+    *pSchedulerEffect     = MethodSchedulerEffect::None;
+    m_mmuTranslationFault = false;
 
     Channel& channel = m_channels[channelId];
     if (!channel.isBound())
@@ -1355,7 +1355,7 @@ GAMresult CmdProcessor::executeOneLogicalStep(std::uint32_t          channelId,
             channelId, &state, &waitingOnAcquire, &executedMethod, &entryComplete, pSchedulerEffect);
         if (result != GAM_SUCCESS)
         {
-            faultChannel(channelId, m_seenMmuTranslationFault);
+            faultChannel(channelId, m_mmuTranslationFault);
             break;
         }
 
@@ -1756,7 +1756,7 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
         {
             if (ceMmuTranslationFault)
             {
-                m_seenMmuTranslationFault = true;
+                m_mmuTranslationFault = true;
             }
 
             GAM_LOG_ERROR("failed to execute copy engine method, result=%d", result);

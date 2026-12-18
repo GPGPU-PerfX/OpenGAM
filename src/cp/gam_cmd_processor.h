@@ -393,7 +393,7 @@ private:
 
     // Set during a logical step when translateFromPageDirectoryBase fails with an MMU mapping or permission error.
     // Cleared at the start of executeOneLogicalStep. Mutable so const translate helpers can record the cause.
-    mutable bool m_seenMmuTranslationFault;
+    mutable bool m_mmuTranslationFault;
 
     // Fetch units that serve this runlist. Cleared to idle on every successful submit and on reset.
     FetchUnit m_fetchUnits[kFetchUnitCount];
