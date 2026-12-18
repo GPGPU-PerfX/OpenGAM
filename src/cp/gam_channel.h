@@ -14,14 +14,15 @@
  * channel, not per runlist, so a runlist submit does not clear it. An error state freezes the channel after a GPFIFO or
  * push-buffer fault until the channel is unbound or the GPU is reset. The channel also holds any open push-buffer
  * method sequence that spans GPFIFO entries, the word index used to resume inside the current GPFIFO push-buffer
- * segment, an explicit Host semaphore acquire wait snapshot, and the copy-engine method shadow state for that channel.
- * The channel does not expose a public handle.
+ * segment, an explicit Host semaphore acquire wait snapshot, the copy-engine method shadow state, the compute-engine
+ * method shadow state, and the subchannel class bindings for that channel. The channel does not expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CHANNEL_H
 #define OPENGAM_CP_GAM_CHANNEL_H
 
 #include "gam_aperture.h"
+#include "gam_compute_engine.h"
 #include "gam_copy_engine.h"
 
 #include <cstdint>
@@ -30,6 +31,22 @@ namespace gam
 {
 namespace cp
 {
+
+/** Class bound to one hardware subchannel by SET_OBJECT. */
+enum class SubchannelClass : std::uint32_t
+{
+    // This subchannel has not executed SET_OBJECT.
+    Unbound = 0,
+
+    // This subchannel is bound to the copy-engine class.
+    CopyEngine = 1,
+
+    // This subchannel is bound to the compute class.
+    Compute = 2,
+};
+
+/** Number of hardware subchannels that accept SET_OBJECT and engine methods. */
+inline constexpr std::uint32_t kHardwareSubchannelCount = 5;
 
 /** In-flight push-buffer method sequence that may span GPFIFO entries. */
 struct PushbufferDecodeState
@@ -164,7 +181,26 @@ public:
     // Clear the copy-engine method shadow state to zeros.
     void clearCopyEngineMethodState();
 
-    // Unbind this channel and clear its pending, faulted, push-buffer, acquire-wait, and copy-engine state.
+    // Return the class bound to hardware subchannel subchannelId in 0 .. kHardwareSubchannelCount-1.
+    SubchannelClass getSubchannelClass(std::uint32_t subchannelId) const;
+
+    // Replace the class bound to hardware subchannel subchannelId in 0 .. kHardwareSubchannelCount-1.
+    void setSubchannelClass(std::uint32_t subchannelId, SubchannelClass subchannelClass);
+
+    // Clear every hardware subchannel class binding to Unbound.
+    void clearSubchannelClasses();
+
+    // Return the compute-engine method shadow state for this channel.
+    const compute::ComputeEngineMethodState& getComputeEngineMethodState() const;
+
+    // Replace the compute-engine method shadow state.
+    void setComputeEngineMethodState(const compute::ComputeEngineMethodState& state);
+
+    // Clear the compute-engine method shadow state to zeros.
+    void clearComputeEngineMethodState();
+
+    // Unbind this channel and clear its pending, faulted, push-buffer, acquire-wait, copy-engine, compute-engine, and
+    // subchannel-class state.
     void reset();
 
 private:
@@ -203,6 +239,12 @@ private:
 
     // Copy-engine method shadow registers for this channel.
     ce::CopyEngineMethodState m_copyEngineMethodState;
+
+    // Class bindings for hardware subchannels 0 through 4.
+    SubchannelClass m_subchannelClasses[kHardwareSubchannelCount];
+
+    // Compute-engine method shadow registers for this channel.
+    compute::ComputeEngineMethodState m_computeEngineMethodState;
 };
 
 } // namespace cp

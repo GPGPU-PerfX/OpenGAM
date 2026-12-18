@@ -39,6 +39,7 @@ Gpu::Gpu(int                ordinal,
     , m_pPhysicalMemory(nullptr)
     , m_pGmmu(nullptr)
     , m_pCopyEngine(nullptr)
+    , m_pComputeEngine(nullptr)
     , m_pCmdProcessor(nullptr)
     , m_pBar1(nullptr)
     , m_pBar2(nullptr)
@@ -53,6 +54,7 @@ Gpu::~Gpu()
     destroyRegisterFile();
     destroyBars();
     destroyCmdProcessor();
+    destroyComputeEngine();
     destroyCopyEngine();
     destroyGmmu();
     destroyDeviceMemory();
@@ -215,6 +217,11 @@ void Gpu::resetLocked()
     if (m_pCopyEngine != nullptr)
     {
         m_pCopyEngine->reset();
+    }
+
+    if (m_pComputeEngine != nullptr)
+    {
+        m_pComputeEngine->reset();
     }
 
     if (m_pGmmu != nullptr)
@@ -396,12 +403,61 @@ ce::CopyEngine* Gpu::getCopyEngine()
 }
 
 // =====================================================================================================================
+GAMresult Gpu::createComputeEngine()
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((m_pComputeEngine != nullptr) || (m_pGmmu == nullptr) || (m_pPhysicalMemory == nullptr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+        return result;
+    }
+
+    compute::ComputeEngine* pComputeEngine = nullptr;
+
+    result = compute::ComputeEngine::create(&pComputeEngine, m_pGmmu, m_pPhysicalMemory);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+        return result;
+    }
+
+    m_pComputeEngine = pComputeEngine;
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::destroyComputeEngine()
+{
+    if (m_pComputeEngine == nullptr)
+    {
+        return;
+    }
+
+    delete m_pComputeEngine;
+    m_pComputeEngine = nullptr;
+}
+
+// =====================================================================================================================
+const compute::ComputeEngine* Gpu::getComputeEngine() const
+{
+    return m_pComputeEngine;
+}
+
+// =====================================================================================================================
+compute::ComputeEngine* Gpu::getComputeEngine()
+{
+    return const_cast<compute::ComputeEngine*>(static_cast<const Gpu*>(this)->getComputeEngine());
+}
+
+// =====================================================================================================================
 GAMresult Gpu::createCmdProcessor()
 {
     GAMresult result = GAM_SUCCESS;
 
     if ((m_pCmdProcessor != nullptr) || (m_pGmmu == nullptr) || (m_pPhysicalMemory == nullptr) ||
-        (m_pCopyEngine == nullptr))
+        (m_pCopyEngine == nullptr) || (m_pComputeEngine == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
@@ -410,7 +466,7 @@ GAMresult Gpu::createCmdProcessor()
 
     cp::CmdProcessor* pCmdProcessor = nullptr;
 
-    result = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine);
+    result = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);

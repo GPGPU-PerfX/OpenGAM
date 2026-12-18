@@ -140,12 +140,13 @@ This file is the working guide for changes in this repository:
     (`submitRunlist`), stores each channel's USERD address from the runlist entry,
     marks channels pending on doorbells, and on a doorbell (or after a successful
     submit for already-pending channels) fetches GPFIFO entries and decodes
-    push-buffer methods. Host methods implemented today are SET_OBJECT (checks the
-    copy-engine class), NOP, WFI, semaphore address and payload, semaphore
-    release, and memory-operation words A through D (TLB invalidate, targeted
-    TLB invalidate, and memory barrier, which is a no-op because execution is
-    synchronous). Engine methods on subchannels 0 through 4 are forwarded to the GPU's
-    copy engine. It translates a channel's virtual
+    push-buffer methods. Host methods implemented today are SET_OBJECT (binds the
+    copy-engine or compute class on subchannels 0 through 4), NOP, WFI, semaphore
+    address and payload, semaphore release, and memory-operation words A through D
+    (TLB invalidate, targeted TLB invalidate, and memory barrier, which is a no-op
+    because execution is synchronous). Engine methods on subchannels 0 through 4 are
+    forwarded to the GPU's copy engine or compute engine according to the subchannel
+    class binding. It translates a channel's virtual
     address through the page directory named by its bound instance block.
   - `gam_runlist.h` defines the internal 16-byte runlist entry format (TSG headers
     and channel entries). `gam_gpfifo.h`, `gam_pushbuffer.h`, and `gam_userd.h`
@@ -157,6 +158,12 @@ This file is the working guide for changes in this repository:
   - Symbols are not exported from the shared library.
 - `src/ce/` — internal copy-engine type `gam::ce::CopyEngine`.
   - Built as the static library `libce.a`.
+  - Linked privately into `libopengam` and into `gamUnittests`.
+  - Headers are not installed.
+  - Symbols are not exported from the shared library.
+- `src/compute/` — internal compute-engine type `gam::compute::ComputeEngine`
+  and QMD v4.0 decode/validate helpers.
+  - Built as the static library `libcompute.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
@@ -190,6 +197,7 @@ This file is the working guide for changes in this repository:
   - `gam::memory` in `src/memory/`.
   - `gam::gmmu` in `src/gmmu/`.
   - `gam::ce` in `src/ce/`.
+  - `gam::compute` in `src/compute/`.
   - `gam::cp` in `src/cp/`.
   - `gam::bar` in `src/bar/`.
   - `gam::fabric` in `src/fabric/`.

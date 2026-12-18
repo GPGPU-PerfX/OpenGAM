@@ -18,16 +18,17 @@
  * pending, `serviceFetchUnits` advances each fetch unit by logical steps until every unit has no progress or an
  * explicit step cap is reached. One logical step is one Host or engine method. An unsatisfied Host semaphore acquire
  * leaves the channel on that method, keeps it pending, and first switches to the next pending channel in the same TSG
- * and run queue. Host methods implemented here include SET_OBJECT (checks the copy-engine class), NOP, WFI, YIELD,
- * semaphore address and payload, semaphore acquire and release, and memory-operation words A through D. Engine methods
- * on subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor does not expose a public
- * handle.
+ * and run queue. Host methods implemented here include SET_OBJECT (binds the copy-engine or compute class), NOP, WFI,
+ * YIELD, semaphore address and payload, semaphore acquire and release, and memory-operation words A through D. Engine
+ * methods on subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor does not expose a
+ * public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
 #define OPENGAM_CP_GAM_CMD_PROCESSOR_H
 
 #include "gam_channel.h"
+#include "gam_compute_engine.h"
 #include "gam_copy_engine.h"
 #include "gam_gmmu.h"
 #include "gam_physical_memory.h"
@@ -115,12 +116,13 @@ struct FetchUnit
 class CmdProcessor
 {
 public:
-    // Create a command processor bound to pGmmu, pPhysicalMemory, and pCopyEngine, with every channel unbound and not
-    // pending, and write the object to *ppCmdProcessor.
+    // Create a command processor bound to pGmmu, pPhysicalMemory, pCopyEngine, and pComputeEngine, with every channel
+    // unbound and not pending, and write the object to *ppCmdProcessor.
     static GAMresult create(CmdProcessor**          ppCmdProcessor,
                             gmmu::Gmmu*             pGmmu,
                             memory::PhysicalMemory* pPhysicalMemory,
-                            ce::CopyEngine*         pCopyEngine);
+                            ce::CopyEngine*         pCopyEngine,
+                            compute::ComputeEngine* pComputeEngine);
 
     // Destroy this command processor. The GMMU is not owned and is not destroyed.
     ~CmdProcessor();
@@ -262,9 +264,12 @@ private:
         Error,
     };
 
-    // Construct a command processor bound to pGmmu, pPhysicalMemory, and pCopyEngine, with every channel unbound and
-    // not pending.
-    CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, ce::CopyEngine* pCopyEngine);
+    // Construct a command processor bound to pGmmu, pPhysicalMemory, pCopyEngine, and pComputeEngine, with every
+    // channel unbound and not pending.
+    CmdProcessor(gmmu::Gmmu*             pGmmu,
+                 memory::PhysicalMemory* pPhysicalMemory,
+                 ce::CopyEngine*         pCopyEngine,
+                 compute::ComputeEngine* pComputeEngine);
 
     // Read the runlist entry at entryPhysAddr in aperture into pWords[0 .. kRunlistEntryWordCount-1].
     GAMresult readRunlistEntry(memory::Aperture aperture, std::uint64_t entryPhysAddr, std::uint32_t* pWords) const;
@@ -379,8 +384,11 @@ private:
     // Physical memory used to read and write runlists, instance blocks, and USERD.
     memory::PhysicalMemory* m_pPhysicalMemory;
 
-    // Non-owning copy engine that receives engine methods on subchannels 0 through 4.
+    // Non-owning copy engine that receives engine methods on copy-engine-bound or unbound subchannels 0 through 4.
     ce::CopyEngine* m_pCopyEngine;
+
+    // Non-owning compute engine that receives engine methods on compute-bound subchannels 0 through 4.
+    compute::ComputeEngine* m_pComputeEngine;
 
     // Channel slots, indexed by channel ID.
     Channel m_channels[kMaxChannelCount];

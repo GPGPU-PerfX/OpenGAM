@@ -1,0 +1,615 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gam_field.h"
+#include "gam_test_instance_block.h"
+#include "gam_test_page_allocator.h"
+#include "gam_test_page_table_builder.h"
+#include "gam_test_runlist.h"
+
+#include "gam_channel.h"
+#include "gam_cmd_processor.h"
+#include "gam_compute_engine.h"
+#include "gam_compute_engine_methods.h"
+#include "gam_copy_engine.h"
+#include "gam_copy_engine_methods.h"
+#include "gam_global_manager.h"
+#include "gam_gpfifo.h"
+#include "gam_gpu.h"
+#include "gam_instance_block.h"
+#include "gam_page_table.h"
+#include "gam_pushbuffer.h"
+#include "gam_qmd.h"
+#include "gam_userd.h"
+
+#include <opengam.h>
+#include <opengam_registers.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+using tests::helper::GamTestInstanceBlock;
+using tests::helper::GamTestPageAllocator;
+using tests::helper::GamTestPageTableBuilder;
+using tests::helper::GamTestRunlist;
+
+namespace
+{
+
+constexpr char          kTestDeviceMemorySizeEnv[] = "268435456";
+constexpr std::uint64_t kTestDeviceMemorySize      = 256ULL * 1024ULL * 1024ULL;
+constexpr std::uint64_t kGpfifoVirtBase            = 0x0000000010000000ULL;
+constexpr std::uint64_t kPushbufferVirtBase        = 0x0000000020000000ULL;
+constexpr std::uint64_t kQmdVirtBase               = 0x0000000040000000ULL;
+constexpr std::uint64_t kInlineQmdVirtBase         = 0x0000000050000000ULL;
+constexpr std::uint64_t kProgramVirtBase           = 0x0000000060000000ULL;
+constexpr std::uint64_t kPageSize                  = 4096ULL;
+constexpr std::uint64_t kCrossPageQmdVirt          = kQmdVirtBase + 3840ULL;
+
+std::uint32_t makeIncrHeader(std::uint32_t methodByteAddr, std::uint32_t count, std::uint32_t subchannel)
+{
+    std::uint32_t header = 0;
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING);
+    return header;
+}
+
+std::uint32_t makeNonIncrHeader(std::uint32_t methodByteAddr, std::uint32_t count, std::uint32_t subchannel)
+{
+    std::uint32_t header = 0;
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING);
+    return header;
+}
+
+std::uint32_t makeGpfifoWord0(std::uint64_t pbVirtAddr)
+{
+    return GAM_FIELD_SET(GAM_GPFIFO_ENTRY_WORD_0_GET, 0U, static_cast<std::uint32_t>(pbVirtAddr >> 2));
+}
+
+std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwords)
+{
+    std::uint32_t word1 = 0;
+
+    word1 = GAM_FIELD_SET(GAM_GPFIFO_ENTRY_WORD_1_GET_HI, word1, static_cast<std::uint32_t>(pbVirtAddr >> 32));
+    word1 = GAM_FIELD_SET(GAM_GPFIFO_ENTRY_WORD_1_LENGTH, word1, lengthDwords);
+    return word1;
+}
+
+void encodeValidGridCtaQmd(std::uint32_t* pDwords, std::uint64_t programAddress)
+{
+    std::memset(pDwords, 0, GAM_QMD_SIZE_BYTES);
+    pDwords[0]  = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_CTA);
+    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MINOR_VERSION, 0U, 0U);
+    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18], 4U);
+    pDwords[32] = 1U;
+    pDwords[33] = 1U;
+    pDwords[34] = 1U;
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, 0U, 1U);
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36], 1U);
+    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, 0U, 1U);
+    pDwords[38] = static_cast<std::uint32_t>(programAddress);
+    pDwords[39] = static_cast<std::uint32_t>(programAddress >> 32);
+}
+
+void encodeValidGridNullQmd(std::uint32_t* pDwords)
+{
+    std::memset(pDwords, 0, GAM_QMD_SIZE_BYTES);
+    pDwords[0]  = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_NULL);
+    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MINOR_VERSION, 0U, 0U);
+    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18], 4U);
+}
+
+} // namespace
+
+class GamComputeEngineTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_EQ(::setenv("OPENGAM_DEVICE_MEMORY_SIZE", kTestDeviceMemorySizeEnv, 1), 0);
+        ASSERT_EQ(gamInit(0), GAM_SUCCESS);
+        ASSERT_EQ(gamGpuCreate(&m_gpu, 0), GAM_SUCCESS);
+        m_builder = GamTestPageTableBuilder(m_gpu, &m_allocator);
+        m_runlist = allocatePage();
+        m_userd   = allocatePage();
+        ASSERT_EQ(m_userd % gam::cp::kUserdAlign, 0U);
+    }
+
+    void TearDown() override
+    {
+        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
+    }
+
+    std::uint64_t allocatePage()
+    {
+        std::uint64_t physAddr = 0;
+        EXPECT_EQ(m_allocator.allocate(1, &physAddr), GAM_SUCCESS);
+        return physAddr;
+    }
+
+    const gam::cp::CmdProcessor* getCmdProcessor() const
+    {
+        const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(m_gpu);
+        EXPECT_NE(pGpu, nullptr);
+        return pGpu->getCmdProcessor();
+    }
+
+    const gam::cp::Channel* getChannel(std::uint32_t channelId) const
+    {
+        return getCmdProcessor()->getChannel(channelId);
+    }
+
+    GAMresult writePhys(std::uint64_t physAddr, const void* pSrc, std::size_t size)
+    {
+        return gamGpuWritePhysicalMemory(m_gpu, physAddr, pSrc, size);
+    }
+
+    GAMresult readPhys(std::uint64_t physAddr, void* pDst, std::size_t size)
+    {
+        return gamGpuReadPhysicalMemory(m_gpu, physAddr, pDst, size);
+    }
+
+    std::uint64_t mapFreshPage(std::uint64_t root, std::uint64_t virtAddr)
+    {
+        const std::uint64_t page = allocatePage();
+        EXPECT_EQ(m_builder.mapPage(root, virtAddr, page), GAM_SUCCESS);
+        return page;
+    }
+
+    void setupChannel(std::uint32_t channelId)
+    {
+        ASSERT_EQ(m_builder.createRoot(&m_root), GAM_SUCCESS);
+        m_inst = allocatePage();
+        ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, m_inst, m_root), GAM_SUCCESS);
+
+        m_gpfifoPage  = mapFreshPage(m_root, kGpfifoVirtBase);
+        m_pbPage      = mapFreshPage(m_root, kPushbufferVirtBase);
+        m_qmdPage0    = mapFreshPage(m_root, kQmdVirtBase);
+        m_qmdPage1    = mapFreshPage(m_root, kQmdVirtBase + kPageSize);
+        m_inlinePage  = mapFreshPage(m_root, kInlineQmdVirtBase);
+        m_programPage = mapFreshPage(m_root, kProgramVirtBase);
+
+        std::uint32_t gpfifoBaseLo = 0;
+        std::uint32_t gpfifoBaseHi = 0;
+        gpfifoBaseLo =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
+        gpfifoBaseHi =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
+        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 3U);
+        ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
+
+        const std::uint32_t zero = 0;
+        ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_PUT, &zero, sizeof(zero)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+
+        ASSERT_EQ(GamTestRunlist::submitChannels(m_gpu, m_runlist, &channelId, &m_inst, 1, &m_userd), GAM_SUCCESS);
+        m_channelId = channelId;
+    }
+
+    void writeGpfifoEntry(std::uint32_t index, std::uint64_t pbVirtAddr, std::uint32_t lengthDwords)
+    {
+        const std::uint32_t words[2] = {makeGpfifoWord0(pbVirtAddr), makeGpfifoWord1(pbVirtAddr, lengthDwords)};
+        ASSERT_EQ(writePhys(m_gpfifoPage + (static_cast<std::uint64_t>(index) * 8U), words, sizeof(words)),
+                  GAM_SUCCESS);
+    }
+
+    void writePushbuffer(const std::vector<std::uint32_t>& words)
+    {
+        ASSERT_EQ(writePhys(m_pbPage, words.data(), words.size() * sizeof(std::uint32_t)), GAM_SUCCESS);
+    }
+
+    void setUserdPut(std::uint32_t put)
+    {
+        ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_PUT, &put, sizeof(put)), GAM_SUCCESS);
+    }
+
+    void submitAndRing(const std::vector<std::uint32_t>& pbWords)
+    {
+        writePushbuffer(pbWords);
+        writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
+        setUserdPut(1);
+        ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
+    }
+
+    GAMresult submitAndRingExpect(const std::vector<std::uint32_t>& pbWords)
+    {
+        writePushbuffer(pbWords);
+        writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
+        setUserdPut(1);
+        return GamTestRunlist::ringDoorbell(m_gpu, m_channelId);
+    }
+
+    void writeQmdAtVirt(std::uint64_t virtAddr, const std::uint32_t* pDwords)
+    {
+        ASSERT_EQ(virtAddr, kQmdVirtBase);
+        ASSERT_EQ(writePhys(m_qmdPage0, pDwords, GAM_QMD_SIZE_BYTES), GAM_SUCCESS);
+    }
+
+    void writeCrossPageQmd(const std::uint32_t* pDwords)
+    {
+        const std::uint8_t* pBytes = reinterpret_cast<const std::uint8_t*>(pDwords);
+        const std::uint64_t first  = kPageSize - 3840ULL; // bytes in first page from offset 3840: 256
+        ASSERT_EQ(first, 256U);
+        ASSERT_EQ(writePhys(m_qmdPage0 + 3840ULL, pBytes, 256), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(m_qmdPage1, pBytes + 256, 128), GAM_SUCCESS);
+    }
+
+    std::vector<std::uint32_t> makeSchedulePb(std::uint32_t subchannel,
+                                              std::uint64_t qmdVirtAddr,
+                                              bool          withSetObject,
+                                              bool          withPcasA,
+                                              std::uint32_t pcas2Action = GAM_COMPUTE_PCAS_ACTION_SCHEDULE)
+    {
+        std::vector<std::uint32_t> words;
+        if (withSetObject)
+        {
+            words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, subchannel));
+            words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+        }
+        words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_QMD_VERSION, 1, subchannel));
+        words.push_back(0U);
+        if (withPcasA)
+        {
+            words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_PCAS_A, 1, subchannel));
+            words.push_back(static_cast<std::uint32_t>(qmdVirtAddr >> 8));
+        }
+        words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B, 1, subchannel));
+        words.push_back(GAM_FIELD_SET(GAM_COMPUTE_SEND_SIGNALING_PCAS2_B_PCAS_ACTION, 0U, pcas2Action));
+        return words;
+    }
+
+    GAMgpu                  m_gpu = 0;
+    GamTestPageAllocator    m_allocator{kTestDeviceMemorySize};
+    GamTestPageTableBuilder m_builder{0, &m_allocator};
+    std::uint64_t           m_runlist     = 0;
+    std::uint64_t           m_userd       = 0;
+    std::uint64_t           m_inst        = 0;
+    std::uint64_t           m_root        = 0;
+    std::uint64_t           m_gpfifoPage  = 0;
+    std::uint64_t           m_pbPage      = 0;
+    std::uint64_t           m_qmdPage0    = 0;
+    std::uint64_t           m_qmdPage1    = 0;
+    std::uint64_t           m_inlinePage  = 0;
+    std::uint64_t           m_programPage = 0;
+    std::uint32_t           m_channelId   = 0;
+};
+
+TEST_F(GamComputeEngineTest, SetObjectBindsComputeClass)
+{
+    setupChannel(1);
+    submitAndRing({
+        makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
+        GAM_COMPUTE_ENGINE_CLASS_ID,
+    });
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(getChannel(1)->getSubchannelClass(0), gam::cp::SubchannelClass::Compute);
+}
+
+TEST_F(GamComputeEngineTest, CopyEngineAndUnboundSubchannelsStillWork)
+{
+    setupChannel(1);
+
+    // Bind subchannel 0 to compute, leave 1 unbound, bind 2 to copy engine.
+    std::vector<std::uint32_t> words;
+    words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 2));
+    words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+    words.push_back(makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, 1));
+    words.push_back(0U);
+    words.push_back(makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, 2));
+    words.push_back(0U);
+    submitAndRing(words);
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(getChannel(1)->getSubchannelClass(0), gam::cp::SubchannelClass::Compute);
+    EXPECT_EQ(getChannel(1)->getSubchannelClass(1), gam::cp::SubchannelClass::Unbound);
+    EXPECT_EQ(getChannel(1)->getSubchannelClass(2), gam::cp::SubchannelClass::CopyEngine);
+}
+
+TEST_F(GamComputeEngineTest, SetObjectRejectsUnknownClassAndSoftwareSubchannel)
+{
+    setupChannel(1);
+    EXPECT_EQ(submitAndRingExpect({
+                  makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
+                  0x1U,
+              }),
+              GAM_ERROR_INVALID_VALUE);
+
+    setupChannel(2);
+    EXPECT_EQ(submitAndRingExpect({
+                  makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 5),
+                  GAM_COMPUTE_ENGINE_CLASS_ID,
+              }),
+              GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamComputeEngineTest, UnbindClearsComputeState)
+{
+    setupChannel(1);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_TRUE(getChannel(1)->getComputeEngineMethodState().lastDecodedQmdValid);
+    EXPECT_EQ(getChannel(1)->getSubchannelClass(0), gam::cp::SubchannelClass::Compute);
+
+    // Submit an empty runlist to unbind every channel.
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 0), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(1)->isBound());
+    EXPECT_EQ(getChannel(1)->getSubchannelClass(0), gam::cp::SubchannelClass::Unbound);
+    EXPECT_FALSE(getChannel(1)->getComputeEngineMethodState().pcasAddressValid);
+    EXPECT_FALSE(getChannel(1)->getComputeEngineMethodState().lastDecodedQmdValid);
+}
+
+TEST_F(GamComputeEngineTest, ScheduleValidGridCtaSucceeds)
+{
+    setupChannel(1);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    const auto& state = getChannel(1)->getComputeEngineMethodState();
+    EXPECT_TRUE(state.lastDecodedQmdValid);
+    EXPECT_EQ(state.lastDecodedQmd.qmdType, GAM_QMD_TYPE_GRID_CTA);
+    EXPECT_EQ(state.lastDecodedQmd.programAddress, kProgramVirtBase);
+    EXPECT_EQ(state.lastDecodedQmd.qmdMajorVersion, 4U);
+    EXPECT_EQ(state.lastDecodedQmd.qmdMinorVersion, 0U);
+}
+
+TEST_F(GamComputeEngineTest, ScheduleValidGridNullSucceeds)
+{
+    setupChannel(1);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridNullQmd(qmd);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_TRUE(getChannel(1)->getComputeEngineMethodState().lastDecodedQmdValid);
+    EXPECT_EQ(getChannel(1)->getComputeEngineMethodState().lastDecodedQmd.qmdType, GAM_QMD_TYPE_GRID_NULL);
+}
+
+TEST_F(GamComputeEngineTest, ValidationRejectsBadFields)
+{
+    setupChannel(1);
+
+    auto expectReject = [&](auto mutate, const char* label) {
+        std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+        encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+        mutate(qmd);
+        writeQmdAtVirt(kQmdVirtBase, qmd);
+        EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE) << label;
+        EXPECT_TRUE(getChannel(m_channelId)->isFaulted()) << label;
+        setupChannel(m_channelId + 1U);
+    };
+
+    expectReject([](std::uint32_t* q) { q[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MAJOR_VERSION, q[18], 3U); }, "major");
+    expectReject([](std::uint32_t* q) { q[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MINOR_VERSION, q[18], 1U); }, "minor");
+    expectReject([](std::uint32_t* q) { q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, q[0], GAM_QMD_TYPE_QUEUE); },
+                 "queue");
+    expectReject(
+        [](std::uint32_t* q) { q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, q[0], GAM_QMD_TYPE_GRID_GPC_CGA); },
+        "cga");
+    expectReject(
+        [](std::uint32_t* q) {
+            q[38] = 0;
+            q[39] = 0;
+        },
+        "cta-zero-program");
+    expectReject(
+        [](std::uint32_t* q) {
+            encodeValidGridNullQmd(q);
+            q[38] = 0x100U;
+        },
+        "null-nonzero-program");
+    expectReject([](std::uint32_t* q) { q[16] = 15U; }, "local-low-align");
+    expectReject([](std::uint32_t* q) { q[16] = (512U * 1024U) + 16U; }, "local-low-limit");
+    expectReject([](std::uint32_t* q) { q[17] = 8U; }, "local-high-align");
+    expectReject([](std::uint32_t* q) { q[17] = (512U * 1024U) + 16U; }, "local-high-limit");
+    expectReject(
+        [](std::uint32_t* q) {
+            q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_DEPENDENCE_COUNTER, q[0], 1U);
+            q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_REQUIRE_SCHEDULING_PCAS, q[0], 0U);
+        },
+        "dependence");
+    expectReject(
+        [](std::uint32_t* q) {
+            q[11] = GAM_FIELD_SET(GAM_QMD_DWORD_11_SELF_COPY_ON_COMPLETION, q[11], 1U);
+            q[0]  = GAM_FIELD_SET(GAM_QMD_DWORD_0_REQUIRE_SCHEDULING_PCAS, q[0], 0U);
+        },
+        "self-copy");
+}
+
+TEST_F(GamComputeEngineTest, CrossPageQmdReadSucceeds)
+{
+    setupChannel(1);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    writeCrossPageQmd(qmd);
+    submitAndRing(makeSchedulePb(0, kCrossPageQmdVirt, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_TRUE(getChannel(1)->getComputeEngineMethodState().lastDecodedQmdValid);
+    EXPECT_EQ(getChannel(1)->getComputeEngineMethodState().lastDecodedQmd.programAddress, kProgramVirtBase);
+}
+
+TEST_F(GamComputeEngineTest, UnmappedQmdFaultsChannelAndLeavesSiblingPending)
+{
+    std::uint64_t root1  = 0;
+    std::uint64_t root2  = 0;
+    std::uint64_t inst1  = allocatePage();
+    std::uint64_t inst2  = allocatePage();
+    std::uint64_t userd1 = allocatePage();
+    std::uint64_t userd2 = allocatePage();
+    ASSERT_EQ(m_builder.createRoot(&root1), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.createRoot(&root2), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, inst1, root1), GAM_SUCCESS);
+    ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, inst2, root2), GAM_SUCCESS);
+
+    const std::uint64_t gpfifo1 = mapFreshPage(root1, kGpfifoVirtBase);
+    const std::uint64_t gpfifo2 = mapFreshPage(root2, kGpfifoVirtBase);
+    const std::uint64_t pb1     = mapFreshPage(root1, kPushbufferVirtBase);
+    mapFreshPage(root2, kPushbufferVirtBase);
+    mapFreshPage(root1, kProgramVirtBase);
+
+    auto writeGpfifoBase = [&](std::uint64_t inst) {
+        std::uint32_t gpfifoBaseLo =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
+        std::uint32_t gpfifoBaseHi =
+            GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
+        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 3U);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
+        const std::uint32_t zero = 0;
+        ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    };
+    writeGpfifoBase(inst1);
+    writeGpfifoBase(inst2);
+
+    std::uint32_t words[8] = {};
+    GamTestRunlist::makeTsgEntry(0, 2, words, 0, 8);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, words), GAM_SUCCESS);
+    GamTestRunlist::makeChannelEntry(1, inst1, userd1, words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, words), GAM_SUCCESS);
+    GamTestRunlist::makeChannelEntry(2, inst2, userd2, words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 2, words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
+
+    const std::uint64_t unmappedQmd = 0x0000000070000000ULL;
+    const auto          pbFault     = makeSchedulePb(0, unmappedQmd, true, true);
+    ASSERT_EQ(writePhys(pb1, pbFault.data(), pbFault.size() * sizeof(std::uint32_t)), GAM_SUCCESS);
+    const std::uint32_t gpfifoWords[2] = {
+        makeGpfifoWord0(kPushbufferVirtBase),
+        makeGpfifoWord1(kPushbufferVirtBase, static_cast<std::uint32_t>(pbFault.size())),
+    };
+    ASSERT_EQ(writePhys(gpfifo1, gpfifoWords, sizeof(gpfifoWords)), GAM_SUCCESS);
+    const std::uint32_t put1 = 1;
+    ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put1, sizeof(put1)), GAM_SUCCESS);
+
+    const std::uint32_t nopEntry[2] = {0U, 0U};
+    ASSERT_EQ(writePhys(gpfifo2, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
+    const std::uint32_t put2 = 1;
+    const std::uint32_t zero = 0;
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &put2, sizeof(put2)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(2)->isFaulted());
+    EXPECT_TRUE(getChannel(2)->isPending());
+}
+
+TEST_F(GamComputeEngineTest, ScheduleWithoutSendPcasAFails)
+{
+    setupChannel(1);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, false)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+}
+
+TEST_F(GamComputeEngineTest, Inline384ThenScheduleMatchesMemoryQmd)
+{
+    setupChannel(1);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+
+    std::vector<std::uint32_t> words;
+    words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
+    words.push_back(
+        GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_384) |
+        GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_QMD_ADDRESS_SHIFTED8_UPPER,
+                      0U,
+                      static_cast<std::uint32_t>(kInlineQmdVirtBase >> 40)));
+    words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_B, 1, 0));
+    words.push_back(static_cast<std::uint32_t>(kInlineQmdVirtBase >> 8));
+    words.push_back(makeIncrHeader(GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_BASE, GAM_QMD_DWORD_COUNT, 0));
+    for (std::uint32_t i = 0; i < GAM_QMD_DWORD_COUNT; ++i)
+    {
+        words.push_back(qmd[i]);
+    }
+    words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_PCAS_A, 1, 0));
+    words.push_back(static_cast<std::uint32_t>(kInlineQmdVirtBase >> 8));
+    words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B, 1, 0));
+    words.push_back(
+        GAM_FIELD_SET(GAM_COMPUTE_SEND_SIGNALING_PCAS2_B_PCAS_ACTION, 0U, GAM_COMPUTE_PCAS_ACTION_SCHEDULE));
+
+    submitAndRing(words);
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_TRUE(getChannel(1)->getComputeEngineMethodState().lastDecodedQmdValid);
+    EXPECT_EQ(getChannel(1)->getComputeEngineMethodState().lastDecodedQmd.programAddress, kProgramVirtBase);
+
+    std::uint32_t got[GAM_QMD_DWORD_COUNT] = {};
+    ASSERT_EQ(readPhys(m_inlinePage, got, sizeof(got)), GAM_SUCCESS);
+    EXPECT_EQ(std::memcmp(got, qmd, sizeof(qmd)), 0);
+}
+
+TEST_F(GamComputeEngineTest, Inline256Rejected)
+{
+    setupChannel(1);
+    std::vector<std::uint32_t> words;
+    words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
+    words.push_back(
+        GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_256));
+    EXPECT_EQ(submitAndRingExpect(words), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+}
+
+TEST_F(GamComputeEngineTest, UnknownComputeMethodRejected)
+{
+    setupChannel(1);
+    EXPECT_EQ(submitAndRingExpect({
+                  makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
+                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  makeNonIncrHeader(0x00000200U, 1, 0),
+                  0U,
+              }),
+              GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamComputeEngineTest, SendPcasBRejected)
+{
+    setupChannel(1);
+    EXPECT_EQ(submitAndRingExpect({
+                  makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
+                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_PCAS_B, 1, 0),
+                  0U,
+              }),
+              GAM_ERROR_INVALID_VALUE);
+}
+
+TEST_F(GamComputeEngineTest, Pcas2NopWithoutAddressSucceeds)
+{
+    setupChannel(1);
+    submitAndRing({
+        makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
+        GAM_COMPUTE_ENGINE_CLASS_ID,
+        makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B, 1, 0),
+        GAM_FIELD_SET(GAM_COMPUTE_SEND_SIGNALING_PCAS2_B_PCAS_ACTION, 0U, GAM_COMPUTE_PCAS_ACTION_NOP),
+    });
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_FALSE(getChannel(1)->getComputeEngineMethodState().lastDecodedQmdValid);
+}

@@ -1,0 +1,602 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "gam_compute_engine.h"
+
+#include "gam_assert.h"
+#include "gam_compute_engine_methods.h"
+#include "gam_field.h"
+#include "gam_instance_block.h"
+#include "gam_log.h"
+#include "gam_page_table.h"
+
+#include <cstddef>
+#include <cstring>
+#include <new>
+
+namespace gam
+{
+namespace compute
+{
+namespace
+{
+
+// =====================================================================================================================
+void decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded)
+{
+    GAM_ASSERT(pDwords != nullptr);
+    GAM_ASSERT(pDecoded != nullptr);
+
+    DecodedQmd decoded = {};
+
+    decoded.dependenceCounter     = GAM_FIELD_GET(GAM_QMD_DWORD_0_DEPENDENCE_COUNTER, pDwords[0]);
+    decoded.qmdType               = GAM_FIELD_GET(GAM_QMD_DWORD_0_QMD_TYPE, pDwords[0]);
+    decoded.requireSchedulingPcas = GAM_FIELD_GET(GAM_QMD_DWORD_0_REQUIRE_SCHEDULING_PCAS, pDwords[0]) != 0U;
+    decoded.selfCopyOnCompletion  = GAM_FIELD_GET(GAM_QMD_DWORD_11_SELF_COPY_ON_COMPLETION, pDwords[11]) != 0U;
+
+    for (std::uint32_t i = 0; i < GAM_QMD_CONSTANT_BUFFER_COUNT; ++i)
+    {
+        decoded.constantBufferValid[i] = ((pDwords[13] >> (4U * i)) & 0x1U) != 0U;
+    }
+
+    decoded.shaderLocalMemoryLowSize  = GAM_FIELD_GET(GAM_QMD_DWORD_16_SHADER_LOCAL_MEMORY_LOW_SIZE, pDwords[16]);
+    decoded.shaderLocalMemoryHighSize = GAM_FIELD_GET(GAM_QMD_DWORD_17_SHADER_LOCAL_MEMORY_HIGH_SIZE, pDwords[17]);
+    decoded.qmdMinorVersion           = GAM_FIELD_GET(GAM_QMD_DWORD_18_MINOR_VERSION, pDwords[18]);
+    decoded.qmdMajorVersion           = GAM_FIELD_GET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18]);
+    decoded.sharedMemorySize          = GAM_FIELD_GET(GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE, pDwords[18]);
+    decoded.gridWidth                 = GAM_FIELD_GET(GAM_QMD_DWORD_32_GRID_WIDTH, pDwords[32]);
+    decoded.gridHeight                = GAM_FIELD_GET(GAM_QMD_DWORD_33_GRID_HEIGHT, pDwords[33]);
+    decoded.gridDepth                 = GAM_FIELD_GET(GAM_QMD_DWORD_34_GRID_DEPTH, pDwords[34]);
+    decoded.ctaThreadDimension0       = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, pDwords[36]);
+    decoded.ctaThreadDimension1       = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36]);
+    decoded.ctaThreadDimension2       = GAM_FIELD_GET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, pDwords[37]);
+    decoded.registerCount             = GAM_FIELD_GET(GAM_QMD_DWORD_37_REGISTER_COUNT, pDwords[37]);
+    decoded.barrierCount              = GAM_FIELD_GET(GAM_QMD_DWORD_37_BARRIER_COUNT, pDwords[37]);
+
+    const std::uint64_t programLower = GAM_FIELD_GET(GAM_QMD_DWORD_38_PROGRAM_ADDRESS_LOWER, pDwords[38]);
+    const std::uint64_t programUpper = GAM_FIELD_GET(GAM_QMD_DWORD_39_PROGRAM_ADDRESS_UPPER, pDwords[39]);
+
+    decoded.programAddress = programLower | (programUpper << 32);
+
+    for (std::uint32_t i = 0; i < GAM_QMD_CONSTANT_BUFFER_COUNT; ++i)
+    {
+        const std::uint32_t lowerDword =
+            pDwords[GAM_QMD_CONSTANT_BUFFER_BASE_DWORD + (i * GAM_QMD_CONSTANT_BUFFER_DWORD_STRIDE)];
+        const std::uint32_t upperDword =
+            pDwords[GAM_QMD_CONSTANT_BUFFER_BASE_DWORD + (i * GAM_QMD_CONSTANT_BUFFER_DWORD_STRIDE) + 1U];
+        const std::uint64_t addrLower    = GAM_FIELD_GET(GAM_QMD_CONSTANT_BUFFER_ADDR_LOWER_SHIFTED6, lowerDword);
+        const std::uint64_t addrUpper    = GAM_FIELD_GET(GAM_QMD_CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6, upperDword);
+        const std::uint32_t sizeShifted4 = GAM_FIELD_GET(GAM_QMD_CONSTANT_BUFFER_SIZE_SHIFTED4, upperDword);
+
+        decoded.constantBuffers[i].address = (addrLower | (addrUpper << 32)) << 6;
+        decoded.constantBuffers[i].size    = sizeShifted4 << 4;
+    }
+
+    *pDecoded = decoded;
+}
+
+// =====================================================================================================================
+GAMresult validateQmd(const DecodedQmd& decoded)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (decoded.qmdMajorVersion != 4U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate qmd major version, result=%d", result);
+        return result;
+    }
+
+    if (decoded.qmdMinorVersion != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate qmd minor version, result=%d", result);
+        return result;
+    }
+
+    if ((decoded.qmdType != GAM_QMD_TYPE_GRID_CTA) && (decoded.qmdType != GAM_QMD_TYPE_GRID_NULL))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate qmd type, result=%d", result);
+        return result;
+    }
+
+    if (decoded.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    {
+        if (decoded.programAddress == 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to validate grid cta program address, result=%d", result);
+            return result;
+        }
+    }
+    else if (decoded.qmdType == GAM_QMD_TYPE_GRID_NULL)
+    {
+        if (decoded.programAddress != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to validate grid null program address, result=%d", result);
+            return result;
+        }
+    }
+
+    if (!gmmu::isVirtualAddressInRange(decoded.programAddress))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate program address range, result=%d", result);
+        return result;
+    }
+
+    if ((decoded.shaderLocalMemoryLowSize % 16U) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate shader local memory low size alignment, result=%d", result);
+        return result;
+    }
+
+    if (decoded.shaderLocalMemoryLowSize > GAM_QMD_MAX_SHADER_LOCAL_MEMORY_SIZE)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate shader local memory low size limit, result=%d", result);
+        return result;
+    }
+
+    if ((decoded.shaderLocalMemoryHighSize % 16U) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate shader local memory high size alignment, result=%d", result);
+        return result;
+    }
+
+    if (decoded.shaderLocalMemoryHighSize > GAM_QMD_MAX_SHADER_LOCAL_MEMORY_SIZE)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate shader local memory high size limit, result=%d", result);
+        return result;
+    }
+
+    if (decoded.dependenceCounter != 0U)
+    {
+        if (!decoded.requireSchedulingPcas)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to validate dependence counter scheduling requirement, result=%d", result);
+            return result;
+        }
+    }
+
+    if (decoded.selfCopyOnCompletion)
+    {
+        if (!decoded.requireSchedulingPcas)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to validate self copy on completion scheduling requirement, result=%d", result);
+            return result;
+        }
+    }
+
+    return result;
+}
+
+} // namespace
+
+// =====================================================================================================================
+ComputeEngine::ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory)
+    : m_pGmmu(pGmmu)
+    , m_pPhysicalMemory(pPhysicalMemory)
+{
+    GAM_ASSERT(pGmmu != nullptr);
+    GAM_ASSERT(pPhysicalMemory != nullptr);
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
+                                gmmu::Gmmu*             pGmmu,
+                                memory::PhysicalMemory* pPhysicalMemory)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if ((ppComputeEngine == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
+        return result;
+    }
+
+    ComputeEngine* pComputeEngine = new (std::nothrow) ComputeEngine(pGmmu, pPhysicalMemory);
+    if (pComputeEngine == nullptr)
+    {
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
+        return result;
+    }
+
+    *ppComputeEngine = pComputeEngine;
+    return result;
+}
+
+// =====================================================================================================================
+ComputeEngine::~ComputeEngine() = default;
+
+// =====================================================================================================================
+void ComputeEngine::reset() {}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::translate(memory::Aperture  instBlockAperture,
+                                   std::uint64_t     instBlockPhysAddr,
+                                   std::uint64_t     virtAddr,
+                                   gmmu::AccessType  accessType,
+                                   std::uint64_t*    pPhysAddr,
+                                   memory::Aperture* pLeafAperture,
+                                   bool*             pMmuTranslationFault) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pPhysAddr != nullptr);
+    GAM_ASSERT(pLeafAperture != nullptr);
+
+    if (!gmmu::isVirtualAddressInRange(virtAddr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to translate compute engine virtual address, result=%d", result);
+        return result;
+    }
+
+    memory::Aperture pageDirectoryAperture = memory::Aperture::DeviceMemory;
+    std::uint64_t    pageDirectoryBase     = 0;
+
+    result = gmmu::readInstanceBlockPageDirectoryBase(
+        m_pPhysicalMemory, instBlockAperture, instBlockPhysAddr, &pageDirectoryAperture, &pageDirectoryBase);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate compute engine virtual address, result=%d", result);
+        return result;
+    }
+
+    // This cut does not write a fault-buffer entry for compute-engine translations.
+    result = m_pGmmu->translateFromPageDirectoryBase(
+        pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture, nullptr);
+    if (result != GAM_SUCCESS)
+    {
+        if ((pMmuTranslationFault != nullptr) &&
+            ((result == GAM_ERROR_NOT_MAPPED) || (result == GAM_ERROR_NOT_PERMITTED)))
+        {
+            *pMmuTranslationFault = true;
+        }
+
+        GAM_LOG_ERROR("failed to translate compute engine virtual address, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::writeInlineDword(memory::Aperture instBlockAperture,
+                                          std::uint64_t    instBlockPhysAddr,
+                                          std::uint64_t    virtAddr,
+                                          std::uint32_t    data,
+                                          bool*            pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (!gmmu::isVirtualAddressInRange(virtAddr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write inline qmd dword, result=%d", result);
+        return result;
+    }
+
+    if (!gmmu::isVirtualAddressInRange(virtAddr + sizeof(data) - 1U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write inline qmd dword, result=%d", result);
+        return result;
+    }
+
+    std::uint64_t    physAddr     = 0;
+    memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+
+    result = translate(instBlockAperture,
+                       instBlockPhysAddr,
+                       virtAddr,
+                       gmmu::AccessType::Write,
+                       &physAddr,
+                       &leafAperture,
+                       pMmuTranslationFault);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate inline qmd dword address, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->write(leafAperture, physAddr, &data, sizeof(data));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write inline qmd dword, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockAperture,
+                                            std::uint64_t             instBlockPhysAddr,
+                                            ComputeEngineMethodState* pMethodState,
+                                            std::uint64_t             virtAddr,
+                                            bool*                     pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pMethodState != nullptr);
+
+    if (!gmmu::isVirtualAddressInRange(virtAddr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read qmd, result=%d", result);
+        return result;
+    }
+
+    if (!gmmu::isVirtualAddressInRange(virtAddr + GAM_QMD_SIZE_BYTES - 1U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read qmd, result=%d", result);
+        return result;
+    }
+
+    std::uint8_t  bytes[GAM_QMD_SIZE_BYTES];
+    std::uint64_t remaining = GAM_QMD_SIZE_BYTES;
+    std::uint64_t cursor    = virtAddr;
+    std::size_t   offset    = 0;
+
+    while (remaining > 0U)
+    {
+        const std::uint64_t pageRemain  = gmmu::kPageSize - (cursor & (gmmu::kPageSize - 1U));
+        std::uint64_t       chunkLength = remaining;
+        if (chunkLength > pageRemain)
+        {
+            chunkLength = pageRemain;
+        }
+
+        std::uint64_t    physAddr     = 0;
+        memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+
+        result = translate(instBlockAperture,
+                           instBlockPhysAddr,
+                           cursor,
+                           gmmu::AccessType::Read,
+                           &physAddr,
+                           &leafAperture,
+                           pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to translate qmd address, result=%d", result);
+            return result;
+        }
+
+        result = m_pPhysicalMemory->read(leafAperture, physAddr, bytes + offset, static_cast<std::size_t>(chunkLength));
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to read qmd, result=%d", result);
+            return result;
+        }
+
+        remaining -= chunkLength;
+        cursor += chunkLength;
+        offset += static_cast<std::size_t>(chunkLength);
+    }
+
+    std::uint32_t dwords[GAM_QMD_DWORD_COUNT];
+    for (std::uint32_t i = 0; i < GAM_QMD_DWORD_COUNT; ++i)
+    {
+        const std::size_t byteIndex = static_cast<std::size_t>(i) * sizeof(std::uint32_t);
+        dwords[i]                   = static_cast<std::uint32_t>(bytes[byteIndex]) |
+                    (static_cast<std::uint32_t>(bytes[byteIndex + 1U]) << 8) |
+                    (static_cast<std::uint32_t>(bytes[byteIndex + 2U]) << 16) |
+                    (static_cast<std::uint32_t>(bytes[byteIndex + 3U]) << 24);
+    }
+
+    DecodedQmd decoded = {};
+    decodeQmd(dwords, &decoded);
+
+    result = validateQmd(decoded);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to validate qmd, result=%d", result);
+        return result;
+    }
+
+    pMethodState->lastDecodedQmd      = decoded;
+    pMethodState->lastDecodedQmdValid = true;
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockAperture,
+                                       std::uint64_t             instBlockPhysAddr,
+                                       ComputeEngineMethodState* pMethodState,
+                                       std::uint32_t             methodByteAddr,
+                                       std::uint32_t             data,
+                                       bool*                     pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pMethodState != nullptr);
+
+    if (pMmuTranslationFault != nullptr)
+    {
+        *pMmuTranslationFault = false;
+    }
+
+    if (methodByteAddr == GAM_COMPUTE_METHOD_NOP)
+    {
+        return result;
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_QMD_VERSION)
+    {
+        pMethodState->qmdVersionCurrent         = GAM_FIELD_GET(GAM_COMPUTE_SET_QMD_VERSION_CURRENT, data);
+        pMethodState->qmdVersionOldestSupported = GAM_FIELD_GET(GAM_COMPUTE_SET_QMD_VERSION_OLDEST_SUPPORTED, data);
+        pMethodState->qmdVersionValid           = true;
+        return result;
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_PCAS_A)
+    {
+        pMethodState->pcasQmdAddress   = static_cast<std::uint64_t>(data) << 8;
+        pMethodState->pcasAddressValid = true;
+        return result;
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_PCAS_B)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute send pcas b, result=%d", result);
+        return result;
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS_B)
+    {
+        const std::uint32_t schedule = GAM_FIELD_GET(GAM_COMPUTE_SEND_SIGNALING_PCAS_B_SCHEDULE, data);
+        if (schedule == 0U)
+        {
+            return result;
+        }
+
+        if (!pMethodState->pcasAddressValid)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to schedule qmd without send pcas a, result=%d", result);
+            return result;
+        }
+
+        result = readAndValidateQmd(
+            instBlockAperture, instBlockPhysAddr, pMethodState, pMethodState->pcasQmdAddress, pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B)
+    {
+        const std::uint32_t action = GAM_FIELD_GET(GAM_COMPUTE_SEND_SIGNALING_PCAS2_B_PCAS_ACTION, data);
+        if ((action == GAM_COMPUTE_PCAS_ACTION_NOP) || (action == GAM_COMPUTE_PCAS_ACTION_INVALIDATE) ||
+            (action == GAM_COMPUTE_PCAS_ACTION_PREFETCH))
+        {
+            return result;
+        }
+        else if ((action == GAM_COMPUTE_PCAS_ACTION_SCHEDULE) ||
+                 (action == GAM_COMPUTE_PCAS_ACTION_INVALIDATE_COPY_SCHEDULE) ||
+                 (action == GAM_COMPUTE_PCAS_ACTION_PREFETCH_SCHEDULE) ||
+                 (action == GAM_COMPUTE_PCAS_ACTION_INVALIDATE_PREFETCH_COPY_SCHEDULE) ||
+                 (action == GAM_COMPUTE_PCAS_ACTION_INVALIDATE_PREFETCH_COPY_FORCE_REQUIRE_SCHEDULING))
+        {
+            if (!pMethodState->pcasAddressValid)
+            {
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to schedule qmd without send pcas a, result=%d", result);
+                return result;
+            }
+
+            result = readAndValidateQmd(
+                instBlockAperture, instBlockPhysAddr, pMethodState, pMethodState->pcasQmdAddress, pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
+                return result;
+            }
+
+            return result;
+        }
+        else
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute signaling pcas2 b action, result=%d", result);
+            return result;
+        }
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A)
+    {
+        const std::uint32_t inlineSize = GAM_FIELD_GET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, data);
+        if (inlineSize != GAM_COMPUTE_INLINE_QMD_SIZE_384)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to set inline qmd address a, result=%d", result);
+            return result;
+        }
+
+        pMethodState->inlineQmdAddressShifted8Upper =
+            GAM_FIELD_GET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_QMD_ADDRESS_SHIFTED8_UPPER, data);
+        pMethodState->inlineQmdSize           = GAM_QMD_SIZE_BYTES;
+        pMethodState->inlineAddressUpperValid = true;
+        pMethodState->inlineAddressValid      = false;
+        return result;
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_B)
+    {
+        if (!pMethodState->inlineAddressUpperValid || (pMethodState->inlineQmdSize != GAM_QMD_SIZE_BYTES))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to set inline qmd address b, result=%d", result);
+            return result;
+        }
+
+        const std::uint64_t lower =
+            GAM_FIELD_GET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_B_QMD_ADDRESS_SHIFTED8_LOWER, data);
+        const std::uint64_t shifted8 =
+            (static_cast<std::uint64_t>(pMethodState->inlineQmdAddressShifted8Upper) << 32) | lower;
+        const std::uint64_t virtAddr = shifted8 << 8;
+
+        if (!gmmu::isVirtualAddressInRange(virtAddr))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to set inline qmd address b, result=%d", result);
+            return result;
+        }
+
+        if (!gmmu::isVirtualAddressInRange(virtAddr + GAM_QMD_SIZE_BYTES - 1U))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to set inline qmd address b, result=%d", result);
+            return result;
+        }
+
+        pMethodState->inlineQmdAddress   = virtAddr;
+        pMethodState->inlineAddressValid = true;
+        return result;
+    }
+    else if ((methodByteAddr >= GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_BASE) &&
+             (methodByteAddr <= GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_LAST) &&
+             (((methodByteAddr - GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_BASE) % 4U) == 0U))
+    {
+        if (!pMethodState->inlineAddressValid || (pMethodState->inlineQmdSize != GAM_QMD_SIZE_BYTES))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to load inline qmd data, result=%d", result);
+            return result;
+        }
+
+        const std::uint32_t dwordIndex = (methodByteAddr - GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_BASE) / 4U;
+        const std::uint64_t virtAddr   = pMethodState->inlineQmdAddress + (static_cast<std::uint64_t>(dwordIndex) * 4U);
+
+        result = writeInlineDword(instBlockAperture, instBlockPhysAddr, virtAddr, data, pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to load inline qmd data, result=%d", result);
+            return result;
+        }
+
+        return result;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute compute engine method, result=%d", result);
+        return result;
+    }
+}
+
+} // namespace compute
+} // namespace gam

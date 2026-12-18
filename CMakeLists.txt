@@ -29,6 +29,7 @@ add_subdirectory(src/gpc)
 add_subdirectory(src/memory)
 add_subdirectory(src/gmmu)
 add_subdirectory(src/ce)
+add_subdirectory(src/compute)
 add_subdirectory(src/cp)
 add_subdirectory(src/bar)
 add_subdirectory(src/mmio)
@@ -123,6 +124,7 @@ add_executable(gamUnittests
     tests/gam_memory_operation_test.cpp
     tests/gam_l2_cache_test.cpp
     tests/gam_copy_engine_test.cpp
+    tests/gam_compute_engine_test.cpp
     tests/gam_system_memory_interface_test.cpp
     tests/gam_physical_memory_bus_test.cpp
     tests/gam_runlist_system_memory_test.cpp

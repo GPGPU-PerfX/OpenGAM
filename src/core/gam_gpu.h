@@ -24,6 +24,7 @@
 #include "gam_aperture.h"
 #include "gam_bar.h"
 #include "gam_cmd_processor.h"
+#include "gam_compute_engine.h"
 #include "gam_copy_engine.h"
 #include "gam_gmmu.h"
 #include "gam_gpc.h"
@@ -135,8 +136,18 @@ public:
     // Return the mutable copy engine owned by this GPU, or null if none has been created.
     ce::CopyEngine* getCopyEngine();
 
-    // Create the command processor bound to this GPU's GMMU, physical memory, and copy engine. On failure, leave this
-    // GPU with no command processor.
+    // Create the compute engine bound to this GPU's GMMU and physical memory. On failure, leave this GPU with no
+    // compute engine.
+    GAMresult createComputeEngine();
+
+    // Return the compute engine owned by this GPU, or null if none has been created.
+    const compute::ComputeEngine* getComputeEngine() const;
+
+    // Return the mutable compute engine owned by this GPU, or null if none has been created.
+    compute::ComputeEngine* getComputeEngine();
+
+    // Create the command processor bound to this GPU's GMMU, physical memory, copy engine, and compute engine. On
+    // failure, leave this GPU with no command processor.
     GAMresult createCmdProcessor();
 
     // Return the command processor owned by this GPU, or null if none has been created.
@@ -212,10 +223,10 @@ public:
     // Copy size bytes from pSrc into BAR offset through the selected BAR window. Takes m_mutex once.
     GAMresult writeBar(GAMbar bar, std::uint64_t offset, const void* pSrc, std::size_t size);
 
-    // Reset the register file (and therefore the BAR bind state), the command processor, copy engine, GMMU translation
-    // state, and device memory, then walk owned GPCs. The object, handle, topology, device memory, system-memory port,
-    // command processor, copy engine, GMMU, BAR windows, and register file remain valid.
-    // Takes m_mutex once.
+    // Reset the register file (and therefore the BAR bind state), the command processor, compute engine, copy engine,
+    // GMMU translation state, and device memory, then walk owned GPCs. The object, handle, topology, device memory,
+    // system-memory port, command processor, compute engine, copy engine, GMMU, BAR windows, and register file remain
+    // valid. Takes m_mutex once.
     void reset();
 
 private:
@@ -233,6 +244,9 @@ private:
 
     // Destroy the owned copy engine.
     void destroyCopyEngine();
+
+    // Destroy the owned compute engine.
+    void destroyComputeEngine();
 
     // Destroy the owned command processor.
     void destroyCmdProcessor();
@@ -308,6 +322,9 @@ private:
 
     // Owned copy engine, or null when this GPU has no copy engine.
     ce::CopyEngine* m_pCopyEngine;
+
+    // Owned compute engine, or null when this GPU has no compute engine.
+    compute::ComputeEngine* m_pComputeEngine;
 
     // Owned command processor, or null when this GPU has no command processor.
     cp::CmdProcessor* m_pCmdProcessor;
