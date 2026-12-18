@@ -163,9 +163,6 @@ public:
     // Return true when tsgId is marked preempted.
     bool isTsgPreempted(std::uint32_t tsgId) const;
 
-    // Return true when an MMU fault stopped scheduling of tsgId.
-    bool isTsgMmuFaulted(std::uint32_t tsgId) const;
-
     // Return the timeslice scale of tsgId when it is on the saved runlist.
     std::uint32_t getTsgTimesliceScale(std::uint32_t tsgId) const;
 
