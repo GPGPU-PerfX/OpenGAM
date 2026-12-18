@@ -1741,20 +1741,20 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
             return result;
         }
 
-        Channel&                  channel     = m_channels[channelId];
-        ce::CopyEngineMethodState methodState = channel.getCopyEngineMethodState();
+        Channel&                  channel             = m_channels[channelId];
+        ce::CopyEngineMethodState methodState         = channel.getCopyEngineMethodState();
+        bool                      mmuTranslationFault = false;
 
-        bool ceMmuTranslationFault = false;
-        result                     = m_pCopyEngine->executeMethod(channel.getInstanceBlockAperture(),
+        result = m_pCopyEngine->executeMethod(channel.getInstanceBlockAperture(),
                                               channel.getInstanceBlockPhysAddr(),
                                               &methodState,
                                               methodByteAddr,
                                               data,
-                                              &ceMmuTranslationFault);
+                                              &mmuTranslationFault);
         channel.setCopyEngineMethodState(methodState);
         if (result != GAM_SUCCESS)
         {
-            if (ceMmuTranslationFault)
+            if (mmuTranslationFault)
             {
                 m_mmuTranslationFault = true;
             }
