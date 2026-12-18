@@ -528,11 +528,6 @@ TEST_F(GamFaultBufferTest, MmuFaultStopSurvivesResubmitOfSameTsg)
     const std::uint32_t put1 = 1;
     ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put1, sizeof(put1)), GAM_SUCCESS);
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
-    EXPECT_TRUE(getCmdProcessor()->isTsgMmuFaulted(3));
-
-    // Resubmit the same TSG. The MMU-fault stop must survive; channel 1 stays faulted because bind does not clear it.
-    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
-    EXPECT_TRUE(getCmdProcessor()->isTsgMmuFaulted(3));
     EXPECT_TRUE(getChannel(1)->isFaulted());
 
     const std::uint32_t nopEntry[2] = {0U, 0U};
@@ -541,6 +536,13 @@ TEST_F(GamFaultBufferTest, MmuFaultStopSurvivesResubmitOfSameTsg)
     const std::uint32_t zero = 0;
     ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &put2, sizeof(put2)), GAM_SUCCESS);
     ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(2)->isFaulted());
+    EXPECT_TRUE(getChannel(2)->isPending());
+
+    // Resubmit the same TSG. The MMU-fault stop must survive; channel 1 stays faulted because bind does not clear it.
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
     ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
     EXPECT_FALSE(getChannel(2)->isFaulted());
     EXPECT_TRUE(getChannel(2)->isPending());
@@ -596,12 +598,21 @@ TEST_F(GamFaultBufferTest, MmuFaultStopClearsWhenTsgUnbound)
     const std::uint32_t put1 = 1;
     ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put1, sizeof(put1)), GAM_SUCCESS);
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
-    EXPECT_TRUE(getCmdProcessor()->isTsgMmuFaulted(3));
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+
+    const std::uint32_t stoppedNop[2] = {0U, 0U};
+    ASSERT_EQ(writePhys(gpfifo2, stoppedNop, sizeof(stoppedNop)), GAM_SUCCESS);
+    const std::uint32_t stoppedPut  = 1;
+    const std::uint32_t stoppedZero = 0;
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &stoppedPut, sizeof(stoppedPut)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &stoppedZero, sizeof(stoppedZero)), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(2)->isFaulted());
+    EXPECT_TRUE(getChannel(2)->isPending());
 
     // Empty runlist unbinds every channel and clears the TSG MMU-fault stop.
     ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 0), GAM_SUCCESS);
     EXPECT_FALSE(getCmdProcessor()->isTsgOnRunlist(3));
-    EXPECT_FALSE(getCmdProcessor()->isTsgMmuFaulted(3));
     EXPECT_FALSE(getChannel(1)->isBound());
     EXPECT_FALSE(getChannel(1)->isFaulted());
 
@@ -623,7 +634,6 @@ TEST_F(GamFaultBufferTest, MmuFaultStopClearsWhenTsgUnbound)
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, ch1Words), GAM_SUCCESS);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 2, ch2Words), GAM_SUCCESS);
     ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 3), GAM_SUCCESS);
-    EXPECT_FALSE(getCmdProcessor()->isTsgMmuFaulted(3));
     EXPECT_FALSE(getChannel(1)->isFaulted());
     EXPECT_FALSE(getChannel(2)->isFaulted());
     EXPECT_FALSE(getChannel(2)->isPending());
@@ -722,7 +732,6 @@ TEST_F(GamFaultBufferTest, SystemMemoryHostStateFailureFaultsChannelOnly)
     systemMemory.setInjectedResult(GAM_ERROR_NOT_MAPPED);
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
     EXPECT_TRUE(getChannel(1)->isFaulted());
-    EXPECT_FALSE(getCmdProcessor()->isTsgMmuFaulted(3));
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_PUT_PTR, readRegister(GAM_REG_MMU_FAULT_BUFFER_PUT(0))),
               putBefore);
 

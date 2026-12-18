@@ -432,14 +432,6 @@ bool CmdProcessor::isTsgPreempted(std::uint32_t tsgId) const
 }
 
 // =====================================================================================================================
-bool CmdProcessor::isTsgMmuFaulted(std::uint32_t tsgId) const
-{
-    GAM_ASSERT(tsgId < kMaxTsgCount);
-
-    return m_tsgs[tsgId].mmuFaulted;
-}
-
-// =====================================================================================================================
 std::uint32_t CmdProcessor::getTsgTimesliceScale(std::uint32_t tsgId) const
 {
     GAM_ASSERT(tsgId < kMaxTsgCount);
