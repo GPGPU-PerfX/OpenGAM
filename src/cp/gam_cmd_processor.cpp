@@ -1776,28 +1776,28 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
                 GAM_LOG_ERROR("failed to execute compute engine method, result=%d", result);
                 return result;
             }
-
-            return result;
         }
-
-        ce::CopyEngineMethodState methodState = channel.getCopyEngineMethodState();
-
-        result = m_pCopyEngine->executeMethod(channel.getInstanceBlockAperture(),
-                                              channel.getInstanceBlockPhysAddr(),
-                                              &methodState,
-                                              methodByteAddr,
-                                              data,
-                                              &mmuTranslationFault);
-        channel.setCopyEngineMethodState(methodState);
-        if (result != GAM_SUCCESS)
+        else
         {
-            if (mmuTranslationFault)
-            {
-                m_mmuTranslationFault = true;
-            }
+            ce::CopyEngineMethodState methodState = channel.getCopyEngineMethodState();
 
-            GAM_LOG_ERROR("failed to execute copy engine method, result=%d", result);
-            return result;
+            result = m_pCopyEngine->executeMethod(channel.getInstanceBlockAperture(),
+                                                  channel.getInstanceBlockPhysAddr(),
+                                                  &methodState,
+                                                  methodByteAddr,
+                                                  data,
+                                                  &mmuTranslationFault);
+            channel.setCopyEngineMethodState(methodState);
+            if (result != GAM_SUCCESS)
+            {
+                if (mmuTranslationFault)
+                {
+                    m_mmuTranslationFault = true;
+                }
+
+                GAM_LOG_ERROR("failed to execute copy engine method, result=%d", result);
+                return result;
+            }
         }
 
         return result;
