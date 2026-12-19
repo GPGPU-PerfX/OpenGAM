@@ -116,6 +116,12 @@ private:
                         memory::Aperture* pLeafAperture,
                         bool*             pMmuTranslationFault = nullptr) const;
 
+    // Decode selected fields from one 384-byte QMD into *pDecoded.
+    static void decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded);
+
+    // Validate selected fields of one decoded 384-byte QMD.
+    static GAMresult validateQmd(const DecodedQmd& decoded);
+
     // Read a 384-byte QMD at virtAddr, decode it, validate it, and store the result in *pMethodState.
     GAMresult readAndValidateQmd(memory::Aperture          instBlockAperture,
                                  std::uint64_t             instBlockPhysAddr,

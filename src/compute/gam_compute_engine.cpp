@@ -20,11 +20,9 @@ namespace gam
 {
 namespace compute
 {
-namespace
-{
 
 // =====================================================================================================================
-void decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded)
+void ComputeEngine::decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded)
 {
     GAM_ASSERT(pDwords != nullptr);
     GAM_ASSERT(pDecoded != nullptr);
@@ -78,7 +76,7 @@ void decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded)
 }
 
 // =====================================================================================================================
-GAMresult validateQmd(const DecodedQmd& decoded)
+GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -179,8 +177,6 @@ GAMresult validateQmd(const DecodedQmd& decoded)
 
     return result;
 }
-
-} // namespace
 
 // =====================================================================================================================
 ComputeEngine::ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory)
@@ -433,26 +429,22 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
 
     if (methodByteAddr == GAM_COMPUTE_METHOD_NOP)
     {
-        return result;
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_QMD_VERSION)
     {
         pMethodState->qmdVersionCurrent         = GAM_FIELD_GET(GAM_COMPUTE_SET_QMD_VERSION_CURRENT, data);
         pMethodState->qmdVersionOldestSupported = GAM_FIELD_GET(GAM_COMPUTE_SET_QMD_VERSION_OLDEST_SUPPORTED, data);
         pMethodState->qmdVersionValid           = true;
-        return result;
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_PCAS_A)
     {
         pMethodState->pcasQmdAddress   = static_cast<std::uint64_t>(data) << 8;
         pMethodState->pcasAddressValid = true;
-        return result;
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_PCAS_B)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute send pcas b, result=%d", result);
-        return result;
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS_B)
     {
@@ -476,8 +468,6 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
             GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
             return result;
         }
-
-        return result;
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B)
     {
@@ -485,7 +475,6 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
         if ((action == GAM_COMPUTE_PCAS_ACTION_NOP) || (action == GAM_COMPUTE_PCAS_ACTION_INVALIDATE) ||
             (action == GAM_COMPUTE_PCAS_ACTION_PREFETCH))
         {
-            return result;
         }
         else if ((action == GAM_COMPUTE_PCAS_ACTION_SCHEDULE) ||
                  (action == GAM_COMPUTE_PCAS_ACTION_INVALIDATE_COPY_SCHEDULE) ||
@@ -507,14 +496,11 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
                 GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
                 return result;
             }
-
-            return result;
         }
         else
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute signaling pcas2 b action, result=%d", result);
-            return result;
         }
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A)
@@ -532,7 +518,6 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
         pMethodState->inlineQmdSize           = GAM_QMD_SIZE_BYTES;
         pMethodState->inlineAddressUpperValid = true;
         pMethodState->inlineAddressValid      = false;
-        return result;
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_B)
     {
@@ -565,7 +550,6 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
 
         pMethodState->inlineQmdAddress   = virtAddr;
         pMethodState->inlineAddressValid = true;
-        return result;
     }
     else if ((methodByteAddr >= GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_BASE) &&
              (methodByteAddr <= GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_LAST) &&
@@ -587,15 +571,14 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
             GAM_LOG_ERROR("failed to load inline qmd data, result=%d", result);
             return result;
         }
-
-        return result;
     }
     else
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute compute engine method, result=%d", result);
-        return result;
     }
+
+    return result;
 }
 
 } // namespace compute
