@@ -24,7 +24,7 @@
 /** Compute-engine method: no operation. */
 #define GAM_COMPUTE_METHOD_NOP 0x00000100U
 
-/** Compute-engine method: set the QMD version pair. */
+/** Compute-engine method: set the Queue Meta Data (QMD) version pair. */
 #define GAM_COMPUTE_METHOD_SET_QMD_VERSION 0x00000288U
 
 /** SET_QMD_VERSION: CURRENT field. */

@@ -5,7 +5,7 @@
 
 /**
  * @file gam_qmd.h
- * @brief OpenGAM QMD v4.0 size, field layouts, and decoded fields.
+ * @brief OpenGAM Queue Meta Data (QMD) v4.0 size, field layouts, and decoded fields.
  *
  * Fields are 32-bit DWORD layouts written as `high:low` pairs for GAM_FIELD_GET. This header is internal and is not
  * installed.
@@ -48,10 +48,10 @@
 /** QMD type: null grid. */
 #define GAM_QMD_TYPE_GRID_NULL 1U
 
-/** QMD type: CTA grid. */
+/** QMD type: Cooperative Thread Array (CTA) grid. */
 #define GAM_QMD_TYPE_GRID_CTA 2U
 
-/** QMD type: GPC CGA grid. */
+/** QMD type: GPC Cooperative Group Array (CGA) grid. */
 #define GAM_QMD_TYPE_GRID_GPC_CGA 3U
 
 /** QMD type: GPU CGA grid. */

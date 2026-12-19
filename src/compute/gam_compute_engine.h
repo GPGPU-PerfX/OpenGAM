@@ -9,8 +9,8 @@
  *
  * A `gam::compute::ComputeEngine` is owned by a `gam::core::Gpu`. The command processor routes engine methods on
  * subchannels bound to the compute class to it. Method shadow state lives in each channel; the compute engine reads and
- * updates that state, reads a 384-byte QMD through the GMMU, and validates selected fields. It does not fetch
- * instructions, launch CTAs, release semaphores, or expose a public handle.
+ * updates that state, reads a 384-byte Queue Meta Data (QMD) through the GMMU, and validates selected fields. It does
+ * not fetch instructions, launch Cooperative Thread Arrays (CTAs), release semaphores, or expose a public handle.
  */
 
 #ifndef OPENGAM_COMPUTE_GAM_COMPUTE_ENGINE_H
