@@ -7,8 +7,6 @@
  * @file gam_compute_engine_methods.h
  * @brief OpenGAM compute-engine method addresses and field layouts.
  *
- * QMD is Queue Meta Data.
- *
  * Byte addresses are the push-buffer method addresses after shifting the dword address left by two. Engine methods use
  * addresses of at least 0x100. This header is internal and is not installed.
  */
@@ -26,7 +24,7 @@
 /** Compute-engine method: no operation. */
 #define GAM_COMPUTE_METHOD_NOP 0x00000100U
 
-/** Compute-engine method: set the QMD version pair. */
+/** Compute-engine method: set the Queue Meta Data (QMD) version pair. */
 #define GAM_COMPUTE_METHOD_SET_QMD_VERSION 0x00000288U
 
 /** SET_QMD_VERSION: CURRENT field. */
