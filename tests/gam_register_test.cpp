@@ -19,6 +19,7 @@
 #include "gam_reg_runlist.h"
 #include "gam_register_file.h"
 #include "gam_settings.h"
+#include "gam_sm.h"
 
 #include <opengam.h>
 #include <opengam_registers.h>
@@ -94,7 +95,9 @@ protected:
         ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::ce::CopyEngine::create(&m_pCopyEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::compute::ComputeEngine::create(&m_pComputeEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
+        m_pLaunchSm = new gam::sm::Sm(0);
+        ASSERT_EQ(gam::compute::ComputeEngine::create(&m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm),
+                  GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(
                       &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine),
                   GAM_SUCCESS);
@@ -121,6 +124,8 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pComputeEngine;
         m_pComputeEngine = nullptr;
+        delete m_pLaunchSm;
+        m_pLaunchSm = nullptr;
         delete m_pCopyEngine;
         m_pCopyEngine = nullptr;
         delete m_pGmmu;
@@ -133,6 +138,7 @@ protected:
     gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
     gam::ce::CopyEngine*         m_pCopyEngine     = nullptr;
     gam::compute::ComputeEngine* m_pComputeEngine  = nullptr;
+    gam::sm::Sm*                 m_pLaunchSm       = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
     gam::bar::Bar*               m_pBar1           = nullptr;
     gam::bar::Bar*               m_pBar2           = nullptr;

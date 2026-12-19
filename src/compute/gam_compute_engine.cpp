@@ -11,6 +11,7 @@
 #include "gam_instance_block.h"
 #include "gam_log.h"
 #include "gam_page_table.h"
+#include "gam_sm.h"
 
 #include <cstddef>
 #include <cstring>
@@ -179,29 +180,32 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
 }
 
 // =====================================================================================================================
-ComputeEngine::ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory)
+ComputeEngine::ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, sm::Sm* pLaunchSm)
     : m_pGmmu(pGmmu)
     , m_pPhysicalMemory(pPhysicalMemory)
+    , m_pLaunchSm(pLaunchSm)
 {
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pPhysicalMemory != nullptr);
+    GAM_ASSERT(pLaunchSm != nullptr);
 }
 
 // =====================================================================================================================
 GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
                                 gmmu::Gmmu*             pGmmu,
-                                memory::PhysicalMemory* pPhysicalMemory)
+                                memory::PhysicalMemory* pPhysicalMemory,
+                                sm::Sm*                 pLaunchSm)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppComputeEngine == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr))
+    if ((ppComputeEngine == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pLaunchSm == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
         return result;
     }
 
-    ComputeEngine* pComputeEngine = new (std::nothrow) ComputeEngine(pGmmu, pPhysicalMemory);
+    ComputeEngine* pComputeEngine = new (std::nothrow) ComputeEngine(pGmmu, pPhysicalMemory, pLaunchSm);
     if (pComputeEngine == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -411,6 +415,76 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
 }
 
 // =====================================================================================================================
+void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
+                                             memory::Aperture     instBlockAperture,
+                                             std::uint64_t        instBlockPhysAddr,
+                                             CtaLaunchDescriptor* pDescriptor)
+{
+    GAM_ASSERT(pDescriptor != nullptr);
+
+    CtaLaunchDescriptor descriptor = {};
+
+    descriptor.programAddress = decoded.programAddress;
+
+    for (std::uint32_t i = 0; i < GAM_QMD_CONSTANT_BUFFER_COUNT; ++i)
+    {
+        descriptor.constantBufferValid[i] = decoded.constantBufferValid[i];
+        descriptor.constantBuffers[i]     = decoded.constantBuffers[i];
+    }
+
+    descriptor.gridWidth                 = decoded.gridWidth;
+    descriptor.gridHeight                = decoded.gridHeight;
+    descriptor.gridDepth                 = decoded.gridDepth;
+    descriptor.ctaThreadDimension0       = decoded.ctaThreadDimension0;
+    descriptor.ctaThreadDimension1       = decoded.ctaThreadDimension1;
+    descriptor.ctaThreadDimension2       = decoded.ctaThreadDimension2;
+    descriptor.registerCount             = decoded.registerCount;
+    descriptor.barrierCount              = decoded.barrierCount;
+    descriptor.sharedMemorySize          = decoded.sharedMemorySize;
+    descriptor.shaderLocalMemoryLowSize  = decoded.shaderLocalMemoryLowSize;
+    descriptor.shaderLocalMemoryHighSize = decoded.shaderLocalMemoryHighSize;
+    descriptor.instanceBlockAperture     = instBlockAperture;
+    descriptor.instanceBlockPhysAddr     = instBlockPhysAddr;
+
+    *pDescriptor = descriptor;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockAperture,
+                                            std::uint64_t             instBlockPhysAddr,
+                                            ComputeEngineMethodState* pMethodState,
+                                            bool*                     pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pMethodState != nullptr);
+    GAM_ASSERT(pMethodState->lastDecodedQmdValid);
+    GAM_ASSERT(m_pLaunchSm != nullptr);
+
+    if (pMethodState->lastDecodedQmd.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    {
+        CtaLaunchDescriptor descriptor = {};
+
+        buildCtaLaunchDescriptor(pMethodState->lastDecodedQmd, instBlockAperture, instBlockPhysAddr, &descriptor);
+
+        result = m_pLaunchSm->executeCtaLaunch(descriptor, m_pGmmu, m_pPhysicalMemory, pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to launch validated qmd, result=%d", result);
+            return result;
+        }
+    }
+    else if (pMethodState->lastDecodedQmd.qmdType != GAM_QMD_TYPE_GRID_NULL)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to launch validated qmd, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
 GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockAperture,
                                        std::uint64_t             instBlockPhysAddr,
                                        ComputeEngineMethodState* pMethodState,
@@ -468,6 +542,13 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
             GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
             return result;
         }
+
+        result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, pMethodState, pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
+            return result;
+        }
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B)
     {
@@ -491,6 +572,13 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
 
             result = readAndValidateQmd(
                 instBlockAperture, instBlockPhysAddr, pMethodState, pMethodState->pcasQmdAddress, pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
+                return result;
+            }
+
+            result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, pMethodState, pMmuTranslationFault);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);

@@ -23,6 +23,7 @@
 #include "gam_physical_memory.h"
 #include "gam_runlist.h"
 #include "gam_settings.h"
+#include "gam_sm.h"
 
 #include <cstdint>
 #include <cstring>
@@ -43,7 +44,9 @@ protected:
         ASSERT_NE(m_pPhysicalMemory, nullptr);
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::ce::CopyEngine::create(&m_pCopyEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
-        ASSERT_EQ(gam::compute::ComputeEngine::create(&m_pComputeEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
+        m_pLaunchSm = new gam::sm::Sm(0);
+        ASSERT_EQ(gam::compute::ComputeEngine::create(&m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm),
+                  GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(
                       &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine),
                   GAM_SUCCESS);
@@ -56,6 +59,8 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pComputeEngine;
         m_pComputeEngine = nullptr;
+        delete m_pLaunchSm;
+        m_pLaunchSm = nullptr;
         delete m_pCopyEngine;
         m_pCopyEngine = nullptr;
         delete m_pGmmu;
@@ -184,6 +189,7 @@ protected:
     gam::gmmu::Gmmu*             m_pGmmu           = nullptr;
     gam::ce::CopyEngine*         m_pCopyEngine     = nullptr;
     gam::compute::ComputeEngine* m_pComputeEngine  = nullptr;
+    gam::sm::Sm*                 m_pLaunchSm       = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
     GamTestPageAllocator         m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
 
@@ -725,8 +731,9 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     ASSERT_EQ(gam::ce::CopyEngine::create(&pCopyEngine, pGmmu, pPhysicalMemory), GAM_SUCCESS);
     ASSERT_NE(pCopyEngine, nullptr);
 
+    gam::sm::Sm*                 pLaunchSm      = new gam::sm::Sm(0);
     gam::compute::ComputeEngine* pComputeEngine = nullptr;
-    ASSERT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory), GAM_SUCCESS);
+    ASSERT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, pLaunchSm), GAM_SUCCESS);
     ASSERT_NE(pComputeEngine, nullptr);
 
     EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, pPhysicalMemory, nullptr, pComputeEngine),
@@ -742,6 +749,7 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     ASSERT_NE(pCmdProcessor, nullptr);
     delete pCmdProcessor;
     delete pComputeEngine;
+    delete pLaunchSm;
     delete pCopyEngine;
     delete pGmmu;
     delete pPhysicalMemory;
@@ -754,6 +762,7 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     EXPECT_EQ(gpu.getCmdProcessor(), nullptr);
     EXPECT_EQ(gpu.createCmdProcessor(), GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(gpu.createGmmu(), GAM_ERROR_ILLEGAL_STATE);
+    ASSERT_EQ(gpu.createTopology(1, 1, 1), GAM_SUCCESS);
     ASSERT_EQ(gpu.createDeviceMemory(gam::util::settings::kMinDeviceMemorySize), GAM_SUCCESS);
     ASSERT_EQ(gpu.createGmmu(), GAM_SUCCESS);
     EXPECT_EQ(gpu.createRegisterFile(), GAM_ERROR_ILLEGAL_STATE);
