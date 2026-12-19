@@ -27,10 +27,14 @@ Channel::Channel()
     , m_pbState()
     , m_acquireWait()
     , m_copyEngineMethodState()
+    , m_subchannelClasses()
+    , m_computeEngineMethodState()
 {
     clearPushbufferDecodeState();
     clearSemaphoreAcquireWaitState();
     clearCopyEngineMethodState();
+    clearSubchannelClasses();
+    clearComputeEngineMethodState();
 }
 
 // =====================================================================================================================
@@ -137,6 +141,8 @@ void Channel::unbind()
     clearPushbufferDecodeState();
     clearSemaphoreAcquireWaitState();
     clearCopyEngineMethodState();
+    clearSubchannelClasses();
+    clearComputeEngineMethodState();
 }
 
 // =====================================================================================================================
@@ -209,6 +215,47 @@ void Channel::setCopyEngineMethodState(const ce::CopyEngineMethodState& state)
 void Channel::clearCopyEngineMethodState()
 {
     m_copyEngineMethodState = {};
+}
+
+// =====================================================================================================================
+SubchannelClass Channel::getSubchannelClass(std::uint32_t subchannelId) const
+{
+    GAM_ASSERT(subchannelId < kHardwareSubchannelCount);
+    return m_subchannelClasses[subchannelId];
+}
+
+// =====================================================================================================================
+void Channel::setSubchannelClass(std::uint32_t subchannelId, SubchannelClass subchannelClass)
+{
+    GAM_ASSERT(subchannelId < kHardwareSubchannelCount);
+    m_subchannelClasses[subchannelId] = subchannelClass;
+}
+
+// =====================================================================================================================
+void Channel::clearSubchannelClasses()
+{
+    for (std::uint32_t i = 0; i < kHardwareSubchannelCount; ++i)
+    {
+        m_subchannelClasses[i] = SubchannelClass::Unbound;
+    }
+}
+
+// =====================================================================================================================
+const compute::ComputeEngineMethodState& Channel::getComputeEngineMethodState() const
+{
+    return m_computeEngineMethodState;
+}
+
+// =====================================================================================================================
+void Channel::setComputeEngineMethodState(const compute::ComputeEngineMethodState& state)
+{
+    m_computeEngineMethodState = state;
+}
+
+// =====================================================================================================================
+void Channel::clearComputeEngineMethodState()
+{
+    m_computeEngineMethodState = {};
 }
 
 // =====================================================================================================================

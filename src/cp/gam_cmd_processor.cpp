@@ -9,6 +9,7 @@
 
 #include "gam_aperture.h"
 #include "gam_assert.h"
+#include "gam_compute_engine_methods.h"
 #include "gam_copy_engine_methods.h"
 #include "gam_field.h"
 #include "gam_gpfifo.h"
@@ -40,10 +41,14 @@ std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
 } // namespace
 
 // =====================================================================================================================
-CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, ce::CopyEngine* pCopyEngine)
+CmdProcessor::CmdProcessor(gmmu::Gmmu*             pGmmu,
+                           memory::PhysicalMemory* pPhysicalMemory,
+                           ce::CopyEngine*         pCopyEngine,
+                           compute::ComputeEngine* pComputeEngine)
     : m_pGmmu(pGmmu)
     , m_pPhysicalMemory(pPhysicalMemory)
     , m_pCopyEngine(pCopyEngine)
+    , m_pComputeEngine(pComputeEngine)
     , m_channels()
     , m_tsgs()
     , m_mmuTranslationFault(false)
@@ -55,6 +60,7 @@ CmdProcessor::CmdProcessor(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalM
 {
     GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pCopyEngine != nullptr);
+    GAM_ASSERT(pComputeEngine != nullptr);
 }
 
 // =====================================================================================================================
@@ -64,18 +70,20 @@ CmdProcessor::~CmdProcessor() {}
 GAMresult CmdProcessor::create(CmdProcessor**          ppCmdProcessor,
                                gmmu::Gmmu*             pGmmu,
                                memory::PhysicalMemory* pPhysicalMemory,
-                               ce::CopyEngine*         pCopyEngine)
+                               ce::CopyEngine*         pCopyEngine,
+                               compute::ComputeEngine* pComputeEngine)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pCopyEngine == nullptr))
+    if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pCopyEngine == nullptr) ||
+        (pComputeEngine == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create command processor, result=%d", result);
         return result;
     }
 
-    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory, pCopyEngine);
+    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine);
     if (pCmdProcessor == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -1698,6 +1706,7 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
 
     GAM_ASSERT(pState != nullptr);
     GAM_ASSERT(m_pCopyEngine != nullptr);
+    GAM_ASSERT(m_pComputeEngine != nullptr);
     GAM_ASSERT(pWaitingOnAcquire != nullptr);
     GAM_ASSERT(pSchedulerEffect != nullptr);
 
@@ -1713,12 +1722,20 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
             return result;
         }
 
+        Channel&            channel = m_channels[channelId];
         const std::uint32_t classId = data & 0xFFFFU;
-        if (classId != GAM_COPY_ENGINE_CLASS_ID)
+        if (classId == GAM_COPY_ENGINE_CLASS_ID)
+        {
+            channel.setSubchannelClass(subchannel, SubchannelClass::CopyEngine);
+        }
+        else if (classId == GAM_COMPUTE_ENGINE_CLASS_ID)
+        {
+            channel.setSubchannelClass(subchannel, SubchannelClass::Compute);
+        }
+        else
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute set object, result=%d", result);
-            return result;
         }
 
         return result;
@@ -1733,27 +1750,55 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
             return result;
         }
 
-        Channel&                  channel             = m_channels[channelId];
-        ce::CopyEngineMethodState methodState         = channel.getCopyEngineMethodState();
-        bool                      mmuTranslationFault = false;
+        Channel&              channel             = m_channels[channelId];
+        bool                  mmuTranslationFault = false;
+        const SubchannelClass subchannelClass     = channel.getSubchannelClass(subchannel);
 
-        result = m_pCopyEngine->executeMethod(channel.getInstanceBlockAperture(),
-                                              channel.getInstanceBlockPhysAddr(),
-                                              &methodState,
-                                              methodByteAddr,
-                                              data,
-                                              &mmuTranslationFault);
-        channel.setCopyEngineMethodState(methodState);
-        if (result != GAM_SUCCESS)
+        if (subchannelClass == SubchannelClass::Compute)
         {
-            if (mmuTranslationFault)
-            {
-                m_mmuTranslationFault = true;
-            }
+            compute::ComputeEngineMethodState methodState = channel.getComputeEngineMethodState();
 
-            GAM_LOG_ERROR("failed to execute copy engine method, result=%d", result);
-            return result;
+            result = m_pComputeEngine->executeMethod(channel.getInstanceBlockAperture(),
+                                                     channel.getInstanceBlockPhysAddr(),
+                                                     &methodState,
+                                                     methodByteAddr,
+                                                     data,
+                                                     &mmuTranslationFault);
+            channel.setComputeEngineMethodState(methodState);
+            if (result != GAM_SUCCESS)
+            {
+                if (mmuTranslationFault)
+                {
+                    m_mmuTranslationFault = true;
+                }
+
+                GAM_LOG_ERROR("failed to execute compute engine method, result=%d", result);
+                return result;
+            }
         }
+        else
+        {
+            ce::CopyEngineMethodState methodState = channel.getCopyEngineMethodState();
+
+            result = m_pCopyEngine->executeMethod(channel.getInstanceBlockAperture(),
+                                                  channel.getInstanceBlockPhysAddr(),
+                                                  &methodState,
+                                                  methodByteAddr,
+                                                  data,
+                                                  &mmuTranslationFault);
+            channel.setCopyEngineMethodState(methodState);
+            if (result != GAM_SUCCESS)
+            {
+                if (mmuTranslationFault)
+                {
+                    m_mmuTranslationFault = true;
+                }
+
+                GAM_LOG_ERROR("failed to execute copy engine method, result=%d", result);
+                return result;
+            }
+        }
+
         return result;
     }
 
