@@ -5,7 +5,9 @@
 
 /**
  * @file gam_qmd.h
- * @brief OpenGAM QMD v4.0 size, field layouts, and decoded fields.
+ * @brief OpenGAM Queue Meta Data (QMD) v4.0 size, field layouts, and decoded fields.
+ *
+ * QMD is Queue Meta Data. CTA is Cooperative Thread Array. CGA is Cooperative Group Array.
  *
  * Fields are 32-bit DWORD layouts written as `high:low` pairs for GAM_FIELD_GET. This header is internal and is not
  * installed.

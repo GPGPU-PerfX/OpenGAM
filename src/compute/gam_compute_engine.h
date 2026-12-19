@@ -11,6 +11,8 @@
  * subchannels bound to the compute class to it. Method shadow state lives in each channel; the compute engine reads and
  * updates that state, reads a 384-byte QMD through the GMMU, and validates selected fields. It does not fetch
  * instructions, launch CTAs, release semaphores, or expose a public handle.
+ *
+ * QMD is Queue Meta Data. CTA is Cooperative Thread Array.
  */
 
 #ifndef OPENGAM_COMPUTE_GAM_COMPUTE_ENGINE_H
