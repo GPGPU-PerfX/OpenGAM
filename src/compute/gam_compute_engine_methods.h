@@ -39,7 +39,7 @@
 /** SEND_PCAS_A: QMD address shifted right by eight. */
 #define GAM_COMPUTE_SEND_PCAS_A_QMD_ADDRESS_SHIFTED8 31 : 0
 
-/** Compute-engine method: PCAS_B dependence update. Rejected in this model cut. */
+/** Compute-engine method: PCAS_B dependence update. Rejected. */
 #define GAM_COMPUTE_METHOD_SEND_PCAS_B 0x000002B8U
 
 /** Compute-engine method: signaling PCAS_B schedule or invalidate. */
@@ -75,10 +75,10 @@
 /** PCAS2 action: invalidate, copy, and schedule. */
 #define GAM_COMPUTE_PCAS_ACTION_INVALIDATE_COPY_SCHEDULE 0x3U
 
-/** PCAS2 action: increment put. Rejected in this model cut. */
+/** PCAS2 action: increment put. Rejected. */
 #define GAM_COMPUTE_PCAS_ACTION_INCREMENT_PUT 0x6U
 
-/** PCAS2 action: decrement dependence. Rejected in this model cut. */
+/** PCAS2 action: decrement dependence. Rejected. */
 #define GAM_COMPUTE_PCAS_ACTION_DECREMENT_DEPENDENCE 0x7U
 
 /** PCAS2 action: prefetch. */
@@ -93,10 +93,10 @@
 /** PCAS2 action: invalidate, prefetch, copy, and force require-scheduling. */
 #define GAM_COMPUTE_PCAS_ACTION_INVALIDATE_PREFETCH_COPY_FORCE_REQUIRE_SCHEDULING 0xBU
 
-/** PCAS2 action: increment dependence. Rejected in this model cut. */
+/** PCAS2 action: increment dependence. Rejected. */
 #define GAM_COMPUTE_PCAS_ACTION_INCREMENT_DEPENDENCE 0xCU
 
-/** PCAS2 action: increment CWD reference counter. Rejected in this model cut. */
+/** PCAS2 action: increment CWD reference counter. Rejected. */
 #define GAM_COMPUTE_PCAS_ACTION_INCREMENT_CWD_REF_COUNTER 0xDU
 
 /** Compute-engine method: set the upper bits of an inline QMD address. */
@@ -108,7 +108,7 @@
 /** SET_INLINE_QMD_ADDRESS_A: inline QMD size encoding. */
 #define GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE 30 : 30
 
-/** Inline QMD size encoding: 256 bytes. Rejected in this model cut. */
+/** Inline QMD size encoding: 256 bytes. Rejected. */
 #define GAM_COMPUTE_INLINE_QMD_SIZE_256 0U
 
 /** Inline QMD size encoding: 384 bytes. */

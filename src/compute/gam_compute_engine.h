@@ -54,7 +54,7 @@ struct ComputeEngineMethodState
     // Inline QMD destination virtual address after restoring the eight-bit shift.
     std::uint64_t inlineQmdAddress;
 
-    // Inline QMD length in bytes. Only 384 is accepted in this model cut.
+    // Inline QMD length in bytes. Only 384 is accepted.
     std::uint32_t inlineQmdSize;
 
     // Upper nine bits of the inline QMD address shifted right by eight, from SET_INLINE_QMD_ADDRESS_A.
@@ -90,7 +90,7 @@ public:
     // Execute one compute-engine method at byte address methodByteAddr with data, updating *pMethodState. Virtual
     // translations use the page directory in the instance block at instBlockPhysAddr in instBlockAperture. When
     // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with an MMU mapping
-    // or permission error. This cut does not write a fault-buffer entry for compute-engine translations.
+    // or permission error. Compute-engine translations do not write a fault-buffer entry.
     GAMresult executeMethod(memory::Aperture          instBlockAperture,
                             std::uint64_t             instBlockPhysAddr,
                             ComputeEngineMethodState* pMethodState,

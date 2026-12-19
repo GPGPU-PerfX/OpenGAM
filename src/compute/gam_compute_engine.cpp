@@ -255,7 +255,7 @@ GAMresult ComputeEngine::translate(memory::Aperture  instBlockAperture,
         return result;
     }
 
-    // This cut does not write a fault-buffer entry for compute-engine translations.
+    // Compute-engine translations do not write a fault-buffer entry.
     result = m_pGmmu->translateFromPageDirectoryBase(
         pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture, nullptr);
     if (result != GAM_SUCCESS)
