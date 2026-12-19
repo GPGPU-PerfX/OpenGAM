@@ -51,6 +51,7 @@ constexpr std::uint64_t kPushbufferVirtBase        = 0x0000000020000000ULL;
 constexpr std::uint64_t kQmdVirtBase               = 0x0000000040000000ULL;
 constexpr std::uint64_t kInlineQmdVirtBase         = 0x0000000050000000ULL;
 constexpr std::uint64_t kProgramVirtBase           = 0x0000000060000000ULL;
+constexpr std::uint64_t kSemaphoreVirtBase         = 0x0000000080000000ULL;
 constexpr std::uint64_t kPageSize                  = 4096ULL;
 constexpr std::uint64_t kCrossPageQmdVirt          = kQmdVirtBase + 3840ULL;
 
@@ -112,6 +113,46 @@ void encodeValidGridNullQmd(std::uint32_t* pDwords)
     pDwords[0]  = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_NULL);
     pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MINOR_VERSION, 0U, 0U);
     pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18], 4U);
+}
+
+void encodeReleaseSlot(std::uint32_t* pDwords,
+                       std::uint32_t  slotIndex,
+                       bool           enabled,
+                       std::uint32_t  structureSize,
+                       bool           payload64b,
+                       bool           reductionEnable,
+                       std::uint64_t  address,
+                       std::uint32_t  payloadLower,
+                       std::uint32_t  payloadUpper)
+{
+    std::uint32_t info = 0;
+
+    info = GAM_FIELD_SET(GAM_QMD_RELEASE_INFO_ENABLE, info, enabled ? 1U : 0U);
+    info = GAM_FIELD_SET(GAM_QMD_RELEASE_INFO_STRUCTURE_SIZE, info, structureSize);
+    info = GAM_FIELD_SET(GAM_QMD_RELEASE_INFO_REDUCTION_ENABLE, info, reductionEnable ? 1U : 0U);
+    info = GAM_FIELD_SET(GAM_QMD_RELEASE_INFO_PAYLOAD64B, info, payload64b ? 1U : 0U);
+
+    if (slotIndex == 0U)
+    {
+        pDwords[10] = (pDwords[10] & 0xFFFF0000U) | (info & 0xFFFFU);
+    }
+    else if (slotIndex == 1U)
+    {
+        pDwords[10] = (pDwords[10] & 0x0000FFFFU) | ((info & 0xFFFFU) << 16);
+    }
+    else
+    {
+        pDwords[11] = (pDwords[11] & 0xFFFF0000U) | (info & 0xFFFFU);
+    }
+
+    const std::uint32_t baseDword =
+        GAM_QMD_RELEASE_SEMAPHORE_BASE_DWORD + (slotIndex * GAM_QMD_RELEASE_SEMAPHORE_DWORD_STRIDE);
+
+    pDwords[baseDword] = static_cast<std::uint32_t>(address);
+    pDwords[baseDword + 1U] =
+        GAM_FIELD_SET(GAM_QMD_RELEASE_SEMAPHORE_ADDR_UPPER, 0U, static_cast<std::uint32_t>(address >> 32));
+    pDwords[baseDword + 2U] = payloadLower;
+    pDwords[baseDword + 3U] = payloadUpper;
 }
 
 } // namespace
@@ -178,12 +219,13 @@ protected:
         m_inst = allocatePage();
         ASSERT_EQ(GamTestInstanceBlock::write(m_gpu, m_inst, m_root), GAM_SUCCESS);
 
-        m_gpfifoPage  = mapFreshPage(m_root, kGpfifoVirtBase);
-        m_pbPage      = mapFreshPage(m_root, kPushbufferVirtBase);
-        m_qmdPage0    = mapFreshPage(m_root, kQmdVirtBase);
-        m_qmdPage1    = mapFreshPage(m_root, kQmdVirtBase + kPageSize);
-        m_inlinePage  = mapFreshPage(m_root, kInlineQmdVirtBase);
-        m_programPage = mapFreshPage(m_root, kProgramVirtBase);
+        m_gpfifoPage    = mapFreshPage(m_root, kGpfifoVirtBase);
+        m_pbPage        = mapFreshPage(m_root, kPushbufferVirtBase);
+        m_qmdPage0      = mapFreshPage(m_root, kQmdVirtBase);
+        m_qmdPage1      = mapFreshPage(m_root, kQmdVirtBase + kPageSize);
+        m_inlinePage    = mapFreshPage(m_root, kInlineQmdVirtBase);
+        m_programPage   = mapFreshPage(m_root, kProgramVirtBase);
+        m_semaphorePage = mapFreshPage(m_root, kSemaphoreVirtBase);
         writeExitAtProgramBase();
 
         std::uint32_t gpfifoBaseLo = 0;
@@ -258,6 +300,20 @@ protected:
         return GamTestRunlist::ringDoorbell(m_gpu, m_channelId);
     }
 
+    void fillSemaphorePage(std::uint8_t value)
+    {
+        std::uint8_t bytes[kPageSize];
+        std::memset(bytes, value, sizeof(bytes));
+        ASSERT_EQ(writePhys(m_semaphorePage, bytes, sizeof(bytes)), GAM_SUCCESS);
+    }
+
+    std::uint32_t readSemaphoreDword(std::uint64_t virtOffset)
+    {
+        std::uint32_t value = 0;
+        EXPECT_EQ(readPhys(m_semaphorePage + virtOffset, &value, sizeof(value)), GAM_SUCCESS);
+        return value;
+    }
+
     void writeQmdAtVirt(std::uint64_t virtAddr, const std::uint32_t* pDwords)
     {
         ASSERT_EQ(virtAddr, kQmdVirtBase);
@@ -300,17 +356,18 @@ protected:
     GAMgpu                  m_gpu = 0;
     GamTestPageAllocator    m_allocator{kTestDeviceMemorySize};
     GamTestPageTableBuilder m_builder{0, &m_allocator};
-    std::uint64_t           m_runlist     = 0;
-    std::uint64_t           m_userd       = 0;
-    std::uint64_t           m_inst        = 0;
-    std::uint64_t           m_root        = 0;
-    std::uint64_t           m_gpfifoPage  = 0;
-    std::uint64_t           m_pbPage      = 0;
-    std::uint64_t           m_qmdPage0    = 0;
-    std::uint64_t           m_qmdPage1    = 0;
-    std::uint64_t           m_inlinePage  = 0;
-    std::uint64_t           m_programPage = 0;
-    std::uint32_t           m_channelId   = 0;
+    std::uint64_t           m_runlist       = 0;
+    std::uint64_t           m_userd         = 0;
+    std::uint64_t           m_inst          = 0;
+    std::uint64_t           m_root          = 0;
+    std::uint64_t           m_gpfifoPage    = 0;
+    std::uint64_t           m_pbPage        = 0;
+    std::uint64_t           m_qmdPage0      = 0;
+    std::uint64_t           m_qmdPage1      = 0;
+    std::uint64_t           m_inlinePage    = 0;
+    std::uint64_t           m_programPage   = 0;
+    std::uint64_t           m_semaphorePage = 0;
+    std::uint32_t           m_channelId     = 0;
 };
 
 TEST_F(GamComputeEngineTest, SetObjectBindsComputeClass)
@@ -752,4 +809,222 @@ TEST_F(GamComputeEngineTest, ZeroGridDimensionCompletesWithoutThreads)
     EXPECT_TRUE(launch.completed);
     EXPECT_EQ(launch.completedCtaCount, 0U);
     EXPECT_EQ(launch.completedThreadCount, 0U);
+}
+
+TEST_F(GamComputeEngineTest, GridCtaOneWordReleaseWritesPayload)
+{
+    setupChannel(1);
+    fillSemaphorePage(0xA5);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x11111111U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_TRUE(getLaunchSm()->lastLaunchResult().completed);
+    EXPECT_EQ(readSemaphoreDword(0), 0x11111111U);
+    EXPECT_EQ(readSemaphoreDword(4), 0xA5A5A5A5U);
+}
+
+TEST_F(GamComputeEngineTest, GridCtaFourWordReleaseWritesPayloadLeavesTimestampSentinel)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x5A);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(qmd,
+                      0U,
+                      true,
+                      GAM_QMD_RELEASE_STRUCTURE_SIZE_FOUR_WORDS,
+                      false,
+                      false,
+                      kSemaphoreVirtBase,
+                      0x22222222U,
+                      0x33333333U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0x22222222U);
+    EXPECT_EQ(readSemaphoreDword(4), 0x5A5A5A5AU);
+    EXPECT_EQ(readSemaphoreDword(8), 0x5A5A5A5AU);
+    EXPECT_EQ(readSemaphoreDword(12), 0x5A5A5A5AU);
+}
+
+TEST_F(GamComputeEngineTest, GridCtaFourWord64BitPayloadWritesBothDwords)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(qmd,
+                      0U,
+                      true,
+                      GAM_QMD_RELEASE_STRUCTURE_SIZE_FOUR_WORDS,
+                      true,
+                      false,
+                      kSemaphoreVirtBase,
+                      0x44444444U,
+                      0x55555555U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0x44444444U);
+    EXPECT_EQ(readSemaphoreDword(4), 0x55555555U);
+    EXPECT_EQ(readSemaphoreDword(8), 0U);
+}
+
+TEST_F(GamComputeEngineTest, GridNullOneWordReleaseWritesPayload)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x11);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridNullQmd(qmd);
+    encodeReleaseSlot(qmd,
+                      0U,
+                      true,
+                      GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD,
+                      false,
+                      false,
+                      kSemaphoreVirtBase + 16U,
+                      0x66666666U,
+                      0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(16), 0x66666666U);
+    EXPECT_EQ(readSemaphoreDword(0), 0x11111111U);
+}
+
+TEST_F(GamComputeEngineTest, DisabledReleaseLeavesSemaphoreUnchanged)
+{
+    setupChannel(1);
+    fillSemaphorePage(0xCE);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, false, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x77777777U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xCECECECEU);
+}
+
+TEST_F(GamComputeEngineTest, FailedKernelDoesNotReleaseSemaphore)
+{
+    setupChannel(1);
+    fillSemaphorePage(0xAB);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes];
+    std::memset(program, 0, sizeof(program));
+    program[0] = 0x21;
+    program[1] = 0x72;
+    writeProgramBytes(0, program, sizeof(program));
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x88888888U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xABABABABU);
+}
+
+TEST_F(GamComputeEngineTest, TwoWordReleaseRejectedWithoutWrite)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x10);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_TWO_WORDS, false, false, kSemaphoreVirtBase, 0x99999999U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0x10101010U);
+}
+
+TEST_F(GamComputeEngineTest, ReductionReleaseRejectedWithoutWrite)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x20);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, true, kSemaphoreVirtBase, 0xAAAAAAAAU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0x20202020U);
+}
+
+TEST_F(GamComputeEngineTest, OneWordPayload64bRejectedWithoutWrite)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x30);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(qmd,
+                      0U,
+                      true,
+                      GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD,
+                      true,
+                      false,
+                      kSemaphoreVirtBase,
+                      0xBBBBBBBBU,
+                      0xCCCCCCCCU);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0x30303030U);
+}
+
+TEST_F(GamComputeEngineTest, UnmappedSemaphoreAddressFailsAndFaultsChannel)
+{
+    setupChannel(1);
+
+    const std::uint64_t unmappedSemaphore = 0x0000000090000000ULL;
+    std::uint32_t       qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, unmappedSemaphore, 0xDDDDDDDDU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_NOT_MAPPED);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_TRUE(getLaunchSm()->lastLaunchResult().completed);
+}
+
+TEST_F(GamComputeEngineTest, TwoEnabledReleaseSlotsBothWritten)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x40);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x10101010U, 0U);
+    encodeReleaseSlot(qmd,
+                      1U,
+                      true,
+                      GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD,
+                      false,
+                      false,
+                      kSemaphoreVirtBase + 32U,
+                      0x20202020U,
+                      0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0x10101010U);
+    EXPECT_EQ(readSemaphoreDword(32), 0x20202020U);
+    EXPECT_EQ(readSemaphoreDword(4), 0x40404040U);
 }

@@ -10,8 +10,8 @@
  * A `gam::compute::ComputeEngine` is owned by a `gam::core::Gpu`. The command processor routes engine methods on
  * subchannels bound to the compute class to it. Method shadow state lives in each channel; the compute engine reads and
  * updates that state, reads a 384-byte Queue Meta Data (QMD) through the GMMU, validates selected fields, and for
- * GRID_CTA hands a Cooperative Thread Array (CTA) launch descriptor to one SM. It does not release semaphores or expose
- * a public handle.
+ * GRID_CTA hands a Cooperative Thread Array (CTA) launch descriptor to one SM. After the grid completes, it releases
+ * enabled completion semaphores through the channel page directory. It does not expose a public handle.
  */
 
 #ifndef OPENGAM_COMPUTE_GAM_COMPUTE_ENGINE_H
@@ -132,6 +132,9 @@ private:
     // Validate selected fields of one decoded 384-byte QMD.
     static GAMresult validateQmd(const DecodedQmd& decoded);
 
+    // Validate one enabled completion-release semaphore slot for forms this engine can write.
+    static GAMresult validateReleaseSemaphore(const DecodedReleaseSemaphore& release);
+
     // Read a 384-byte QMD at virtAddr, decode it, validate it, and store the result in *pMethodState.
     GAMresult readAndValidateQmd(memory::Aperture          instBlockAperture,
                                  std::uint64_t             instBlockPhysAddr,
@@ -145,20 +148,27 @@ private:
                                          std::uint64_t        instBlockPhysAddr,
                                          CtaLaunchDescriptor* pDescriptor);
 
-    // After a successful QMD validation, launch GRID_CTA on the bound SM. GRID_NULL does not launch.
+    // After a successful QMD validation, launch GRID_CTA on the bound SM. GRID_NULL does not launch. After the grid
+    // completes, release enabled completion semaphores.
     GAMresult launchValidatedQmd(memory::Aperture          instBlockAperture,
                                  std::uint64_t             instBlockPhysAddr,
                                  ComputeEngineMethodState* pMethodState,
                                  bool*                     pMmuTranslationFault);
 
-    // Write one little-endian dword at virtAddr through the instance-block page directory.
-    GAMresult writeInlineDword(memory::Aperture instBlockAperture,
-                               std::uint64_t    instBlockPhysAddr,
-                               std::uint64_t    virtAddr,
-                               std::uint32_t    data,
-                               bool*            pMmuTranslationFault);
+    // Release each enabled completion-release semaphore slot in slot order after a successful grid completion.
+    GAMresult releaseCompletionSemaphores(memory::Aperture  instBlockAperture,
+                                          std::uint64_t     instBlockPhysAddr,
+                                          const DecodedQmd& decoded,
+                                          bool*             pMmuTranslationFault);
 
-    // GMMU used for QMD and inline-destination translations.
+    // Write one little-endian dword at virtAddr through the instance-block page directory.
+    GAMresult writeVirtualDword(memory::Aperture instBlockAperture,
+                                std::uint64_t    instBlockPhysAddr,
+                                std::uint64_t    virtAddr,
+                                std::uint32_t    data,
+                                bool*            pMmuTranslationFault);
+
+    // GMMU used for QMD, inline-destination, and completion-semaphore translations.
     gmmu::Gmmu* m_pGmmu;
 
     // Physical memory used for the data path after translation.

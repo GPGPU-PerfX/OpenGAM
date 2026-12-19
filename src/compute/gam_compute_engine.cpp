@@ -73,7 +73,98 @@ void ComputeEngine::decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded
         decoded.constantBuffers[i].size    = sizeShifted4 << 4;
     }
 
+    const std::uint32_t releaseInfo[GAM_QMD_RELEASE_COUNT] = {
+        pDwords[10] & 0xFFFFU,
+        (pDwords[10] >> 16) & 0xFFFFU,
+        pDwords[11] & 0xFFFFU,
+    };
+
+    for (std::uint32_t i = 0; i < GAM_QMD_RELEASE_COUNT; ++i)
+    {
+        const std::uint32_t info = releaseInfo[i];
+        const std::uint32_t baseDword =
+            GAM_QMD_RELEASE_SEMAPHORE_BASE_DWORD + (i * GAM_QMD_RELEASE_SEMAPHORE_DWORD_STRIDE);
+        const std::uint64_t addrLower = pDwords[baseDword];
+        const std::uint64_t addrUpper = GAM_FIELD_GET(GAM_QMD_RELEASE_SEMAPHORE_ADDR_UPPER, pDwords[baseDword + 1U]);
+
+        decoded.releases[i].enabled         = GAM_FIELD_GET(GAM_QMD_RELEASE_INFO_ENABLE, info) != 0U;
+        decoded.releases[i].structureSize   = GAM_FIELD_GET(GAM_QMD_RELEASE_INFO_STRUCTURE_SIZE, info);
+        decoded.releases[i].reductionEnable = GAM_FIELD_GET(GAM_QMD_RELEASE_INFO_REDUCTION_ENABLE, info) != 0U;
+        decoded.releases[i].payload64b      = GAM_FIELD_GET(GAM_QMD_RELEASE_INFO_PAYLOAD64B, info) != 0U;
+        decoded.releases[i].address         = addrLower | (addrUpper << 32);
+        decoded.releases[i].payloadLower    = pDwords[baseDword + 2U];
+        decoded.releases[i].payloadUpper    = pDwords[baseDword + 3U];
+    }
+
     *pDecoded = decoded;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::validateReleaseSemaphore(const DecodedReleaseSemaphore& release)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (!release.enabled)
+    {
+        return result;
+    }
+
+    if ((release.structureSize != GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD) &&
+        (release.structureSize != GAM_QMD_RELEASE_STRUCTURE_SIZE_FOUR_WORDS))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate release semaphore structure size, result=%d", result);
+        return result;
+    }
+
+    if (release.reductionEnable)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate release semaphore reduction enable, result=%d", result);
+        return result;
+    }
+
+    if ((release.structureSize == GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD) && release.payload64b)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate one-word release semaphore 64-bit payload, result=%d", result);
+        return result;
+    }
+
+    std::uint64_t alignment = 4U;
+    std::uint64_t writeSize = 4U;
+
+    if (release.structureSize == GAM_QMD_RELEASE_STRUCTURE_SIZE_FOUR_WORDS)
+    {
+        alignment = 16U;
+        if (release.payload64b)
+        {
+            writeSize = 8U;
+        }
+    }
+
+    if ((release.address & (alignment - 1U)) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate release semaphore address alignment, result=%d", result);
+        return result;
+    }
+
+    if (!gmmu::isVirtualAddressInRange(release.address))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate release semaphore address range, result=%d", result);
+        return result;
+    }
+
+    if (!gmmu::isVirtualAddressInRange(release.address + writeSize - 1U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate release semaphore write span, result=%d", result);
+        return result;
+    }
+
+    return result;
 }
 
 // =====================================================================================================================
@@ -176,6 +267,16 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
         }
     }
 
+    for (std::uint32_t i = 0; i < GAM_QMD_RELEASE_COUNT; ++i)
+    {
+        result = validateReleaseSemaphore(decoded.releases[i]);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to validate release semaphore slot, result=%d", result);
+            return result;
+        }
+    }
+
     return result;
 }
 
@@ -274,25 +375,25 @@ GAMresult ComputeEngine::translate(memory::Aperture  instBlockAperture,
 }
 
 // =====================================================================================================================
-GAMresult ComputeEngine::writeInlineDword(memory::Aperture instBlockAperture,
-                                          std::uint64_t    instBlockPhysAddr,
-                                          std::uint64_t    virtAddr,
-                                          std::uint32_t    data,
-                                          bool*            pMmuTranslationFault)
+GAMresult ComputeEngine::writeVirtualDword(memory::Aperture instBlockAperture,
+                                           std::uint64_t    instBlockPhysAddr,
+                                           std::uint64_t    virtAddr,
+                                           std::uint32_t    data,
+                                           bool*            pMmuTranslationFault)
 {
     GAMresult result = GAM_SUCCESS;
 
     if (!gmmu::isVirtualAddressInRange(virtAddr))
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write inline qmd dword, result=%d", result);
+        GAM_LOG_ERROR("failed to write virtual dword, result=%d", result);
         return result;
     }
 
     if (!gmmu::isVirtualAddressInRange(virtAddr + sizeof(data) - 1U))
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write inline qmd dword, result=%d", result);
+        GAM_LOG_ERROR("failed to write virtual dword, result=%d", result);
         return result;
     }
 
@@ -308,14 +409,14 @@ GAMresult ComputeEngine::writeInlineDword(memory::Aperture instBlockAperture,
                        pMmuTranslationFault);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to translate inline qmd dword address, result=%d", result);
+        GAM_LOG_ERROR("failed to translate virtual dword address, result=%d", result);
         return result;
     }
 
     result = m_pPhysicalMemory->write(leafAperture, physAddr, &data, sizeof(data));
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to write inline qmd dword, result=%d", result);
+        GAM_LOG_ERROR("failed to write virtual dword, result=%d", result);
         return result;
     }
 
@@ -479,6 +580,59 @@ GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockA
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to launch validated qmd, result=%d", result);
         return result;
+    }
+
+    result = releaseCompletionSemaphores(
+        instBlockAperture, instBlockPhysAddr, pMethodState->lastDecodedQmd, pMmuTranslationFault);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to release completion semaphores after validated qmd, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::releaseCompletionSemaphores(memory::Aperture  instBlockAperture,
+                                                     std::uint64_t     instBlockPhysAddr,
+                                                     const DecodedQmd& decoded,
+                                                     bool*             pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    for (std::uint32_t i = 0; i < GAM_QMD_RELEASE_COUNT; ++i)
+    {
+        const DecodedReleaseSemaphore& release = decoded.releases[i];
+
+        if (!release.enabled)
+        {
+            continue;
+        }
+
+        // Required alignments keep a one-dword or two-dword payload write inside one page when the page size is a
+        // multiple of those alignments, so each dword is translated and written separately only for clarity.
+        result = writeVirtualDword(
+            instBlockAperture, instBlockPhysAddr, release.address, release.payloadLower, pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to release completion semaphore payload lower, result=%d", result);
+            return result;
+        }
+
+        if ((release.structureSize == GAM_QMD_RELEASE_STRUCTURE_SIZE_FOUR_WORDS) && release.payload64b)
+        {
+            result = writeVirtualDword(instBlockAperture,
+                                       instBlockPhysAddr,
+                                       release.address + sizeof(std::uint32_t),
+                                       release.payloadUpper,
+                                       pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to release completion semaphore payload upper, result=%d", result);
+                return result;
+            }
+        }
     }
 
     return result;
@@ -653,7 +807,7 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
         const std::uint32_t dwordIndex = (methodByteAddr - GAM_COMPUTE_METHOD_LOAD_INLINE_QMD_DATA_BASE) / 4U;
         const std::uint64_t virtAddr   = pMethodState->inlineQmdAddress + (static_cast<std::uint64_t>(dwordIndex) * 4U);
 
-        result = writeInlineDword(instBlockAperture, instBlockPhysAddr, virtAddr, data, pMmuTranslationFault);
+        result = writeVirtualDword(instBlockAperture, instBlockPhysAddr, virtAddr, data, pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to load inline qmd data, result=%d", result);
