@@ -1727,19 +1727,18 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
         if (classId == GAM_COPY_ENGINE_CLASS_ID)
         {
             channel.setSubchannelClass(subchannel, SubchannelClass::CopyEngine);
-            return result;
         }
         else if (classId == GAM_COMPUTE_ENGINE_CLASS_ID)
         {
             channel.setSubchannelClass(subchannel, SubchannelClass::Compute);
-            return result;
         }
         else
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute set object, result=%d", result);
-            return result;
         }
+
+        return result;
     }
 
     if (methodByteAddr >= GAM_HOST_METHOD_RANGE)
