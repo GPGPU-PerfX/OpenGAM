@@ -9,14 +9,16 @@
  *
  * A `gam::compute::ComputeEngine` is owned by a `gam::core::Gpu`. The command processor routes engine methods on
  * subchannels bound to the compute class to it. Method shadow state lives in each channel; the compute engine reads and
- * updates that state, reads a 384-byte Queue Meta Data (QMD) through the GMMU, and validates selected fields. It does
- * not fetch instructions, launch Cooperative Thread Arrays (CTAs), release semaphores, or expose a public handle.
+ * updates that state, reads a 384-byte Queue Meta Data (QMD) through the GMMU, validates selected fields, and for
+ * GRID_CTA hands a Cooperative Thread Array (CTA) launch descriptor to one SM. After the grid completes, it releases
+ * enabled completion semaphores through the channel page directory. It does not expose a public handle.
  */
 
 #ifndef OPENGAM_COMPUTE_GAM_COMPUTE_ENGINE_H
 #define OPENGAM_COMPUTE_GAM_COMPUTE_ENGINE_H
 
 #include "gam_aperture.h"
+#include "gam_cta_launch.h"
 #include "gam_gmmu.h"
 #include "gam_physical_memory.h"
 #include "gam_qmd.h"
@@ -27,6 +29,12 @@
 
 namespace gam
 {
+
+namespace sm
+{
+class Sm;
+} // namespace sm
+
 namespace compute
 {
 
@@ -73,12 +81,14 @@ struct ComputeEngineMethodState
 class ComputeEngine
 {
 public:
-    // Create a compute engine bound to pGmmu and pPhysicalMemory, and write the object to *ppComputeEngine.
+    // Create a compute engine bound to pGmmu, pPhysicalMemory, and the non-owning launch SM pLaunchSm, and write the
+    // object to *ppComputeEngine.
     static GAMresult create(ComputeEngine**         ppComputeEngine,
                             gmmu::Gmmu*             pGmmu,
-                            memory::PhysicalMemory* pPhysicalMemory);
+                            memory::PhysicalMemory* pPhysicalMemory,
+                            sm::Sm*                 pLaunchSm);
 
-    // Destroy this compute engine. The GMMU and physical memory are not owned and are not destroyed.
+    // Destroy this compute engine. The GMMU, physical memory, and launch SM are not owned and are not destroyed.
     ~ComputeEngine();
 
     // Not copyable.
@@ -102,8 +112,8 @@ public:
     void reset();
 
 private:
-    // Construct a compute engine bound to pGmmu and pPhysicalMemory.
-    ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
+    // Construct a compute engine bound to pGmmu, pPhysicalMemory, and pLaunchSm.
+    ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, sm::Sm* pLaunchSm);
 
     // Translate virtAddr for accessType through the page directory in the named instance block. When
     // pMmuTranslationFault is not null, set *pMmuTranslationFault on an MMU mapping or permission failure from the
@@ -122,6 +132,9 @@ private:
     // Validate selected fields of one decoded 384-byte QMD.
     static GAMresult validateQmd(const DecodedQmd& decoded);
 
+    // Validate one enabled completion-release semaphore slot for forms this engine can write.
+    static GAMresult validateReleaseSemaphore(const DecodedReleaseSemaphore& release);
+
     // Read a 384-byte QMD at virtAddr, decode it, validate it, and store the result in *pMethodState.
     GAMresult readAndValidateQmd(memory::Aperture          instBlockAperture,
                                  std::uint64_t             instBlockPhysAddr,
@@ -129,18 +142,40 @@ private:
                                  std::uint64_t             virtAddr,
                                  bool*                     pMmuTranslationFault);
 
-    // Write one little-endian dword at virtAddr through the instance-block page directory.
-    GAMresult writeInlineDword(memory::Aperture instBlockAperture,
-                               std::uint64_t    instBlockPhysAddr,
-                               std::uint64_t    virtAddr,
-                               std::uint32_t    data,
-                               bool*            pMmuTranslationFault);
+    // Build a CTA launch descriptor from a validated decoded QMD and the scheduling channel's instance block.
+    static void buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
+                                         memory::Aperture     instBlockAperture,
+                                         std::uint64_t        instBlockPhysAddr,
+                                         CtaLaunchDescriptor* pDescriptor);
 
-    // GMMU used for QMD and inline-destination translations.
+    // After a successful QMD validation, launch GRID_CTA on the bound SM. GRID_NULL does not launch. After the grid
+    // completes, release enabled completion semaphores.
+    GAMresult launchValidatedQmd(memory::Aperture          instBlockAperture,
+                                 std::uint64_t             instBlockPhysAddr,
+                                 ComputeEngineMethodState* pMethodState,
+                                 bool*                     pMmuTranslationFault);
+
+    // Release each enabled completion-release semaphore slot in slot order after a successful grid completion.
+    GAMresult releaseCompletionSemaphores(memory::Aperture  instBlockAperture,
+                                          std::uint64_t     instBlockPhysAddr,
+                                          const DecodedQmd& decoded,
+                                          bool*             pMmuTranslationFault);
+
+    // Write one little-endian dword at virtAddr through the instance-block page directory.
+    GAMresult writeVirtualDword(memory::Aperture instBlockAperture,
+                                std::uint64_t    instBlockPhysAddr,
+                                std::uint64_t    virtAddr,
+                                std::uint32_t    data,
+                                bool*            pMmuTranslationFault);
+
+    // GMMU used for QMD, inline-destination, and completion-semaphore translations.
     gmmu::Gmmu* m_pGmmu;
 
     // Physical memory used for the data path after translation.
     memory::PhysicalMemory* m_pPhysicalMemory;
+
+    // Non-owning SM that receives CTA launches from this compute engine.
+    sm::Sm* m_pLaunchSm;
 };
 
 } // namespace compute

@@ -1,0 +1,79 @@
+/*
+ * Copyright 2026 Tianxiang Luo <JeremyLuo007@163.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file gam_cta_launch.h
+ * @brief Cooperative Thread Array (CTA) launch descriptor built from a validated Queue Meta Data (QMD).
+ */
+
+#ifndef OPENGAM_COMPUTE_GAM_CTA_LAUNCH_H
+#define OPENGAM_COMPUTE_GAM_CTA_LAUNCH_H
+
+#include "gam_aperture.h"
+#include "gam_qmd.h"
+
+#include <cstdint>
+
+namespace gam
+{
+namespace compute
+{
+
+/** Explicit launch inputs for one GRID_CTA schedule. */
+struct CtaLaunchDescriptor
+{
+    // Program virtual address from the validated QMD.
+    std::uint64_t programAddress;
+
+    // Constant-buffer valid bits, indexed 0 through 7.
+    bool constantBufferValid[GAM_QMD_CONSTANT_BUFFER_COUNT];
+
+    // Constant-buffer slots 0 through 7. Carried for later cuts; unused in this cut.
+    DecodedConstantBuffer constantBuffers[GAM_QMD_CONSTANT_BUFFER_COUNT];
+
+    // Grid width.
+    std::uint32_t gridWidth;
+
+    // Grid height.
+    std::uint32_t gridHeight;
+
+    // Grid depth.
+    std::uint32_t gridDepth;
+
+    // CTA thread dimension 0.
+    std::uint32_t ctaThreadDimension0;
+
+    // CTA thread dimension 1.
+    std::uint32_t ctaThreadDimension1;
+
+    // CTA thread dimension 2.
+    std::uint32_t ctaThreadDimension2;
+
+    // Register count from the QMD. Carried for later cuts; unused as a limit in this cut.
+    std::uint32_t registerCount;
+
+    // Barrier count from the QMD. Carried for later cuts; unused in this cut.
+    std::uint32_t barrierCount;
+
+    // Shared-memory size from the QMD. Carried for later cuts; unused in this cut.
+    std::uint32_t sharedMemorySize;
+
+    // Shader local-memory low size. Carried for later cuts; unused in this cut.
+    std::uint32_t shaderLocalMemoryLowSize;
+
+    // Shader local-memory high size. Carried for later cuts; unused in this cut.
+    std::uint32_t shaderLocalMemoryHighSize;
+
+    // Instance-block aperture for the scheduling channel.
+    memory::Aperture instanceBlockAperture;
+
+    // Instance-block physical address for the scheduling channel.
+    std::uint64_t instanceBlockPhysAddr;
+};
+
+} // namespace compute
+} // namespace gam
+
+#endif /* OPENGAM_COMPUTE_GAM_CTA_LAUNCH_H */

@@ -29,4 +29,4 @@ target_compile_options(compute PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )
 
-target_link_libraries(compute PUBLIC gmmu)
+target_link_libraries(compute PUBLIC gmmu sm)

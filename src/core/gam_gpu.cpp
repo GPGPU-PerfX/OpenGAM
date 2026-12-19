@@ -414,9 +414,20 @@ GAMresult Gpu::createComputeEngine()
         return result;
     }
 
+    gpc::Gpc* pGpc      = getGpc(0);
+    tpc::Tpc* pTpc      = (pGpc != nullptr) ? pGpc->getTpc(0) : nullptr;
+    sm::Sm*   pLaunchSm = (pTpc != nullptr) ? pTpc->getSm(0) : nullptr;
+
+    if (pLaunchSm == nullptr)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+        return result;
+    }
+
     compute::ComputeEngine* pComputeEngine = nullptr;
 
-    result = compute::ComputeEngine::create(&pComputeEngine, m_pGmmu, m_pPhysicalMemory);
+    result = compute::ComputeEngine::create(&pComputeEngine, m_pGmmu, m_pPhysicalMemory, pLaunchSm);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);

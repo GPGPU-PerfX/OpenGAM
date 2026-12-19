@@ -20,6 +20,13 @@ set_target_properties(sm PROPERTIES
 target_include_directories(sm
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include>
+    PRIVATE
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/compute>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/util>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/util/settings>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/gmmu>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/src/memory>
 )
 
 # The shared library is built with exceptions and RTTI disabled.
@@ -27,3 +34,5 @@ target_include_directories(sm
 target_compile_options(sm PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>
 )
+
+target_link_libraries(sm PUBLIC gmmu util)
