@@ -6,6 +6,7 @@
 #include "gam_cmd_processor.h"
 
 #include <opengam_registers.h>
+#include <pthread.h>
 
 #include "gam_aperture.h"
 #include "gam_assert.h"
@@ -44,11 +45,13 @@ std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
 CmdProcessor::CmdProcessor(gmmu::Gmmu*             pGmmu,
                            memory::PhysicalMemory* pPhysicalMemory,
                            ce::CopyEngine*         pCopyEngine,
-                           compute::ComputeEngine* pComputeEngine)
+                           compute::ComputeEngine* pComputeEngine,
+                           pthread_cond_t*         pWorkerCond)
     : m_pGmmu(pGmmu)
     , m_pPhysicalMemory(pPhysicalMemory)
     , m_pCopyEngine(pCopyEngine)
     , m_pComputeEngine(pComputeEngine)
+    , m_pWorkerCond(pWorkerCond)
     , m_channels()
     , m_tsgs()
     , m_mmuTranslationFault(false)
@@ -71,7 +74,8 @@ GAMresult CmdProcessor::create(CmdProcessor**          ppCmdProcessor,
                                gmmu::Gmmu*             pGmmu,
                                memory::PhysicalMemory* pPhysicalMemory,
                                ce::CopyEngine*         pCopyEngine,
-                               compute::ComputeEngine* pComputeEngine)
+                               compute::ComputeEngine* pComputeEngine,
+                               pthread_cond_t*         pWorkerCond)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -83,7 +87,8 @@ GAMresult CmdProcessor::create(CmdProcessor**          ppCmdProcessor,
         return result;
     }
 
-    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine);
+    CmdProcessor* pCmdProcessor =
+        new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine, pWorkerCond);
     if (pCmdProcessor == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -276,6 +281,7 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
         else
         {
             m_channels[channelId].unbind();
+            m_pComputeEngine->dropQueuedGridsForChannel(channelId);
         }
     }
 
@@ -338,7 +344,26 @@ GAMresult CmdProcessor::serviceFetchUnits()
         }
     }
 
+    if ((result == GAM_SUCCESS) && (m_pWorkerCond != nullptr) && hasChannelStoppedOnAcquire())
+    {
+        pthread_cond_signal(m_pWorkerCond);
+    }
+
     return result;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::hasChannelStoppedOnAcquire() const
+{
+    for (std::uint32_t channelId = 0; channelId < kMaxChannelCount; ++channelId)
+    {
+        if (m_channels[channelId].getSemaphoreAcquireWaitState().active)
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // =====================================================================================================================
@@ -1760,6 +1785,8 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
 
             result = m_pComputeEngine->executeMethod(channel.getInstanceBlockAperture(),
                                                      channel.getInstanceBlockPhysAddr(),
+                                                     channelId,
+                                                     channel.getBindGeneration(),
                                                      &methodState,
                                                      methodByteAddr,
                                                      data,

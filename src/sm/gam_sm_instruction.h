@@ -5,7 +5,7 @@
 
 /**
  * @file gam_sm_instruction.h
- * @brief Minimal instruction-word constants and helpers for the SM executor.
+ * @brief Minimal instruction-word constants and helpers for the Streaming Multiprocessor (SM) executor.
  *
  * Instruction words are 16 bytes. Opcodes and field positions come from assembled
  * instruction dumps used as model evidence. This header does not invent bit patterns.

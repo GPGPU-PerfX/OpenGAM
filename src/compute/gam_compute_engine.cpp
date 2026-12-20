@@ -281,10 +281,15 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
 }
 
 // =====================================================================================================================
-ComputeEngine::ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, sm::Sm* pLaunchSm)
+ComputeEngine::ComputeEngine(gmmu::Gmmu*             pGmmu,
+                             memory::PhysicalMemory* pPhysicalMemory,
+                             sm::Sm*                 pLaunchSm,
+                             pthread_cond_t*         pWorkerCond)
     : m_pGmmu(pGmmu)
     , m_pPhysicalMemory(pPhysicalMemory)
     , m_pLaunchSm(pLaunchSm)
+    , m_pWorkerCond(pWorkerCond)
+    , m_resetGeneration(0)
 {
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pPhysicalMemory != nullptr);
@@ -295,7 +300,8 @@ ComputeEngine::ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysica
 GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
                                 gmmu::Gmmu*             pGmmu,
                                 memory::PhysicalMemory* pPhysicalMemory,
-                                sm::Sm*                 pLaunchSm)
+                                sm::Sm*                 pLaunchSm,
+                                pthread_cond_t*         pWorkerCond)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -306,7 +312,7 @@ GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
         return result;
     }
 
-    ComputeEngine* pComputeEngine = new (std::nothrow) ComputeEngine(pGmmu, pPhysicalMemory, pLaunchSm);
+    ComputeEngine* pComputeEngine = new (std::nothrow) ComputeEngine(pGmmu, pPhysicalMemory, pLaunchSm, pWorkerCond);
     if (pComputeEngine == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -322,7 +328,100 @@ GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
 ComputeEngine::~ComputeEngine() = default;
 
 // =====================================================================================================================
-void ComputeEngine::reset() {}
+void ComputeEngine::reset()
+{
+    dropAllQueuedGrids();
+    ++m_resetGeneration;
+}
+
+// =====================================================================================================================
+bool ComputeEngine::isQueueEmpty() const
+{
+    return m_queue.empty();
+}
+
+// =====================================================================================================================
+std::uint64_t ComputeEngine::getResetGeneration() const
+{
+    return m_resetGeneration;
+}
+
+// =====================================================================================================================
+void ComputeEngine::dropQueuedGridsForChannel(std::uint32_t channelId)
+{
+    for (auto it = m_queue.begin(); it != m_queue.end();)
+    {
+        if (it->channelId == channelId)
+        {
+            it = m_queue.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
+
+// =====================================================================================================================
+void ComputeEngine::dropAllQueuedGrids()
+{
+    m_queue.clear();
+}
+
+// =====================================================================================================================
+bool ComputeEngine::tryPopFrontQueuedGrid(QueuedGrid* pGrid)
+{
+    GAM_ASSERT(pGrid != nullptr);
+
+    if (m_queue.empty())
+    {
+        return false;
+    }
+
+    *pGrid = m_queue.front();
+    m_queue.pop_front();
+    return true;
+}
+
+// =====================================================================================================================
+void ComputeEngine::executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResult* pResult)
+{
+    GAMresult result              = GAM_SUCCESS;
+    bool      mmuTranslationFault = false;
+
+    GAM_ASSERT(pGrid != nullptr);
+    GAM_ASSERT(pResult != nullptr);
+    GAM_ASSERT(m_pLaunchSm != nullptr);
+
+    pResult->channelId           = pGrid->channelId;
+    pResult->succeeded           = false;
+    pResult->mmuTranslationFault = false;
+    pResult->result              = GAM_SUCCESS;
+
+    if (!pGrid->isGridNull)
+    {
+        result = m_pLaunchSm->executeCtaLaunch(pGrid->descriptor, m_pGmmu, m_pPhysicalMemory, &mmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            pResult->result              = result;
+            pResult->mmuTranslationFault = mmuTranslationFault;
+            GAM_LOG_ERROR("failed to execute queued grid, result=%d", result);
+            return;
+        }
+    }
+
+    result = releaseCompletionSemaphores(
+        pGrid->instanceBlockAperture, pGrid->instanceBlockPhysAddr, pGrid->decoded, &mmuTranslationFault);
+    if (result != GAM_SUCCESS)
+    {
+        pResult->result              = result;
+        pResult->mmuTranslationFault = mmuTranslationFault;
+        GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
+        return;
+    }
+
+    pResult->succeeded = true;
+}
 
 // =====================================================================================================================
 GAMresult ComputeEngine::translate(memory::Aperture  instBlockAperture,
@@ -553,8 +652,9 @@ void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
 // =====================================================================================================================
 GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockAperture,
                                             std::uint64_t             instBlockPhysAddr,
-                                            ComputeEngineMethodState* pMethodState,
-                                            bool*                     pMmuTranslationFault)
+                                            std::uint32_t             channelId,
+                                            std::uint64_t             bindGeneration,
+                                            ComputeEngineMethodState* pMethodState)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -562,32 +662,36 @@ GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockA
     GAM_ASSERT(pMethodState->lastDecodedQmdValid);
     GAM_ASSERT(m_pLaunchSm != nullptr);
 
+    QueuedGrid grid = {};
+
+    grid.channelId             = channelId;
+    grid.bindGeneration        = bindGeneration;
+    grid.resetGeneration       = m_resetGeneration;
+    grid.instanceBlockAperture = instBlockAperture;
+    grid.instanceBlockPhysAddr = instBlockPhysAddr;
+    grid.decoded               = pMethodState->lastDecodedQmd;
+
     if (pMethodState->lastDecodedQmd.qmdType == GAM_QMD_TYPE_GRID_CTA)
     {
-        CtaLaunchDescriptor descriptor = {};
-
-        buildCtaLaunchDescriptor(pMethodState->lastDecodedQmd, instBlockAperture, instBlockPhysAddr, &descriptor);
-
-        result = m_pLaunchSm->executeCtaLaunch(descriptor, m_pGmmu, m_pPhysicalMemory, pMmuTranslationFault);
-        if (result != GAM_SUCCESS)
-        {
-            GAM_LOG_ERROR("failed to launch validated qmd, result=%d", result);
-            return result;
-        }
+        grid.isGridNull = false;
+        buildCtaLaunchDescriptor(pMethodState->lastDecodedQmd, instBlockAperture, instBlockPhysAddr, &grid.descriptor);
     }
-    else if (pMethodState->lastDecodedQmd.qmdType != GAM_QMD_TYPE_GRID_NULL)
+    else if (pMethodState->lastDecodedQmd.qmdType == GAM_QMD_TYPE_GRID_NULL)
+    {
+        grid.isGridNull = true;
+    }
+    else
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to launch validated qmd, result=%d", result);
+        GAM_LOG_ERROR("failed to queue validated qmd, result=%d", result);
         return result;
     }
 
-    result = releaseCompletionSemaphores(
-        instBlockAperture, instBlockPhysAddr, pMethodState->lastDecodedQmd, pMmuTranslationFault);
-    if (result != GAM_SUCCESS)
+    // Allocation failure aborts under -fno-exceptions, matching other standard-container uses in this tree.
+    m_queue.push_back(grid);
+    if (m_pWorkerCond != nullptr)
     {
-        GAM_LOG_ERROR("failed to release completion semaphores after validated qmd, result=%d", result);
-        return result;
+        pthread_cond_signal(m_pWorkerCond);
     }
 
     return result;
@@ -641,6 +745,8 @@ GAMresult ComputeEngine::releaseCompletionSemaphores(memory::Aperture  instBlock
 // =====================================================================================================================
 GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockAperture,
                                        std::uint64_t             instBlockPhysAddr,
+                                       std::uint32_t             channelId,
+                                       std::uint64_t             bindGeneration,
                                        ComputeEngineMethodState* pMethodState,
                                        std::uint32_t             methodByteAddr,
                                        std::uint32_t             data,
@@ -697,7 +803,7 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
             return result;
         }
 
-        result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, pMethodState, pMmuTranslationFault);
+        result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, bindGeneration, pMethodState);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
@@ -732,7 +838,7 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
                 return result;
             }
 
-            result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, pMethodState, pMmuTranslationFault);
+            result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, bindGeneration, pMethodState);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);

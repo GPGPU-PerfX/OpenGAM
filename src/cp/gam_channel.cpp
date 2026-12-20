@@ -24,6 +24,7 @@ Channel::Channel()
     , m_runqueueSelector(0)
     , m_pending(false)
     , m_faulted(false)
+    , m_bindGeneration(0)
     , m_pbState()
     , m_acquireWait()
     , m_copyEngineMethodState()
@@ -98,6 +99,12 @@ bool Channel::isFaulted() const
 }
 
 // =====================================================================================================================
+std::uint64_t Channel::getBindGeneration() const
+{
+    return m_bindGeneration;
+}
+
+// =====================================================================================================================
 const PushbufferDecodeState& Channel::getPushbufferDecodeState() const
 {
     return m_pbState;
@@ -130,6 +137,11 @@ void Channel::bind(memory::Aperture instBlockAperture,
 // =====================================================================================================================
 void Channel::unbind()
 {
+    if (m_bound)
+    {
+        ++m_bindGeneration;
+    }
+
     m_bound             = false;
     m_instBlockAperture = memory::Aperture::DeviceMemory;
     m_instBlockPhysAddr = 0;
