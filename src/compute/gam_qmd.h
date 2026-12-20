@@ -33,6 +33,9 @@
 /** Number of constant-buffer slots in one QMD. */
 #define GAM_QMD_CONSTANT_BUFFER_COUNT 8U
 
+/** Number of completion-release semaphore slots in one QMD. */
+#define GAM_QMD_RELEASE_COUNT 3U
+
 /** DWORD 0: dependence counter. */
 #define GAM_QMD_DWORD_0_DEPENDENCE_COUNTER 15 : 0
 
@@ -60,6 +63,39 @@
 /** QMD type: GPU and GPC CGA grid. */
 #define GAM_QMD_TYPE_GRID_GPU_GPC_CGA 5U
 
+/** Bits within one 16-bit release-info field: enable. */
+#define GAM_QMD_RELEASE_INFO_ENABLE 0 : 0
+
+/** Bits within one 16-bit release-info field: structure size. */
+#define GAM_QMD_RELEASE_INFO_STRUCTURE_SIZE 2 : 1
+
+/** Bits within one 16-bit release-info field: membar type. */
+#define GAM_QMD_RELEASE_INFO_MEMBAR_TYPE 3 : 3
+
+/** Bits within one 16-bit release-info field: reduction enable. */
+#define GAM_QMD_RELEASE_INFO_REDUCTION_ENABLE 4 : 4
+
+/** Bits within one 16-bit release-info field: reduction operation. */
+#define GAM_QMD_RELEASE_INFO_REDUCTION_OP 7 : 5
+
+/** Bits within one 16-bit release-info field: reduction format. */
+#define GAM_QMD_RELEASE_INFO_REDUCTION_FORMAT 9 : 8
+
+/** Bits within one 16-bit release-info field: trap type. */
+#define GAM_QMD_RELEASE_INFO_TRAP_TYPE 11 : 10
+
+/** Bits within one 16-bit release-info field: 64-bit payload. */
+#define GAM_QMD_RELEASE_INFO_PAYLOAD64B 12 : 12
+
+/** Release structure size: four words. */
+#define GAM_QMD_RELEASE_STRUCTURE_SIZE_FOUR_WORDS 0U
+
+/** Release structure size: one word. */
+#define GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD 1U
+
+/** Release structure size: two words. */
+#define GAM_QMD_RELEASE_STRUCTURE_SIZE_TWO_WORDS 2U
+
 /** DWORD 11: self-copy-on-completion bit. */
 #define GAM_QMD_DWORD_11_SELF_COPY_ON_COMPLETION 26 : 26
 
@@ -77,6 +113,15 @@
 
 /** DWORD 18: shared-memory size. */
 #define GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE 25 : 8
+
+/** First dword index of release-semaphore 0 address lower. */
+#define GAM_QMD_RELEASE_SEMAPHORE_BASE_DWORD 20U
+
+/** Dword stride of one release-semaphore address and payload block. */
+#define GAM_QMD_RELEASE_SEMAPHORE_DWORD_STRIDE 4U
+
+/** Release-semaphore address bits 56:32. */
+#define GAM_QMD_RELEASE_SEMAPHORE_ADDR_UPPER 24 : 0
 
 /** DWORD 32: grid width. */
 #define GAM_QMD_DWORD_32_GRID_WIDTH 31 : 0
@@ -136,6 +181,31 @@ struct DecodedConstantBuffer
 
     // Constant-buffer size in bytes after restoring the four-bit shift.
     std::uint32_t size;
+};
+
+/** One decoded completion-release semaphore slot from a QMD. */
+struct DecodedReleaseSemaphore
+{
+    // True when this release slot is enabled.
+    bool enabled;
+
+    // Semaphore structure size encoding from the release-info field.
+    std::uint32_t structureSize;
+
+    // True when this release uses a reduction operation.
+    bool reductionEnable;
+
+    // True when the payload is 64 bits.
+    bool payload64b;
+
+    // Semaphore virtual address, stored unshifted.
+    std::uint64_t address;
+
+    // Payload bits 31:0.
+    std::uint32_t payloadLower;
+
+    // Payload bits 63:32.
+    std::uint32_t payloadUpper;
 };
 
 /** Selected fields decoded from one 384-byte QMD v4.0. */
@@ -200,6 +270,9 @@ struct DecodedQmd
 
     // Constant-buffer slots 0 through 7.
     DecodedConstantBuffer constantBuffers[GAM_QMD_CONSTANT_BUFFER_COUNT];
+
+    // Completion-release semaphore slots 0 through 2.
+    DecodedReleaseSemaphore releases[GAM_QMD_RELEASE_COUNT];
 };
 
 } // namespace compute

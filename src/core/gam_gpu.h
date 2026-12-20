@@ -136,8 +136,8 @@ public:
     // Return the mutable copy engine owned by this GPU, or null if none has been created.
     ce::CopyEngine* getCopyEngine();
 
-    // Create the compute engine bound to this GPU's GMMU and physical memory. On failure, leave this GPU with no
-    // compute engine.
+    // Create the compute engine bound to this GPU's GMMU, physical memory, and GPC 0 / TPC 0 / SM 0. On failure, leave
+    // this GPU with no compute engine.
     GAMresult createComputeEngine();
 
     // Return the compute engine owned by this GPU, or null if none has been created.

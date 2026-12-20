@@ -8,18 +8,51 @@
  * @brief Internal representation of one Streaming Multiprocessor.
  *
  * A `gam::sm::Sm` is owned by a `gam::tpc::Tpc`. It stores a stable index within that TPC and does not expose a public
- * handle. It does not decode or execute work.
- *
- * @todo Model SM execution state when that capability is part of the SM representation.
+ * handle. It can receive a Cooperative Thread Array (CTA) launch descriptor, fetch instruction words, and execute a
+ * minimal subset until each thread reaches EXIT.
  */
 
 #ifndef OPENGAM_SM_GAM_SM_H
 #define OPENGAM_SM_GAM_SM_H
 
+#include "gam_aperture.h"
+#include "gam_gmmu.h"
+#include "gam_physical_memory.h"
+#include "gam_sm_instruction.h"
+
+#include <opengam.h>
+
+#include <cstdint>
+
 namespace gam
 {
+
+namespace compute
+{
+struct CtaLaunchDescriptor;
+} // namespace compute
+
 namespace sm
 {
+
+/** Result of the most recent CTA grid launch attempted on this SM. */
+struct CtaLaunchResult
+{
+    // True when a launch was attempted on this SM.
+    bool launched;
+
+    // True when every scheduled thread reached EXIT or the grid had no threads.
+    bool completed;
+
+    // Number of CTAs that finished successfully.
+    std::uint32_t completedCtaCount;
+
+    // Number of threads that finished successfully.
+    std::uint32_t completedThreadCount;
+
+    // General-purpose registers of the last thread that finished successfully.
+    std::uint32_t lastThreadRegisters[kGeneralPurposeRegisterCount];
+};
 
 class Sm
 {
@@ -30,12 +63,65 @@ public:
     // Return the stable index assigned when the SM was created.
     int index() const;
 
-    // Reset per-SM state. The object and index remain valid.
+    // Reset per-SM state, including the last launch result. The object and index remain valid.
     void reset();
 
+    // Execute one GRID_CTA launch described by descriptor. Virtual translations use the page directory in the instance
+    // block carried by the descriptor. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a
+    // page-directory walk fails with an MMU mapping or permission error. Instruction-fetch translations do not write a
+    // fault-buffer entry.
+    GAMresult executeCtaLaunch(const compute::CtaLaunchDescriptor& descriptor,
+                               gmmu::Gmmu*                         pGmmu,
+                               memory::PhysicalMemory*             pPhysicalMemory,
+                               bool*                               pMmuTranslationFault = nullptr);
+
+    // Return the result of the most recent launch attempted on this SM.
+    const CtaLaunchResult& lastLaunchResult() const;
+
 private:
+    // Translate virtAddr for accessType through the page directory in the named instance block. When
+    // pMmuTranslationFault is not null, set *pMmuTranslationFault on an MMU mapping or permission failure from the
+    // walk. No fault-buffer entry is written.
+    GAMresult translate(gmmu::Gmmu*             pGmmu,
+                        memory::PhysicalMemory* pPhysicalMemory,
+                        memory::Aperture        instBlockAperture,
+                        std::uint64_t           instBlockPhysAddr,
+                        std::uint64_t           virtAddr,
+                        gmmu::AccessType        accessType,
+                        std::uint64_t*          pPhysAddr,
+                        memory::Aperture*       pLeafAperture,
+                        bool*                   pMmuTranslationFault) const;
+
+    // Read size bytes at virtAddr through the instance-block page directory into pDst.
+    GAMresult readVirtual(gmmu::Gmmu*             pGmmu,
+                          memory::PhysicalMemory* pPhysicalMemory,
+                          memory::Aperture        instBlockAperture,
+                          std::uint64_t           instBlockPhysAddr,
+                          std::uint64_t           virtAddr,
+                          void*                   pDst,
+                          std::uint64_t           size,
+                          bool*                   pMmuTranslationFault) const;
+
+    // Read one general-purpose register. The zero register always returns 0.
+    static std::uint32_t readRegister(const std::uint32_t* pRegisters, std::uint32_t index);
+
+    // Write one general-purpose register. Writes to the zero register are discarded.
+    static void writeRegister(std::uint32_t* pRegisters, std::uint32_t index, std::uint32_t value);
+
+    // Execute one thread starting at programAddress until EXIT, an error, or the step limit.
+    GAMresult executeThread(gmmu::Gmmu*             pGmmu,
+                            memory::PhysicalMemory* pPhysicalMemory,
+                            memory::Aperture        instBlockAperture,
+                            std::uint64_t           instBlockPhysAddr,
+                            std::uint64_t           programAddress,
+                            std::uint32_t*          pRegisters,
+                            bool*                   pMmuTranslationFault) const;
+
     // Stable index within the parent TPC, assigned for the lifetime of this SM.
     int m_index;
+
+    // Result of the most recent launch attempted on this SM.
+    CtaLaunchResult m_lastLaunchResult;
 };
 
 } // namespace sm
