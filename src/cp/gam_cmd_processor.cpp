@@ -1021,6 +1021,36 @@ GAMresult CmdProcessor::readChannelWord(std::uint32_t channelId, std::uint64_t v
 }
 
 // =====================================================================================================================
+GAMresult CmdProcessor::readChannelBytes(std::uint32_t channelId,
+                                         std::uint64_t virtAddr,
+                                         void*         pDst,
+                                         std::size_t   size) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pDst != nullptr);
+    GAM_ASSERT(size > 0U);
+
+    std::uint64_t    physAddr     = 0;
+    memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+    result                        = translate(channelId, virtAddr, gmmu::AccessType::Read, &physAddr, &leafAperture);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read channel bytes, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(leafAperture, physAddr, pDst, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read channel bytes, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
 GAMresult CmdProcessor::writeChannelBytes(std::uint32_t channelId,
                                           std::uint64_t virtAddr,
                                           const void*   pSrc,
@@ -1903,20 +1933,33 @@ bool CmdProcessor::semaphoreAcquireSatisfied(std::uint32_t operation,
                                              std::uint64_t memoryValue,
                                              std::uint64_t payload) const
 {
-    GAM_ASSERT(payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
-
-    const std::uint32_t memoryValue32 = static_cast<std::uint32_t>(memoryValue);
-    const std::uint32_t payload32     = static_cast<std::uint32_t>(payload);
-    if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
+    bool satisfied = false;
+    if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
     {
-        return memoryValue32 == payload32;
+        const std::uint32_t memoryValue32 = static_cast<std::uint32_t>(memoryValue);
+        const std::uint32_t payload32     = static_cast<std::uint32_t>(payload);
+        if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
+        {
+            satisfied = memoryValue32 == payload32;
+        }
+        else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ)
+        {
+            satisfied = static_cast<std::int32_t>(memoryValue32 - payload32) >= 0;
+        }
     }
-    else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ)
+    else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
     {
-        return static_cast<std::int32_t>(memoryValue32 - payload32) >= 0;
+        if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
+        {
+            satisfied = memoryValue == payload;
+        }
+        else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ)
+        {
+            satisfied = static_cast<std::int64_t>(memoryValue - payload) >= 0;
+        }
     }
 
-    return false;
+    return satisfied;
 }
 
 // =====================================================================================================================
@@ -1993,31 +2036,44 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
     else if ((operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE) ||
              (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ))
     {
-        // Acquires accept only the 32-bit payload size listed for this Host class.
-        if (payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
+        // Acquires accept a 32-bit or 64-bit payload size.
+        if ((payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT) &&
+            (payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT))
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        if ((pState->semaphoreVirtAddr & 0x3ULL) != 0U)
+        const bool payload64 = payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT;
+        // A 32-bit acquire needs a 4-byte aligned semaphore address; a 64-bit acquire needs an 8-byte aligned one.
+        const std::uint64_t alignmentMask = payload64 ? 0x7ULL : 0x3ULL;
+        if ((pState->semaphoreVirtAddr & alignmentMask) != 0U)
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        std::uint32_t memoryValue32 = 0;
-        result                      = readChannelWord(channelId, pState->semaphoreVirtAddr, &memoryValue32);
+        std::uint64_t memoryValue = 0;
+        if (payload64)
+        {
+            result = readChannelBytes(channelId, pState->semaphoreVirtAddr, &memoryValue, sizeof(memoryValue));
+        }
+        else
+        {
+            std::uint32_t memoryValue32 = 0;
+            result                      = readChannelWord(channelId, pState->semaphoreVirtAddr, &memoryValue32);
+            memoryValue                 = static_cast<std::uint64_t>(memoryValue32);
+        }
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        const std::uint64_t memoryValue = static_cast<std::uint64_t>(memoryValue32);
-        const std::uint64_t payload     = pState->semaphorePayload & 0xFFFFFFFFULL;
+        // A 32-bit acquire compares the low payload word; a 64-bit acquire compares both payload words.
+        const std::uint64_t payload = payload64 ? pState->semaphorePayload : (pState->semaphorePayload & 0xFFFFFFFFULL);
         if (!semaphoreAcquireSatisfied(operation, payloadSize, memoryValue, payload))
         {
             SemaphoreAcquireWaitState wait = {};

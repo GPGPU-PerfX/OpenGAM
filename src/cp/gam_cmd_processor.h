@@ -287,6 +287,9 @@ private:
     // Read four bytes at the channel virtual address virtAddr into *pValue.
     GAMresult readChannelWord(std::uint32_t channelId, std::uint64_t virtAddr, std::uint32_t* pValue) const;
 
+    // Read size bytes at the channel virtual address virtAddr into pDst.
+    GAMresult readChannelBytes(std::uint32_t channelId, std::uint64_t virtAddr, void* pDst, std::size_t size) const;
+
     // Write size bytes from pSrc to the channel virtual address virtAddr.
     GAMresult writeChannelBytes(std::uint32_t channelId, std::uint64_t virtAddr, const void* pSrc, std::size_t size);
 

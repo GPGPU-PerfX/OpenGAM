@@ -116,7 +116,7 @@ struct QueuedGridExecutionResult
     std::uint32_t channelId;
 
     // True when the grid completed and its completion semaphores were released.
-    bool succeeded;
+    bool completed;
 
     // True when a page-directory walk failed with an MMU mapping or permission error.
     bool mmuTranslationFault;

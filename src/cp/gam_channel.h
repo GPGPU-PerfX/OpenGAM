@@ -88,7 +88,7 @@ struct SemaphoreAcquireWaitState
     // Expected payload used by the waiting acquire comparison.
     std::uint64_t payload;
 
-    // Payload size encoding from SEMA_EXECUTE (32-bit acquires only in this model).
+    // Payload size encoding from SEMA_EXECUTE: 32-bit or 64-bit.
     std::uint32_t payloadSize;
 };
 

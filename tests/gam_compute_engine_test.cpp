@@ -1313,6 +1313,85 @@ TEST_F(GamComputeEngineTest, ScheduleThenAcquireCompletesWithoutSecondDoorbell)
     EXPECT_FALSE(getChannel(1)->isFaulted());
 }
 
+TEST_F(GamComputeEngineTest, ScheduleWithSixtyFourBitReleaseThenAcquire64CompletesWithoutSecondDoorbell)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(qmd,
+                      0U,
+                      true,
+                      GAM_QMD_RELEASE_STRUCTURE_SIZE_FOUR_WORDS,
+                      true,
+                      false,
+                      kSemaphoreVirtBase,
+                      0x44444444U,
+                      0x55555555U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+
+    std::vector<std::uint32_t> pb = makeSchedulePb(0, kQmdVirtBase, true, true);
+    pb.push_back(makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5, 0));
+    pb.push_back(static_cast<std::uint32_t>(kSemaphoreVirtBase));
+    pb.push_back(0U);
+    pb.push_back(0x44444444U);
+    pb.push_back(0x55555555U);
+    pb.push_back(GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, 0U, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE) |
+                 GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, 0U, GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT));
+
+    // A Host release after the acquire runs only once the acquire is satisfied. Its payload marks completion.
+    appendHostRelease(pb, kSemaphoreVirtBase + 64U, 0x44444444U);
+
+    writePushbuffer(pb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pb.size()));
+    setUserdPut(1);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
+
+    ASSERT_TRUE(waitForSemaphoreDword(64, 0x44444444U));
+    EXPECT_EQ(readSemaphoreDword(0), 0x44444444U);
+    EXPECT_EQ(readSemaphoreDword(4), 0x55555555U);
+    EXPECT_FALSE(getChannel(1)->getSemaphoreAcquireWaitState().active);
+    EXPECT_FALSE(getChannel(1)->isPending());
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+}
+
+TEST_F(GamComputeEngineTest, HostMemoryWriteOfHighDwordCompletesAcquire64WithoutDoorbell)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+    // The low dword already matches; the high dword does not, so the 64-bit acquire must wait.
+    const std::uint64_t initial = 0x0000000200000001ULL;
+    ASSERT_EQ(writePhys(m_semaphorePage, &initial, sizeof(initial)), GAM_SUCCESS);
+
+    std::vector<std::uint32_t> acquirePb = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5, 0),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        0U,
+        0x00000001U,
+        0x00000003U,
+        GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, 0U, GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE) |
+            GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, 0U, GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT),
+        makeNonIncrHeader(GAM_HOST_METHOD_NOP, 1, 0),
+        0U,
+    };
+    // A Host release after the acquire runs only once the acquire is satisfied. Its payload marks completion.
+    appendHostRelease(acquirePb, kSemaphoreVirtBase + 64U, 0x44444444U);
+    writePushbuffer(acquirePb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(acquirePb.size()));
+    setUserdPut(1);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
+
+    // Only the high dword is written. The worker retries the 64-bit acquire without another doorbell.
+    const std::uint32_t high = 0x00000003U;
+    ASSERT_EQ(writePhys(m_semaphorePage + 4U, &high, sizeof(high)), GAM_SUCCESS);
+
+    ASSERT_TRUE(waitForSemaphoreDword(64, 0x44444444U));
+    EXPECT_FALSE(getChannel(1)->getSemaphoreAcquireWaitState().active);
+    EXPECT_FALSE(getChannel(1)->isPending());
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+}
+
 TEST_F(GamComputeEngineTest, QueuedGridsRunInEnqueueOrder)
 {
     setupChannel(1);

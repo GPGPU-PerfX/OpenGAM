@@ -396,7 +396,7 @@ void ComputeEngine::executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResu
     GAM_ASSERT(m_pLaunchSm != nullptr);
 
     pResult->channelId           = pGrid->channelId;
-    pResult->succeeded           = false;
+    pResult->completed           = false;
     pResult->mmuTranslationFault = false;
     pResult->result              = GAM_SUCCESS;
 
@@ -422,7 +422,7 @@ void ComputeEngine::executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResu
         return;
     }
 
-    pResult->succeeded = true;
+    pResult->completed = true;
 }
 
 // =====================================================================================================================

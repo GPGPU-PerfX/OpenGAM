@@ -1132,7 +1132,7 @@ void Gpu::computeWorkerLoop()
                     compute::QueuedGridExecutionResult executionResult = {};
                     m_pComputeEngine->executeQueuedGrid(&grid, &executionResult);
 
-                    if (executionResult.succeeded)
+                    if (executionResult.completed)
                     {
                         serviceFetchUnitsFromWorkerLocked();
                         servicedAfterWork = true;
