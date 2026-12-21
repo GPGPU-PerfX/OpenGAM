@@ -88,7 +88,7 @@ struct SemaphoreAcquireWaitState
     // Expected payload used by the waiting acquire comparison.
     std::uint64_t payload;
 
-    // Payload size encoding from SEMA_EXECUTE (32-bit acquires only in this model).
+    // Payload size encoding from SEMA_EXECUTE: 32-bit or 64-bit.
     std::uint32_t payloadSize;
 };
 
@@ -130,6 +130,9 @@ public:
 
     // Return true when a GPFIFO or push-buffer fault has frozen this channel.
     bool isFaulted() const;
+
+    // Return the unbind generation. It increases when a bound channel is unbound.
+    std::uint64_t getUnbindGeneration() const;
 
     // Return the open push-buffer decode state.
     const PushbufferDecodeState& getPushbufferDecodeState() const;
@@ -230,6 +233,9 @@ private:
 
     // True when a GPFIFO or push-buffer fault has frozen this channel.
     bool m_faulted;
+
+    // Unbind generation. Increases when a bound channel becomes unbound.
+    std::uint64_t m_unbindGeneration;
 
     // Open push-buffer method sequence, if any.
     PushbufferDecodeState m_pbState;

@@ -10,8 +10,9 @@
  * A `gam::compute::ComputeEngine` is owned by a `gam::core::Gpu`. The command processor routes engine methods on
  * subchannels bound to the compute class to it. Method shadow state lives in each channel; the compute engine reads and
  * updates that state, reads a 384-byte Queue Meta Data (QMD) through the GMMU, validates selected fields, and for
- * GRID_CTA hands a Cooperative Thread Array (CTA) launch descriptor to one SM. After the grid completes, it releases
- * enabled completion semaphores through the channel page directory. It does not expose a public handle.
+ * GRID_CTA queues a Cooperative Thread Array (CTA) launch for one Streaming Multiprocessor (SM). After a queued grid
+ * completes, it releases enabled completion semaphores through the channel page directory. It does not expose a public
+ * handle.
  */
 
 #ifndef OPENGAM_COMPUTE_GAM_COMPUTE_ENGINE_H
@@ -26,6 +27,8 @@
 #include <opengam.h>
 
 #include <cstdint>
+#include <deque>
+#include <pthread.h>
 
 namespace gam
 {
@@ -78,17 +81,64 @@ struct ComputeEngineMethodState
     bool lastDecodedQmdValid;
 };
 
+/** One grid waiting for the GPU worker thread to execute it. */
+struct QueuedGrid
+{
+    // Channel that scheduled this grid.
+    std::uint32_t channelId;
+
+    // Channel unbind generation sampled when this grid was enqueued.
+    std::uint64_t unbindGeneration;
+
+    // Compute-engine reset generation sampled when this grid was enqueued.
+    std::uint64_t resetGeneration;
+
+    // Instance-block aperture from the scheduling channel.
+    memory::Aperture instanceBlockAperture;
+
+    // Instance-block physical address from the scheduling channel.
+    std::uint64_t instanceBlockPhysAddr;
+
+    // True when the validated QMD is GRID_NULL and must not run on an SM.
+    bool isGridNull;
+
+    // CTA launch descriptor. Meaningful when isGridNull is false.
+    CtaLaunchDescriptor descriptor;
+
+    // Decoded QMD used for completion-semaphore release.
+    DecodedQmd decoded;
+};
+
+/** Result of executing one queued grid on the GPU worker thread. */
+struct QueuedGridExecutionResult
+{
+    // Channel that owned the grid.
+    std::uint32_t channelId;
+
+    // True when the grid completed and its completion semaphores were released.
+    bool completed;
+
+    // True when a page-directory walk failed with an MMU mapping or permission error.
+    bool mmuTranslationFault;
+
+    // Status returned by SM execution or semaphore release on failure.
+    GAMresult result;
+};
+
 class ComputeEngine
 {
 public:
-    // Create a compute engine bound to pGmmu, pPhysicalMemory, and the non-owning launch SM pLaunchSm, and write the
-    // object to *ppComputeEngine.
+    // Create a compute engine bound to pGmmu, pPhysicalMemory, the non-owning launch Streaming Multiprocessor (SM)
+    // pLaunchSm, and the non-owning worker condition pWorkerCond used to wake the compute worker, and write the object
+    // to *ppComputeEngine.
     static GAMresult create(ComputeEngine**         ppComputeEngine,
                             gmmu::Gmmu*             pGmmu,
                             memory::PhysicalMemory* pPhysicalMemory,
-                            sm::Sm*                 pLaunchSm);
+                            sm::Sm*                 pLaunchSm,
+                            pthread_cond_t*         pWorkerCond);
 
-    // Destroy this compute engine. The GMMU, physical memory, and launch SM are not owned and are not destroyed.
+    // Destroy this compute engine. The GPU Memory Management Unit (GMMU), physical memory, and launch Streaming
+    // Multiprocessor (SM) are not owned and are not destroyed.
     ~ComputeEngine();
 
     // Not copyable.
@@ -98,22 +148,47 @@ public:
     ComputeEngine& operator=(const ComputeEngine&) = delete;
 
     // Execute one compute-engine method at byte address methodByteAddr with data, updating *pMethodState. Virtual
-    // translations use the page directory in the instance block at instBlockPhysAddr in instBlockAperture. When
-    // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with an MMU mapping
-    // or permission error. Compute-engine translations do not write a fault-buffer entry.
+    // translations use the page directory in the instance block at instBlockPhysAddr in instBlockAperture. channelId
+    // identifies the scheduling channel for queued grids. When pMmuTranslationFault is not null, set
+    // *pMmuTranslationFault when a page-directory walk fails with an MMU mapping or permission error. Compute-engine
+    // translations do not write a fault-buffer entry.
     GAMresult executeMethod(memory::Aperture          instBlockAperture,
                             std::uint64_t             instBlockPhysAddr,
+                            std::uint32_t             channelId,
+                            std::uint64_t             unbindGeneration,
                             ComputeEngineMethodState* pMethodState,
                             std::uint32_t             methodByteAddr,
                             std::uint32_t             data,
                             bool*                     pMmuTranslationFault = nullptr);
 
-    // Clear nothing beyond construction defaults; method state lives on each channel.
+    // Clear queued grids, advance the reset generation, and leave method state on each channel unchanged.
     void reset();
 
+    // Return true when the worker queue holds no grids.
+    bool isQueueEmpty() const;
+
+    // Return the current reset generation.
+    std::uint64_t getResetGeneration() const;
+
+    // Remove every queued grid that belongs to channelId. Does not write completion semaphores.
+    void dropQueuedGridsForChannel(std::uint32_t channelId);
+
+    // Remove every queued grid. Does not write completion semaphores.
+    void dropAllQueuedGrids();
+
+    // Pop the front queued grid into *pGrid when the queue is not empty. Return true when a grid was taken.
+    bool tryPopFrontQueuedGrid(QueuedGrid* pGrid);
+
+    // Execute one previously queued grid under the per-GPU lock. On success release completion semaphores. On failure
+    // leave *pResult filled for the caller to fault the channel.
+    void executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResult* pResult);
+
 private:
-    // Construct a compute engine bound to pGmmu, pPhysicalMemory, and pLaunchSm.
-    ComputeEngine(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory, sm::Sm* pLaunchSm);
+    // Construct a compute engine bound to pGmmu, pPhysicalMemory, pLaunchSm, and pWorkerCond.
+    ComputeEngine(gmmu::Gmmu*             pGmmu,
+                  memory::PhysicalMemory* pPhysicalMemory,
+                  sm::Sm*                 pLaunchSm,
+                  pthread_cond_t*         pWorkerCond);
 
     // Translate virtAddr for accessType through the page directory in the named instance block. When
     // pMmuTranslationFault is not null, set *pMmuTranslationFault on an MMU mapping or permission failure from the
@@ -148,12 +223,13 @@ private:
                                          std::uint64_t        instBlockPhysAddr,
                                          CtaLaunchDescriptor* pDescriptor);
 
-    // After a successful QMD validation, launch GRID_CTA on the bound SM. GRID_NULL does not launch. After the grid
-    // completes, release enabled completion semaphores.
+    // After a successful Queue Meta Data (QMD) validation, queue the grid for later execution. GRID_CTA runs on the
+    // bound Streaming Multiprocessor (SM) and GRID_NULL does not run on an SM when the queue is executed.
     GAMresult launchValidatedQmd(memory::Aperture          instBlockAperture,
                                  std::uint64_t             instBlockPhysAddr,
-                                 ComputeEngineMethodState* pMethodState,
-                                 bool*                     pMmuTranslationFault);
+                                 std::uint32_t             channelId,
+                                 std::uint64_t             unbindGeneration,
+                                 ComputeEngineMethodState* pMethodState);
 
     // Release each enabled completion-release semaphore slot in slot order after a successful grid completion.
     GAMresult releaseCompletionSemaphores(memory::Aperture  instBlockAperture,
@@ -174,8 +250,18 @@ private:
     // Physical memory used for the data path after translation.
     memory::PhysicalMemory* m_pPhysicalMemory;
 
-    // Non-owning SM that receives CTA launches from this compute engine.
+    // Non-owning Streaming Multiprocessor (SM) that receives Cooperative Thread Array (CTA) launches from this compute
+    // engine.
     sm::Sm* m_pLaunchSm;
+
+    // Non-owning condition variable used to wake the compute worker after a grid is queued.
+    pthread_cond_t* m_pWorkerCond;
+
+    // Grids waiting for the GPU worker thread, in enqueue order.
+    std::deque<QueuedGrid> m_queue;
+
+    // Reset generation. Queued grids carry the value sampled at enqueue time.
+    std::uint64_t m_resetGeneration;
 };
 
 } // namespace compute

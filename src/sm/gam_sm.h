@@ -7,9 +7,9 @@
  * @file gam_sm.h
  * @brief Internal representation of one Streaming Multiprocessor.
  *
- * A `gam::sm::Sm` is owned by a `gam::tpc::Tpc`. It stores a stable index within that TPC and does not expose a public
- * handle. It can receive a Cooperative Thread Array (CTA) launch descriptor, fetch instruction words, and execute a
- * minimal subset until each thread reaches EXIT.
+ * A `gam::sm::Sm` is owned by a `gam::tpc::Tpc`. It stores a stable index within that Texture Processing Cluster (TPC)
+ * and does not expose a public handle. It can receive a Cooperative Thread Array (CTA) launch descriptor, fetch
+ * instruction words, and execute a minimal subset until each thread reaches EXIT.
  */
 
 #ifndef OPENGAM_SM_GAM_SM_H
@@ -35,16 +35,17 @@ struct CtaLaunchDescriptor;
 namespace sm
 {
 
-/** Result of the most recent CTA grid launch attempted on this SM. */
+/** Result of the most recent Cooperative Thread Array (CTA) grid launch attempted on this Streaming Multiprocessor
+ * (SM). */
 struct CtaLaunchResult
 {
-    // True when a launch was attempted on this SM.
+    // True when a launch was attempted on this Streaming Multiprocessor (SM).
     bool launched;
 
     // True when every scheduled thread reached EXIT or the grid had no threads.
     bool completed;
 
-    // Number of CTAs that finished successfully.
+    // Number of Cooperative Thread Arrays (CTAs) that finished successfully.
     std::uint32_t completedCtaCount;
 
     // Number of threads that finished successfully.
@@ -57,31 +58,32 @@ struct CtaLaunchResult
 class Sm
 {
 public:
-    // Construct an SM with a stable index within its parent TPC.
+    // Construct a Streaming Multiprocessor (SM) with a stable index within its parent Texture Processing Cluster (TPC).
     explicit Sm(int index);
 
-    // Return the stable index assigned when the SM was created.
+    // Return the stable index assigned when the Streaming Multiprocessor (SM) was created.
     int index() const;
 
-    // Reset per-SM state, including the last launch result. The object and index remain valid.
+    // Reset the state of this Streaming Multiprocessor (SM), including the last launch result. The object and index
+    // remain valid.
     void reset();
 
     // Execute one GRID_CTA launch described by descriptor. Virtual translations use the page directory in the instance
     // block carried by the descriptor. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a
-    // page-directory walk fails with an MMU mapping or permission error. Instruction-fetch translations do not write a
-    // fault-buffer entry.
+    // page-directory walk fails with a Memory Management Unit (MMU) mapping or permission error. Instruction-fetch
+    // translations do not write a fault-buffer entry.
     GAMresult executeCtaLaunch(const compute::CtaLaunchDescriptor& descriptor,
                                gmmu::Gmmu*                         pGmmu,
                                memory::PhysicalMemory*             pPhysicalMemory,
                                bool*                               pMmuTranslationFault = nullptr);
 
-    // Return the result of the most recent launch attempted on this SM.
+    // Return the result of the most recent launch attempted on this Streaming Multiprocessor (SM).
     const CtaLaunchResult& lastLaunchResult() const;
 
 private:
     // Translate virtAddr for accessType through the page directory in the named instance block. When
-    // pMmuTranslationFault is not null, set *pMmuTranslationFault on an MMU mapping or permission failure from the
-    // walk. No fault-buffer entry is written.
+    // pMmuTranslationFault is not null, set *pMmuTranslationFault on a Memory Management Unit (MMU) mapping or
+    // permission failure from the walk. No fault-buffer entry is written.
     GAMresult translate(gmmu::Gmmu*             pGmmu,
                         memory::PhysicalMemory* pPhysicalMemory,
                         memory::Aperture        instBlockAperture,
@@ -117,10 +119,11 @@ private:
                             std::uint32_t*          pRegisters,
                             bool*                   pMmuTranslationFault) const;
 
-    // Stable index within the parent TPC, assigned for the lifetime of this SM.
+    // Stable index within the parent Texture Processing Cluster (TPC), assigned for the lifetime of this Streaming
+    // Multiprocessor (SM).
     int m_index;
 
-    // Result of the most recent launch attempted on this SM.
+    // Result of the most recent launch attempted on this Streaming Multiprocessor (SM).
     CtaLaunchResult m_lastLaunchResult;
 };
 

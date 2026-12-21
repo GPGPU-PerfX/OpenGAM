@@ -16,8 +16,8 @@
  *     Word 1: GET_HI 7:0 (push-buffer bits 39:32), LEVEL 9:9, LENGTH 30:10 (dword count), SYNC 31:31
  *
  * When LENGTH is 0 the entry is a control entry and word 1 bits 7:0 are the opcode instead of GET_HI: NOP 0 is
- * accepted; every other opcode is rejected. FETCH, LEVEL, and SYNC are reserved and ignored in this cut. The
- * push-buffer byte address is 40 bits: (GET_HI << 32) | (GET << 2).
+ * accepted; every other opcode is rejected. FETCH, LEVEL, and SYNC are reserved and ignored: every segment is
+ * fetched, and segments run in order. The push-buffer byte address is 40 bits: (GET_HI << 32) | (GET << 2).
  */
 
 #ifndef OPENGAM_CP_GAM_GPFIFO_H

@@ -143,11 +143,15 @@ This file is the working guide for changes in this repository:
     push-buffer methods. Host methods implemented today are SET_OBJECT (binds the
     copy-engine or compute class on subchannels 0 through 4), NOP, WFI, semaphore
     address and payload, semaphore release, and memory-operation words A through D
-    (TLB invalidate, targeted TLB invalidate, and memory barrier, which is a no-op
-    because execution is synchronous). Engine methods on subchannels 0 through 4 are
-    forwarded to the GPU's copy engine or compute engine according to the subchannel
-    class binding. It translates a channel's virtual
-    address through the page directory named by its bound instance block.
+    (TLB invalidate, targeted TLB invalidate, and memory barrier, which is a no-op).
+    WFI is also a no-op. Engine methods on subchannels 0 through 4 are forwarded to the
+    GPU's copy engine or compute engine according to the subchannel class binding.
+    Scheduling a validated compute grid queues it for the GPU worker thread; completion
+    semaphores are written after that worker finishes the grid. A channel stopped on an
+    unsatisfied Host semaphore acquire is retried by the GPU worker without requiring another
+    doorbell or runlist submit, including when the semaphore is later written by a compute
+    completion release, another engine or Host release, or a host memory write. It translates a
+    channel's virtual address through the page directory named by its bound instance block.
   - `gam_runlist.h` defines the internal 16-byte runlist entry format (TSG headers
     and channel entries). `gam_gpfifo.h`, `gam_pushbuffer.h`, and `gam_userd.h`
     define the GPFIFO entry, push-buffer header, and USERD layouts. A runlist holds
@@ -644,7 +648,7 @@ The workflow:
   - A null `systemMemoryInterface` disconnects the port.
   - There is no interface that registers host memory regions. Mapping bus addresses to host
     memory belongs to the embedder.
-  - OpenGAM calls the callbacks from the thread that entered the library, while holding the
+  - OpenGAM calls the callbacks from the thread that entered the library, or from the GPU worker thread that executes queued compute grids and retries Host semaphore acquires, while holding the
     per-GPU lock. Each request has `size` greater than 0, does not cross a 4 KiB bus-address
     boundary, and passes `accessFlags` of 0 or `GAM_SYSTEM_MEMORY_ACCESS_NONCOHERENT`.
   - Callbacks must not call any OpenGAM function. Any non-`GAM_SUCCESS` return is a bus

@@ -12,6 +12,7 @@
 #include "gam_settings.h"
 
 #include <algorithm>
+#include <ctime>
 #include <new>
 
 namespace gam
@@ -44,13 +45,30 @@ Gpu::Gpu(int                ordinal,
     , m_pBar1(nullptr)
     , m_pBar2(nullptr)
     , m_pRegisterFile(nullptr)
+    , m_computeWorkerStarted(false)
+    , m_computeWorkerStop(false)
+    , m_computeWorkerServicingFetchUnits(false)
 {
     pthread_mutex_init(&m_mutex, nullptr);
+
+#if defined(__APPLE__)
+    // macOS has no pthread_condattr_setclock. The default condition variable is fine because the acquire retry wait
+    // there uses a relative timeout.
+    pthread_cond_init(&m_computeWorkerCond, nullptr);
+#else
+    // Time the acquire retry wait against the monotonic clock, so system clock changes do not shorten or lengthen it.
+    pthread_condattr_t condAttr;
+    pthread_condattr_init(&condAttr);
+    pthread_condattr_setclock(&condAttr, CLOCK_MONOTONIC);
+    pthread_cond_init(&m_computeWorkerCond, &condAttr);
+    pthread_condattr_destroy(&condAttr);
+#endif
 }
 
 // =====================================================================================================================
 Gpu::~Gpu()
 {
+    stopComputeWorkerAndJoin();
     destroyRegisterFile();
     destroyBars();
     destroyCmdProcessor();
@@ -59,6 +77,7 @@ Gpu::~Gpu()
     destroyGmmu();
     destroyDeviceMemory();
     destroyTopology();
+    pthread_cond_destroy(&m_computeWorkerCond);
     pthread_mutex_destroy(&m_mutex);
 }
 
@@ -202,37 +221,16 @@ void Gpu::reset()
 // =====================================================================================================================
 void Gpu::resetLocked()
 {
-    // TODO: Drain and free per-GPU work when the GPU model owns outstanding work.
+    // Drop queued compute grids before resetting components. The worker is not executing under this lock.
+    m_pComputeEngine->dropAllQueuedGrids();
+
     // Registers are reset first because register banks control the units reset after them.
-    if (m_pRegisterFile != nullptr)
-    {
-        m_pRegisterFile->reset();
-    }
-
-    if (m_pCmdProcessor != nullptr)
-    {
-        m_pCmdProcessor->reset();
-    }
-
-    if (m_pCopyEngine != nullptr)
-    {
-        m_pCopyEngine->reset();
-    }
-
-    if (m_pComputeEngine != nullptr)
-    {
-        m_pComputeEngine->reset();
-    }
-
-    if (m_pGmmu != nullptr)
-    {
-        m_pGmmu->reset();
-    }
-
-    if (m_pPhysicalMemory != nullptr)
-    {
-        m_pPhysicalMemory->resetDeviceMemory();
-    }
+    m_pRegisterFile->reset();
+    m_pCmdProcessor->reset();
+    m_pCopyEngine->reset();
+    m_pComputeEngine->reset();
+    m_pGmmu->reset();
+    m_pPhysicalMemory->resetDeviceMemory();
 
     for (int i = 0; i < m_gpcCount; ++i)
     {
@@ -427,7 +425,8 @@ GAMresult Gpu::createComputeEngine()
 
     compute::ComputeEngine* pComputeEngine = nullptr;
 
-    result = compute::ComputeEngine::create(&pComputeEngine, m_pGmmu, m_pPhysicalMemory, pLaunchSm);
+    result =
+        compute::ComputeEngine::create(&pComputeEngine, m_pGmmu, m_pPhysicalMemory, pLaunchSm, &m_computeWorkerCond);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
@@ -477,7 +476,8 @@ GAMresult Gpu::createCmdProcessor()
 
     cp::CmdProcessor* pCmdProcessor = nullptr;
 
-    result = cp::CmdProcessor::create(&pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine);
+    result = cp::CmdProcessor::create(
+        &pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine, &m_computeWorkerCond);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu command processor, result=%d", result);
@@ -925,6 +925,198 @@ GAMresult Gpu::writeBarLocked(GAMbar bar, std::uint64_t offset, const void* pSrc
     }
 
     return result;
+}
+
+// =====================================================================================================================
+GAMresult Gpu::startComputeWorker()
+{
+    GAMresult result = GAM_SUCCESS;
+
+    if (m_computeWorkerStarted)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to start compute worker, result=%d", result);
+        return result;
+    }
+
+    m_computeWorkerStop                = false;
+    m_computeWorkerServicingFetchUnits = false;
+
+    const int createStatus = pthread_create(&m_computeWorkerThread, nullptr, &Gpu::computeWorkerThreadMain, this);
+    if (createStatus != 0)
+    {
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to start compute worker, result=%d", result);
+        return result;
+    }
+
+    m_computeWorkerStarted = true;
+    return result;
+}
+
+// =====================================================================================================================
+void Gpu::stopComputeWorkerAndJoin()
+{
+    if (!m_computeWorkerStarted)
+    {
+        return;
+    }
+
+    pthread_mutex_lock(&m_mutex);
+    m_computeWorkerStop = true;
+    pthread_cond_signal(&m_computeWorkerCond);
+    pthread_mutex_unlock(&m_mutex);
+
+    pthread_join(m_computeWorkerThread, nullptr);
+    m_computeWorkerStarted = false;
+
+    m_pComputeEngine->dropAllQueuedGrids();
+}
+
+// =====================================================================================================================
+void* Gpu::computeWorkerThreadMain(void* pArg)
+{
+    Gpu* pGpu = static_cast<Gpu*>(pArg);
+
+    GAM_ASSERT(pGpu != nullptr);
+    pGpu->computeWorkerLoop();
+    return nullptr;
+}
+
+// =====================================================================================================================
+void Gpu::serviceFetchUnitsFromWorkerLocked()
+{
+    if (m_computeWorkerServicingFetchUnits)
+    {
+        return;
+    }
+
+    m_computeWorkerServicingFetchUnits = true;
+    const GAMresult serviceResult      = m_pCmdProcessor->serviceFetchUnits();
+    m_computeWorkerServicingFetchUnits = false;
+    if (serviceResult != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to service fetch units from compute worker, result=%d", serviceResult);
+    }
+}
+
+// =====================================================================================================================
+bool Gpu::computeWorkerHasRunnableWorkLocked() const
+{
+    if (!m_pComputeEngine->isQueueEmpty())
+    {
+        return true;
+    }
+
+    if (m_pCmdProcessor->hasChannelStoppedOnAcquire())
+    {
+        return true;
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+void Gpu::waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs)
+{
+#if defined(__APPLE__)
+    // macOS pthread_cond_timedwait measures its absolute timeout against the system clock, so wait a relative interval
+    // instead. A signal still wakes the worker early.
+    timespec relativeTimeout = {};
+    relativeTimeout.tv_sec   = retryIntervalNs / (1000L * 1000L * 1000L);
+    relativeTimeout.tv_nsec  = retryIntervalNs % (1000L * 1000L * 1000L);
+    pthread_cond_timedwait_relative_np(&m_computeWorkerCond, &m_mutex, &relativeTimeout);
+#else
+    timespec absTimeout = {};
+    clock_gettime(CLOCK_MONOTONIC, &absTimeout);
+    absTimeout.tv_sec += retryIntervalNs / (1000L * 1000L * 1000L);
+    absTimeout.tv_nsec += retryIntervalNs % (1000L * 1000L * 1000L);
+    if (absTimeout.tv_nsec >= 1000L * 1000L * 1000L)
+    {
+        absTimeout.tv_sec += 1;
+        absTimeout.tv_nsec -= 1000L * 1000L * 1000L;
+    }
+
+    pthread_cond_timedwait(&m_computeWorkerCond, &m_mutex, &absTimeout);
+#endif
+}
+
+// =====================================================================================================================
+void Gpu::computeWorkerLoop()
+{
+    // Model-only interval between Host semaphore acquire retries when the compute queue is empty. Not a hardware timing
+    // claim.
+    constexpr long kAcquireRetryIntervalNs = 1000L * 1000L; // 1 ms
+
+    while (true)
+    {
+        pthread_mutex_lock(&m_mutex);
+
+        while ((!m_computeWorkerStop) && (!computeWorkerHasRunnableWorkLocked()))
+        {
+            pthread_cond_wait(&m_computeWorkerCond, &m_mutex);
+        }
+
+        if (m_computeWorkerStop)
+        {
+            m_pComputeEngine->dropAllQueuedGrids();
+
+            pthread_mutex_unlock(&m_mutex);
+            return;
+        }
+
+        bool servicedAfterWork = false;
+
+        if (!m_pComputeEngine->isQueueEmpty())
+        {
+            compute::QueuedGrid grid    = {};
+            const bool          gotGrid = m_pComputeEngine->tryPopFrontQueuedGrid(&grid);
+            if (gotGrid)
+            {
+                const cp::Channel* pChannel = m_pCmdProcessor->getChannel(grid.channelId);
+
+                const bool discard = ((pChannel == nullptr) || (!pChannel->isBound()) || pChannel->isFaulted() ||
+                                      (pChannel->getUnbindGeneration() != grid.unbindGeneration) ||
+                                      (grid.resetGeneration != m_pComputeEngine->getResetGeneration()));
+
+                if (!discard)
+                {
+                    compute::QueuedGridExecutionResult executionResult = {};
+                    m_pComputeEngine->executeQueuedGrid(&grid, &executionResult);
+
+                    if (executionResult.completed)
+                    {
+                        serviceFetchUnitsFromWorkerLocked();
+                        servicedAfterWork = true;
+                    }
+                    else
+                    {
+                        m_pCmdProcessor->faultChannel(executionResult.channelId, executionResult.mmuTranslationFault);
+
+                        m_pComputeEngine->dropQueuedGridsForChannel(executionResult.channelId);
+                        GAM_LOG_ERROR("asynchronous compute grid failed, result=%d", executionResult.result);
+                    }
+                }
+            }
+        }
+
+        // Retry Host semaphore acquires whenever any channel is still waiting, including after a failed grid or when
+        // the compute queue is empty.
+        if (m_pCmdProcessor->hasChannelStoppedOnAcquire() && (!servicedAfterWork))
+        {
+            serviceFetchUnitsFromWorkerLocked();
+        }
+
+        const bool stillAcquireStalled = m_pCmdProcessor->hasChannelStoppedOnAcquire();
+        const bool queueEmpty          = m_pComputeEngine->isQueueEmpty();
+
+        if (stillAcquireStalled && queueEmpty && (!m_computeWorkerStop))
+        {
+            waitComputeWorkerForAcquireRetryLocked(kAcquireRetryIntervalNs);
+        }
+
+        pthread_mutex_unlock(&m_mutex);
+    }
 }
 
 } // namespace core

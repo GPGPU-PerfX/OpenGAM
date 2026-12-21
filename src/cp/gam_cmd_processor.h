@@ -20,8 +20,9 @@
  * leaves the channel on that method, keeps it pending, and first switches to the next pending channel in the same TSG
  * and run queue. Host methods implemented here include SET_OBJECT (binds the copy-engine or compute class), NOP, WFI,
  * YIELD, semaphore address and payload, semaphore acquire and release, and memory-operation words A through D. Engine
- * methods on subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor does not expose a
- * public handle.
+ * methods on subchannels 0 through 4 are forwarded to the GPU compute engine when the subchannel is bound to the
+ * compute class, and to the GPU copy engine when the subchannel is bound to the copy-engine class or is unbound. The
+ * command processor does not expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H
@@ -37,6 +38,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <pthread.h>
 
 namespace gam
 {
@@ -122,7 +124,8 @@ public:
                             gmmu::Gmmu*             pGmmu,
                             memory::PhysicalMemory* pPhysicalMemory,
                             ce::CopyEngine*         pCopyEngine,
-                            compute::ComputeEngine* pComputeEngine);
+                            compute::ComputeEngine* pComputeEngine,
+                            pthread_cond_t*         pWorkerCond);
 
     // Destroy this command processor. The GMMU is not owned and is not destroyed.
     ~CmdProcessor();
@@ -141,7 +144,12 @@ public:
     GAMresult submitRunlist(memory::Aperture runlistAperture, std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
 
     // Advance every fetch unit by logical steps until each unit has no progress or kMaxServiceLogicalSteps is reached.
+    // When a channel remains stopped on an unsatisfied Host semaphore acquire and a worker condition was supplied at
+    // create, signal that condition so the GPU worker can retry.
     GAMresult serviceFetchUnits();
+
+    // Return true when any channel holds an active Host semaphore acquire wait snapshot.
+    bool hasChannelStoppedOnAcquire() const;
 
     // Preempt the target named by type and id. type is GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST or
     // GAM_REG_RUNLIST_PREEMPT_TYPE_TSG. For a TSG preemption of an on-runlist ID, set *pPreemptedTsgValid and
@@ -199,10 +207,11 @@ public:
     // processor remains valid.
     void reset();
 
-private:
-    // Mark channelId faulted. When mmuTranslationFault is true, also stop scheduling of its TSG.
+    // Mark channelId faulted. When mmuTranslationFault is true, also stop scheduling of its TSG. Used by the GPU worker
+    // after an asynchronously executed compute grid fails.
     void faultChannel(std::uint32_t channelId, bool mmuTranslationFault);
 
+private:
     // Loaded channel host state used while servicing one channel.
     struct ChannelHostState
     {
@@ -269,13 +278,17 @@ private:
     CmdProcessor(gmmu::Gmmu*             pGmmu,
                  memory::PhysicalMemory* pPhysicalMemory,
                  ce::CopyEngine*         pCopyEngine,
-                 compute::ComputeEngine* pComputeEngine);
+                 compute::ComputeEngine* pComputeEngine,
+                 pthread_cond_t*         pWorkerCond);
 
     // Read the runlist entry at entryPhysAddr in aperture into pWords[0 .. kRunlistEntryWordCount-1].
     GAMresult readRunlistEntry(memory::Aperture aperture, std::uint64_t entryPhysAddr, std::uint32_t* pWords) const;
 
     // Read four bytes at the channel virtual address virtAddr into *pValue.
     GAMresult readChannelWord(std::uint32_t channelId, std::uint64_t virtAddr, std::uint32_t* pValue) const;
+
+    // Read size bytes at the channel virtual address virtAddr into pDst.
+    GAMresult readChannelBytes(std::uint32_t channelId, std::uint64_t virtAddr, void* pDst, std::size_t size) const;
 
     // Write size bytes from pSrc to the channel virtual address virtAddr.
     GAMresult writeChannelBytes(std::uint32_t channelId, std::uint64_t virtAddr, const void* pSrc, std::size_t size);
@@ -389,6 +402,9 @@ private:
 
     // Non-owning compute engine that receives engine methods on compute-bound subchannels 0 through 4.
     compute::ComputeEngine* m_pComputeEngine;
+
+    // Non-owning condition variable used to wake the GPU worker when an acquire remains unsatisfied after service.
+    pthread_cond_t* m_pWorkerCond;
 
     // Channel slots, indexed by channel ID.
     Channel m_channels[kMaxChannelCount];

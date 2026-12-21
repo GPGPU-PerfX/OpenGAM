@@ -6,6 +6,7 @@
 #include "gam_cmd_processor.h"
 
 #include <opengam_registers.h>
+#include <pthread.h>
 
 #include "gam_aperture.h"
 #include "gam_assert.h"
@@ -32,6 +33,7 @@ namespace cp
 namespace
 {
 
+// =====================================================================================================================
 // Return the GPFIFO circular-buffer entry mask for log2EntryCount.
 std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
 {
@@ -44,11 +46,13 @@ std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
 CmdProcessor::CmdProcessor(gmmu::Gmmu*             pGmmu,
                            memory::PhysicalMemory* pPhysicalMemory,
                            ce::CopyEngine*         pCopyEngine,
-                           compute::ComputeEngine* pComputeEngine)
+                           compute::ComputeEngine* pComputeEngine,
+                           pthread_cond_t*         pWorkerCond)
     : m_pGmmu(pGmmu)
     , m_pPhysicalMemory(pPhysicalMemory)
     , m_pCopyEngine(pCopyEngine)
     , m_pComputeEngine(pComputeEngine)
+    , m_pWorkerCond(pWorkerCond)
     , m_channels()
     , m_tsgs()
     , m_mmuTranslationFault(false)
@@ -61,6 +65,7 @@ CmdProcessor::CmdProcessor(gmmu::Gmmu*             pGmmu,
     GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pCopyEngine != nullptr);
     GAM_ASSERT(pComputeEngine != nullptr);
+    GAM_ASSERT(pWorkerCond != nullptr);
 }
 
 // =====================================================================================================================
@@ -71,19 +76,21 @@ GAMresult CmdProcessor::create(CmdProcessor**          ppCmdProcessor,
                                gmmu::Gmmu*             pGmmu,
                                memory::PhysicalMemory* pPhysicalMemory,
                                ce::CopyEngine*         pCopyEngine,
-                               compute::ComputeEngine* pComputeEngine)
+                               compute::ComputeEngine* pComputeEngine,
+                               pthread_cond_t*         pWorkerCond)
 {
     GAMresult result = GAM_SUCCESS;
 
     if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pCopyEngine == nullptr) ||
-        (pComputeEngine == nullptr))
+        (pComputeEngine == nullptr) || (pWorkerCond == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create command processor, result=%d", result);
         return result;
     }
 
-    CmdProcessor* pCmdProcessor = new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine);
+    CmdProcessor* pCmdProcessor =
+        new (std::nothrow) CmdProcessor(pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine, pWorkerCond);
     if (pCmdProcessor == nullptr)
     {
         result = GAM_ERROR_OUT_OF_MEMORY;
@@ -276,13 +283,15 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
         else
         {
             m_channels[channelId].unbind();
+            m_pComputeEngine->dropQueuedGridsForChannel(channelId);
         }
     }
 
     for (std::uint32_t tsgId = 0; tsgId < kMaxTsgCount; ++tsgId)
     {
         const bool preserveMmuFaulted = m_tsgs[tsgId].mmuFaulted && pendingTsgs[tsgId].onRunlist;
-        m_tsgs[tsgId]                 = pendingTsgs[tsgId];
+
+        m_tsgs[tsgId] = pendingTsgs[tsgId];
         if (preserveMmuFaulted)
         {
             m_tsgs[tsgId].mmuFaulted = true;
@@ -338,7 +347,26 @@ GAMresult CmdProcessor::serviceFetchUnits()
         }
     }
 
+    if ((result == GAM_SUCCESS) && hasChannelStoppedOnAcquire())
+    {
+        pthread_cond_signal(m_pWorkerCond);
+    }
+
     return result;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::hasChannelStoppedOnAcquire() const
+{
+    for (std::uint32_t channelId = 0; channelId < kMaxChannelCount; ++channelId)
+    {
+        if (m_channels[channelId].getSemaphoreAcquireWaitState().active)
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // =====================================================================================================================
@@ -986,6 +1014,36 @@ GAMresult CmdProcessor::readChannelWord(std::uint32_t channelId, std::uint64_t v
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to read channel word, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CmdProcessor::readChannelBytes(std::uint32_t channelId,
+                                         std::uint64_t virtAddr,
+                                         void*         pDst,
+                                         std::size_t   size) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pDst != nullptr);
+    GAM_ASSERT(size > 0U);
+
+    std::uint64_t    physAddr     = 0;
+    memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+    result                        = translate(channelId, virtAddr, gmmu::AccessType::Read, &physAddr, &leafAperture);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read channel bytes, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(leafAperture, physAddr, pDst, size);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read channel bytes, result=%d", result);
         return result;
     }
 
@@ -1760,6 +1818,8 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
 
             result = m_pComputeEngine->executeMethod(channel.getInstanceBlockAperture(),
                                                      channel.getInstanceBlockPhysAddr(),
+                                                     channelId,
+                                                     channel.getUnbindGeneration(),
                                                      &methodState,
                                                      methodByteAddr,
                                                      data,
@@ -1873,20 +1933,33 @@ bool CmdProcessor::semaphoreAcquireSatisfied(std::uint32_t operation,
                                              std::uint64_t memoryValue,
                                              std::uint64_t payload) const
 {
-    GAM_ASSERT(payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
-
-    const std::uint32_t memoryValue32 = static_cast<std::uint32_t>(memoryValue);
-    const std::uint32_t payload32     = static_cast<std::uint32_t>(payload);
-    if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
+    bool satisfied = false;
+    if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
     {
-        return memoryValue32 == payload32;
+        const std::uint32_t memoryValue32 = static_cast<std::uint32_t>(memoryValue);
+        const std::uint32_t payload32     = static_cast<std::uint32_t>(payload);
+        if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
+        {
+            satisfied = memoryValue32 == payload32;
+        }
+        else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ)
+        {
+            satisfied = static_cast<std::int32_t>(memoryValue32 - payload32) >= 0;
+        }
     }
-    else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ)
+    else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
     {
-        return static_cast<std::int32_t>(memoryValue32 - payload32) >= 0;
+        if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE)
+        {
+            satisfied = memoryValue == payload;
+        }
+        else if (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ)
+        {
+            satisfied = static_cast<std::int64_t>(memoryValue - payload) >= 0;
+        }
     }
 
-    return false;
+    return satisfied;
 }
 
 // =====================================================================================================================
@@ -1963,31 +2036,44 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
     else if ((operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE) ||
              (operation == GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ))
     {
-        // Acquires accept only the 32-bit payload size listed for this Host class.
-        if (payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT)
+        // Acquires accept a 32-bit or 64-bit payload size.
+        if ((payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT) &&
+            (payloadSize != GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT))
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        if ((pState->semaphoreVirtAddr & 0x3ULL) != 0U)
+        const bool payload64 = payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT;
+        // A 32-bit acquire needs a 4-byte aligned semaphore address; a 64-bit acquire needs an 8-byte aligned one.
+        const std::uint64_t alignmentMask = payload64 ? 0x7ULL : 0x3ULL;
+        if ((pState->semaphoreVirtAddr & alignmentMask) != 0U)
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        std::uint32_t memoryValue32 = 0;
-        result                      = readChannelWord(channelId, pState->semaphoreVirtAddr, &memoryValue32);
+        std::uint64_t memoryValue = 0;
+        if (payload64)
+        {
+            result = readChannelBytes(channelId, pState->semaphoreVirtAddr, &memoryValue, sizeof(memoryValue));
+        }
+        else
+        {
+            std::uint32_t memoryValue32 = 0;
+            result                      = readChannelWord(channelId, pState->semaphoreVirtAddr, &memoryValue32);
+            memoryValue                 = static_cast<std::uint64_t>(memoryValue32);
+        }
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute semaphore acquire, result=%d", result);
             return result;
         }
 
-        const std::uint64_t memoryValue = static_cast<std::uint64_t>(memoryValue32);
-        const std::uint64_t payload     = pState->semaphorePayload & 0xFFFFFFFFULL;
+        // A 32-bit acquire compares the low payload word; a 64-bit acquire compares both payload words.
+        const std::uint64_t payload = payload64 ? pState->semaphorePayload : (pState->semaphorePayload & 0xFFFFFFFFULL);
         if (!semaphoreAcquireSatisfied(operation, payloadSize, memoryValue, payload))
         {
             SemaphoreAcquireWaitState wait = {};

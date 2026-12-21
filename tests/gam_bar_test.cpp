@@ -30,6 +30,7 @@
 #include <cstring>
 #include <vector>
 #include <gtest/gtest.h>
+#include <pthread.h>
 
 using tests::helper::GamTestInstanceBlock;
 using tests::helper::GamTestPageAllocator;
@@ -73,10 +74,12 @@ protected:
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::ce::CopyEngine::create(&m_pCopyEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         m_pLaunchSm = new gam::sm::Sm(0);
-        ASSERT_EQ(gam::compute::ComputeEngine::create(&m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm),
+        ASSERT_EQ(pthread_cond_init(&m_workerCond, nullptr), 0);
+        ASSERT_EQ(gam::compute::ComputeEngine::create(
+                      &m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm, &m_workerCond),
                   GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(
-                      &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine),
+                      &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine, &m_workerCond),
                   GAM_SUCCESS);
         m_pBar1 = new gam::bar::Bar(
             m_pPhysicalMemory, m_pGmmu, gam::util::settings::kDefaultBar1Size, GAM_MMU_FAULT_ENGINE_BAR1);
@@ -104,6 +107,7 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pComputeEngine;
         m_pComputeEngine = nullptr;
+        pthread_cond_destroy(&m_workerCond);
         delete m_pLaunchSm;
         m_pLaunchSm = nullptr;
         delete m_pCopyEngine;
@@ -144,9 +148,13 @@ protected:
     gam::compute::ComputeEngine* m_pComputeEngine  = nullptr;
     gam::sm::Sm*                 m_pLaunchSm       = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
-    gam::bar::Bar*               m_pBar1           = nullptr;
-    gam::bar::Bar*               m_pBar2           = nullptr;
-    gam::mmio::RegisterFile*     m_pRegisterFile   = nullptr;
+
+    // Condition the compute engine and command processor signal. No worker waits on it in this fixture.
+    pthread_cond_t m_workerCond;
+
+    gam::bar::Bar*           m_pBar1         = nullptr;
+    gam::bar::Bar*           m_pBar2         = nullptr;
+    gam::mmio::RegisterFile* m_pRegisterFile = nullptr;
 };
 
 TEST_F(GamFunctionBankBarTest, ResetStateIsPhysicalMode)

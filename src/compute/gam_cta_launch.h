@@ -24,13 +24,14 @@ namespace compute
 /** Explicit launch inputs for one GRID_CTA schedule. */
 struct CtaLaunchDescriptor
 {
-    // Program virtual address from the validated QMD.
+    // Program virtual address from the validated Queue Meta Data (QMD).
     std::uint64_t programAddress;
 
     // Constant-buffer valid bits, indexed 0 through 7.
     bool constantBufferValid[GAM_QMD_CONSTANT_BUFFER_COUNT];
 
-    // Constant-buffer slots 0 through 7. Carried for later cuts; unused in this cut.
+    // Constant-buffer slots 0 through 7. Stored in the descriptor; the Streaming Multiprocessor (SM) does not read
+    // them.
     DecodedConstantBuffer constantBuffers[GAM_QMD_CONSTANT_BUFFER_COUNT];
 
     // Grid width.
@@ -42,28 +43,28 @@ struct CtaLaunchDescriptor
     // Grid depth.
     std::uint32_t gridDepth;
 
-    // CTA thread dimension 0.
+    // Cooperative Thread Array (CTA) thread dimension 0.
     std::uint32_t ctaThreadDimension0;
 
-    // CTA thread dimension 1.
+    // Cooperative Thread Array (CTA) thread dimension 1.
     std::uint32_t ctaThreadDimension1;
 
-    // CTA thread dimension 2.
+    // Cooperative Thread Array (CTA) thread dimension 2.
     std::uint32_t ctaThreadDimension2;
 
-    // Register count from the QMD. Carried for later cuts; unused as a limit in this cut.
+    // Register count from the Queue Meta Data (QMD). Stored in the descriptor; not used as an execution limit.
     std::uint32_t registerCount;
 
-    // Barrier count from the QMD. Carried for later cuts; unused in this cut.
+    // Barrier count from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.
     std::uint32_t barrierCount;
 
-    // Shared-memory size from the QMD. Carried for later cuts; unused in this cut.
+    // Shared-memory size from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.
     std::uint32_t sharedMemorySize;
 
-    // Shader local-memory low size. Carried for later cuts; unused in this cut.
+    // Shader local-memory low size from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.
     std::uint32_t shaderLocalMemoryLowSize;
 
-    // Shader local-memory high size. Carried for later cuts; unused in this cut.
+    // Shader local-memory high size from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.
     std::uint32_t shaderLocalMemoryHighSize;
 
     // Instance-block aperture for the scheduling channel.

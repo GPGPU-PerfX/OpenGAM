@@ -13,9 +13,9 @@
  * and BAR2 windows, and one register file. Inbound BAR1 and BAR2 accesses go through those windows after software
  * commits a bind in the function-register bank. Channels are bound by runlists submitted through the register file's
  * RUNLIST bank. A doorbell write drives the command processor, which decodes push-buffer methods and runs copy-engine
- * methods by logical steps through the command-processor fetch units in the same call; the GPU has no asynchronous
- * engine thread. Boundary methods may be called concurrently from multiple threads. The caller must guarantee that no
- * call is in flight on this GPU during reset or destruction.
+ * methods by logical steps through the command-processor fetch units in the same call. One worker thread owned by this
+ * GPU executes queued compute grids after the scheduling method returns. Boundary methods may be called concurrently
+ * from multiple threads. The caller must guarantee that no call is in flight on this GPU during reset or destruction.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H
@@ -136,8 +136,9 @@ public:
     // Return the mutable copy engine owned by this GPU, or null if none has been created.
     ce::CopyEngine* getCopyEngine();
 
-    // Create the compute engine bound to this GPU's GMMU, physical memory, and GPC 0 / TPC 0 / SM 0. On failure, leave
-    // this GPU with no compute engine.
+    // Create the compute engine bound to this GPU's GPU Memory Management Unit (GMMU), physical memory, and Graphics
+    // Processing Cluster (GPC) 0 / Texture Processing Cluster (TPC) 0 / Streaming Multiprocessor (SM) 0. On failure,
+    // leave this GPU with no compute engine.
     GAMresult createComputeEngine();
 
     // Return the compute engine owned by this GPU, or null if none has been created.
@@ -174,6 +175,10 @@ public:
 
     // Bind this GPU's physical memory to the process bus router. Call after createDeviceMemory.
     void bindBusRouter();
+
+    // Start the compute worker thread. Call after every GPU component has been created, so the worker always runs on a
+    // fully created GPU.
+    GAMresult startComputeWorker();
 
     // Take the per-GPU lock for fabric inbound routing. Caller holds the fabric lock and does not already hold
     // this GPU lock.
@@ -281,8 +286,41 @@ private:
     // Reset owned components. Caller holds m_mutex.
     void resetLocked();
 
+    // pthread entry for the compute worker thread.
+    static void* computeWorkerThreadMain(void* pArg);
+
+    // Compute worker loop. Takes and releases m_mutex around waits, each grid, and acquire retries.
+    void computeWorkerLoop();
+
+    // Wait on m_computeWorkerCond for up to retryIntervalNs, or until signaled. Caller holds m_mutex.
+    void waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs);
+
+    // Service fetch units from the worker when not already inside a nested service. Caller holds m_mutex.
+    void serviceFetchUnitsFromWorkerLocked();
+
+    // True when the compute queue has work or a channel is stopped on acquire. Caller holds m_mutex.
+    bool computeWorkerHasRunnableWorkLocked() const;
+
+    // Request the compute worker to stop, wake it, and join without holding m_mutex.
+    void stopComputeWorkerAndJoin();
+
     // Serializes every boundary call on this GPU. Not recursive. Initialized in the constructor.
     mutable pthread_mutex_t m_mutex;
+
+    // Wakes the compute worker when work is queued, an acquire remains unsatisfied, or stop is requested.
+    pthread_cond_t m_computeWorkerCond;
+
+    // Compute worker thread handle. Meaningful when m_computeWorkerStarted is true.
+    pthread_t m_computeWorkerThread;
+
+    // True after a successful pthread_create for the compute worker.
+    bool m_computeWorkerStarted;
+
+    // True when the compute worker should exit.
+    bool m_computeWorkerStop;
+
+    // True while the compute worker is inside serviceFetchUnits. Prevents a nested service call.
+    bool m_computeWorkerServicingFetchUnits;
 
     // Non-owning process PCI fabric used for bus routing, or null in tests that construct a Gpu directly.
     fabric::PciFabric* m_pPciFabric;

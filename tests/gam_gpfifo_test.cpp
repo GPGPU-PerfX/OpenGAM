@@ -109,6 +109,17 @@ std::uint32_t makeSemaExecuteRelease(bool payload64)
     return data;
 }
 
+std::uint32_t makeSemaExecuteAcquire(std::uint32_t operation, bool payload64)
+{
+    std::uint32_t data = 0;
+    data               = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_OPERATION, data, operation);
+    data =
+        GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE,
+                      data,
+                      payload64 ? GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT : GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
+    return data;
+}
+
 } // namespace
 
 class GamGpfifoTest : public ::testing::Test
@@ -367,6 +378,139 @@ TEST_F(GamGpfifoTest, AcquireEqualWaitsThenCompletesAfterReleaseOnSameChannel)
     EXPECT_FALSE(getChannel(4)->getSemaphoreAcquireWaitState().active);
     EXPECT_FALSE(getChannel(4)->isPending());
     EXPECT_EQ(readUserdGet(), 1U);
+}
+
+TEST_F(GamGpfifoTest, Acquire64EqualComparesBothDwords)
+{
+    setupChannel(4, 2);
+    // The low dword matches the payload, but the high dword differs, so the 64-bit acquire must wait.
+    const std::uint64_t initial = 0x0000000200000001ULL;
+    ASSERT_EQ(writePhys(m_semaPage, &initial, sizeof(initial)), GAM_SUCCESS);
+    const std::uint64_t              payload   = 0x0000000300000001ULL;
+    const std::vector<std::uint32_t> acquirePb = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        0U,
+        static_cast<std::uint32_t>(payload),
+        static_cast<std::uint32_t>(payload >> 32),
+        makeSemaExecuteAcquire(GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE, true),
+    };
+    writePushbuffer(acquirePb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(acquirePb.size()));
+    setUserdPut(1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(4)->isFaulted());
+    EXPECT_TRUE(getChannel(4)->isPending());
+    EXPECT_TRUE(getChannel(4)->getSemaphoreAcquireWaitState().active);
+    EXPECT_EQ(getChannel(4)->getSemaphoreAcquireWaitState().payload, payload);
+    EXPECT_EQ(getChannel(4)->getSemaphoreAcquireWaitState().payloadSize, GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT);
+    EXPECT_EQ(readUserdGet(), 0U);
+
+    // Write both matching dwords, then another doorbell completes the acquire.
+    ASSERT_EQ(writePhys(m_semaPage, &payload, sizeof(payload)), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(4)->getSemaphoreAcquireWaitState().active);
+    EXPECT_FALSE(getChannel(4)->isPending());
+    EXPECT_EQ(readUserdGet(), 1U);
+}
+
+TEST_F(GamGpfifoTest, Acquire64EqualSucceedsWhenBothDwordsMatch)
+{
+    setupChannel(4, 2);
+    const std::uint64_t payload = 0x1122334455667788ULL;
+    ASSERT_EQ(writePhys(m_semaPage, &payload, sizeof(payload)), GAM_SUCCESS);
+    const std::vector<std::uint32_t> acquirePb = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        0U,
+        static_cast<std::uint32_t>(payload),
+        static_cast<std::uint32_t>(payload >> 32),
+        makeSemaExecuteAcquire(GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE, true),
+    };
+    writePushbuffer(acquirePb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(acquirePb.size()));
+    setUserdPut(1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(4)->isFaulted());
+    EXPECT_FALSE(getChannel(4)->getSemaphoreAcquireWaitState().active);
+    EXPECT_FALSE(getChannel(4)->isPending());
+    EXPECT_EQ(readUserdGet(), 1U);
+}
+
+TEST_F(GamGpfifoTest, Acquire64CircularGreaterOrEqualWrapsAtSixtyFourBits)
+{
+    setupChannel(4, 2);
+    // Memory is just past the 64-bit wrap from the payload, so the signed 64-bit difference is positive.
+    const std::uint64_t payload = 0xFFFFFFFFFFFFFFF0ULL;
+    const std::uint64_t ahead   = 0x0000000000000005ULL;
+    ASSERT_EQ(writePhys(m_semaPage, &ahead, sizeof(ahead)), GAM_SUCCESS);
+    const std::vector<std::uint32_t> acquirePb = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        0U,
+        static_cast<std::uint32_t>(payload),
+        static_cast<std::uint32_t>(payload >> 32),
+        makeSemaExecuteAcquire(GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ, true),
+    };
+    writePushbuffer(acquirePb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(acquirePb.size()));
+    setUserdPut(1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(4)->isFaulted());
+    EXPECT_FALSE(getChannel(4)->getSemaphoreAcquireWaitState().active);
+    EXPECT_EQ(readUserdGet(), 1U);
+
+    // The same comparison in the other direction: memory just before the wrap is behind a small payload.
+    setupChannel(5, 2);
+    const std::uint64_t behind = 0xFFFFFFFFFFFFFFF0ULL;
+    ASSERT_EQ(writePhys(m_semaPage, &behind, sizeof(behind)), GAM_SUCCESS);
+    const std::vector<std::uint32_t> behindPb = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase),
+        0U,
+        5U,
+        0U,
+        makeSemaExecuteAcquire(GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE_CIRCULAR_GEQ, true),
+    };
+    writePushbuffer(behindPb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(behindPb.size()));
+    setUserdPut(1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(5)->isFaulted());
+    EXPECT_TRUE(getChannel(5)->getSemaphoreAcquireWaitState().active);
+    EXPECT_EQ(getChannel(5)->getSemaphoreAcquireWaitState().payload, 5U);
+    EXPECT_EQ(readUserdGet(), 0U);
+
+    // Writing the payload itself satisfies the circular comparison.
+    const std::uint64_t equal = 5U;
+    ASSERT_EQ(writePhys(m_semaPage, &equal, sizeof(equal)), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_SUCCESS);
+    EXPECT_FALSE(getChannel(5)->getSemaphoreAcquireWaitState().active);
+    EXPECT_EQ(readUserdGet(), 1U);
+}
+
+TEST_F(GamGpfifoTest, Acquire64RequiresEightByteAlignment)
+{
+    setupChannel(4, 2);
+    const std::vector<std::uint32_t> acquirePb = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaphoreVirtBase + 4), // 4-byte aligned only
+        0U,
+        1U,
+        0U,
+        makeSemaExecuteAcquire(GAM_HOST_SEMA_EXECUTE_OPERATION_ACQUIRE, true),
+    };
+    writePushbuffer(acquirePb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(acquirePb.size()));
+    setUserdPut(1);
+
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(4)->isFaulted());
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_ILLEGAL_STATE);
 }
 
 TEST_F(GamGpfifoTest, RejectsUnsupportedSemaphoreOperationsAndBareEngineMethods)
