@@ -125,7 +125,7 @@ public:
                             memory::PhysicalMemory* pPhysicalMemory,
                             ce::CopyEngine*         pCopyEngine,
                             compute::ComputeEngine* pComputeEngine,
-                            pthread_cond_t*         pWorkerCond = nullptr);
+                            pthread_cond_t*         pWorkerCond);
 
     // Destroy this command processor. The GMMU is not owned and is not destroyed.
     ~CmdProcessor();

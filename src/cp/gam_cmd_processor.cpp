@@ -65,6 +65,7 @@ CmdProcessor::CmdProcessor(gmmu::Gmmu*             pGmmu,
     GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pCopyEngine != nullptr);
     GAM_ASSERT(pComputeEngine != nullptr);
+    GAM_ASSERT(pWorkerCond != nullptr);
 }
 
 // =====================================================================================================================
@@ -81,7 +82,7 @@ GAMresult CmdProcessor::create(CmdProcessor**          ppCmdProcessor,
     GAMresult result = GAM_SUCCESS;
 
     if ((ppCmdProcessor == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pCopyEngine == nullptr) ||
-        (pComputeEngine == nullptr))
+        (pComputeEngine == nullptr) || (pWorkerCond == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create command processor, result=%d", result);
@@ -346,7 +347,7 @@ GAMresult CmdProcessor::serviceFetchUnits()
         }
     }
 
-    if ((result == GAM_SUCCESS) && (m_pWorkerCond != nullptr) && hasChannelStoppedOnAcquire())
+    if ((result == GAM_SUCCESS) && hasChannelStoppedOnAcquire())
     {
         pthread_cond_signal(m_pWorkerCond);
     }

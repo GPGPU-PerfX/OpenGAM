@@ -294,6 +294,7 @@ ComputeEngine::ComputeEngine(gmmu::Gmmu*             pGmmu,
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pPhysicalMemory != nullptr);
     GAM_ASSERT(pLaunchSm != nullptr);
+    GAM_ASSERT(pWorkerCond != nullptr);
 }
 
 // =====================================================================================================================
@@ -305,7 +306,8 @@ GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppComputeEngine == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pLaunchSm == nullptr))
+    if ((ppComputeEngine == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pLaunchSm == nullptr) ||
+        (pWorkerCond == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
@@ -690,10 +692,7 @@ GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockA
 
     // Allocation failure aborts under -fno-exceptions, matching other standard-container uses in this tree.
     m_queue.push_back(grid);
-    if (m_pWorkerCond != nullptr)
-    {
-        pthread_cond_signal(m_pWorkerCond);
-    }
+    pthread_cond_signal(m_pWorkerCond);
 
     return result;
 }

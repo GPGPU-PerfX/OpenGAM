@@ -230,21 +230,6 @@ public:
     // valid. Takes m_mutex once.
     void reset();
 
-    // Pause the compute worker before it takes the next queued grid. Internal test control; not a public C ABI.
-    void pauseComputeWorker() const;
-
-    // Allow the paused compute worker to take queued grids again. Internal test control; not a public C ABI.
-    void resumeComputeWorker() const;
-
-    // Wait until the compute queue is empty and the worker is not executing a grid. Internal test control; not a public
-    // C ABI. Does not wait for channels stopped on an unsatisfied Host semaphore acquire.
-    void waitComputeQueueIdle() const;
-
-    // Wait until no channel holds an active Host semaphore acquire wait snapshot. Internal test control; not a public
-    // C ABI. The GPU worker must be allowed to run (not paused) or this wait never completes while an acquire is
-    // active.
-    void waitUntilNoAcquireWaiters() const;
-
 private:
     // Destroy owned GPCs and release the GPC array.
     void destroyTopology();
@@ -321,8 +306,8 @@ private:
     // Serializes every boundary call on this GPU. Not recursive. Initialized in the constructor.
     mutable pthread_mutex_t m_mutex;
 
-    // Wakes the compute worker when work is queued, pause clears, or stop is requested. Mutable for const test waits.
-    mutable pthread_cond_t m_computeWorkerCond;
+    // Wakes the compute worker when work is queued, an acquire remains unsatisfied, or stop is requested.
+    pthread_cond_t m_computeWorkerCond;
 
     // Compute worker thread handle. Meaningful when m_computeWorkerStarted is true.
     pthread_t m_computeWorkerThread;
@@ -332,12 +317,6 @@ private:
 
     // True when the compute worker should exit.
     bool m_computeWorkerStop;
-
-    // True when the compute worker must not take the next queued grid. Mutable so const test controls may pause.
-    mutable bool m_computeWorkerPaused;
-
-    // True while the compute worker is executing a popped grid under m_mutex. Mutable for waitComputeQueueIdle.
-    mutable bool m_computeWorkerExecuting;
 
     // True while the compute worker is inside serviceFetchUnits. Prevents a nested service call.
     bool m_computeWorkerServicingFetchUnits;

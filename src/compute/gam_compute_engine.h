@@ -135,7 +135,7 @@ public:
                             gmmu::Gmmu*             pGmmu,
                             memory::PhysicalMemory* pPhysicalMemory,
                             sm::Sm*                 pLaunchSm,
-                            pthread_cond_t*         pWorkerCond = nullptr);
+                            pthread_cond_t*         pWorkerCond);
 
     // Destroy this compute engine. The GPU Memory Management Unit (GMMU), physical memory, and launch Streaming
     // Multiprocessor (SM) are not owned and are not destroyed.

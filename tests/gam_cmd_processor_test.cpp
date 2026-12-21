@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <pthread.h>
 
 #include <gtest/gtest.h>
 
@@ -45,10 +46,12 @@ protected:
         ASSERT_EQ(gam::gmmu::Gmmu::create(&m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         ASSERT_EQ(gam::ce::CopyEngine::create(&m_pCopyEngine, m_pGmmu, m_pPhysicalMemory), GAM_SUCCESS);
         m_pLaunchSm = new gam::sm::Sm(0);
-        ASSERT_EQ(gam::compute::ComputeEngine::create(&m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm),
+        ASSERT_EQ(pthread_cond_init(&m_workerCond, nullptr), 0);
+        ASSERT_EQ(gam::compute::ComputeEngine::create(
+                      &m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm, &m_workerCond),
                   GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(
-                      &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine),
+                      &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine, &m_workerCond),
                   GAM_SUCCESS);
         ASSERT_EQ(m_pageAllocator.allocate(1, &m_runlist), GAM_SUCCESS);
     }
@@ -59,6 +62,7 @@ protected:
         m_pCmdProcessor = nullptr;
         delete m_pComputeEngine;
         m_pComputeEngine = nullptr;
+        pthread_cond_destroy(&m_workerCond);
         delete m_pLaunchSm;
         m_pLaunchSm = nullptr;
         delete m_pCopyEngine;
@@ -191,7 +195,11 @@ protected:
     gam::compute::ComputeEngine* m_pComputeEngine  = nullptr;
     gam::sm::Sm*                 m_pLaunchSm       = nullptr;
     gam::cp::CmdProcessor*       m_pCmdProcessor   = nullptr;
-    GamTestPageAllocator         m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
+
+    // Condition the compute engine and command processor signal. No worker waits on it in this fixture.
+    pthread_cond_t m_workerCond;
+
+    GamTestPageAllocator m_pageAllocator{gam::util::settings::kMinDeviceMemorySize};
 
     // Runlist page allocated for each test.
     std::uint64_t m_runlist = 0;
@@ -712,10 +720,12 @@ TEST_F(GamCmdProcessorTest, PendingSurvivesSubmitsAndResetClearsIt)
 
 TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateOnGpu)
 {
-    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, nullptr, nullptr, nullptr, nullptr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr),
+              GAM_ERROR_INVALID_VALUE);
 
     gam::cp::CmdProcessor* pRejected = reinterpret_cast<gam::cp::CmdProcessor*>(0x1);
-    EXPECT_EQ(gam::cp::CmdProcessor::create(&pRejected, nullptr, nullptr, nullptr, nullptr), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(gam::cp::CmdProcessor::create(&pRejected, nullptr, nullptr, nullptr, nullptr, nullptr),
+              GAM_ERROR_INVALID_VALUE);
     EXPECT_EQ(pRejected, reinterpret_cast<gam::cp::CmdProcessor*>(0x1));
 
     gam::memory::PhysicalMemory* pPhysicalMemory = nullptr;
@@ -733,22 +743,32 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
 
     gam::sm::Sm*                 pLaunchSm      = new gam::sm::Sm(0);
     gam::compute::ComputeEngine* pComputeEngine = nullptr;
-    ASSERT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, pLaunchSm), GAM_SUCCESS);
+    pthread_cond_t               workerCond;
+    ASSERT_EQ(pthread_cond_init(&workerCond, nullptr), 0);
+    EXPECT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, pLaunchSm, nullptr),
+              GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, pLaunchSm, &workerCond),
+              GAM_SUCCESS);
     ASSERT_NE(pComputeEngine, nullptr);
 
-    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, pPhysicalMemory, nullptr, pComputeEngine),
+    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, pPhysicalMemory, nullptr, pComputeEngine, nullptr),
               GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, nullptr, pCopyEngine, pComputeEngine),
+    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, nullptr, pCopyEngine, pComputeEngine, nullptr),
               GAM_ERROR_INVALID_VALUE);
-    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, pPhysicalMemory, pCopyEngine, nullptr),
+    EXPECT_EQ(gam::cp::CmdProcessor::create(nullptr, pGmmu, pPhysicalMemory, pCopyEngine, nullptr, nullptr),
               GAM_ERROR_INVALID_VALUE);
 
     gam::cp::CmdProcessor* pCmdProcessor = nullptr;
-    ASSERT_EQ(gam::cp::CmdProcessor::create(&pCmdProcessor, pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine),
-              GAM_SUCCESS);
+    EXPECT_EQ(
+        gam::cp::CmdProcessor::create(&pCmdProcessor, pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine, nullptr),
+        GAM_ERROR_INVALID_VALUE);
+    ASSERT_EQ(
+        gam::cp::CmdProcessor::create(&pCmdProcessor, pGmmu, pPhysicalMemory, pCopyEngine, pComputeEngine, &workerCond),
+        GAM_SUCCESS);
     ASSERT_NE(pCmdProcessor, nullptr);
     delete pCmdProcessor;
     delete pComputeEngine;
+    pthread_cond_destroy(&workerCond);
     delete pLaunchSm;
     delete pCopyEngine;
     delete pGmmu;
