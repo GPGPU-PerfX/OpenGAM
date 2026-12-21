@@ -19,6 +19,7 @@
 #define OPENGAM_COMPUTE_GAM_COMPUTE_ENGINE_H
 
 #include "gam_aperture.h"
+#include "gam_cta_distributor.h"
 #include "gam_cta_launch.h"
 #include "gam_gmmu.h"
 #include "gam_physical_memory.h"
@@ -128,17 +129,18 @@ struct QueuedGridExecutionResult
 class ComputeEngine
 {
 public:
-    // Create a compute engine bound to pGmmu, pPhysicalMemory, the non-owning launch Streaming Multiprocessor (SM)
-    // pLaunchSm, and the non-owning worker condition pWorkerCond used to wake the compute worker, and write the object
-    // to *ppComputeEngine.
+    // Create a compute engine bound to pGmmu, pPhysicalMemory, the Streaming Multiprocessor (SM) list in
+    // ppSms[0 .. smCount-1], and the non-owning worker condition pWorkerCond used to wake the compute worker, and write
+    // the object to *ppComputeEngine.
     static GAMresult create(ComputeEngine**         ppComputeEngine,
                             gmmu::Gmmu*             pGmmu,
                             memory::PhysicalMemory* pPhysicalMemory,
-                            sm::Sm*                 pLaunchSm,
+                            sm::Sm**                ppSms,
+                            int                     smCount,
                             pthread_cond_t*         pWorkerCond);
 
-    // Destroy this compute engine. The GPU Memory Management Unit (GMMU), physical memory, and launch Streaming
-    // Multiprocessor (SM) are not owned and are not destroyed.
+    // Destroy this compute engine and the Cooperative Thread Array (CTA) distributor it owns. The GPU Memory
+    // Management Unit (GMMU), physical memory, and Streaming Multiprocessors (SMs) are not owned and are not destroyed.
     ~ComputeEngine();
 
     // Not copyable.
@@ -161,7 +163,8 @@ public:
                             std::uint32_t             data,
                             bool*                     pMmuTranslationFault = nullptr);
 
-    // Clear queued grids, advance the reset generation, and leave method state on each channel unchanged.
+    // Clear queued grids, advance the reset generation, reset the Cooperative Thread Array (CTA) distributor cursor,
+    // and leave method state on each channel unchanged.
     void reset();
 
     // Return true when the worker queue holds no grids.
@@ -184,10 +187,11 @@ public:
     void executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResult* pResult);
 
 private:
-    // Construct a compute engine bound to pGmmu, pPhysicalMemory, pLaunchSm, and pWorkerCond.
+    // Construct a compute engine bound to pGmmu, pPhysicalMemory, an owned Cooperative Thread Array (CTA)
+    // distributor, and pWorkerCond.
     ComputeEngine(gmmu::Gmmu*             pGmmu,
                   memory::PhysicalMemory* pPhysicalMemory,
-                  sm::Sm*                 pLaunchSm,
+                  CtaDistributor*         pCtaDistributor,
                   pthread_cond_t*         pWorkerCond);
 
     // Translate virtAddr for accessType through the page directory in the named instance block. When
@@ -250,9 +254,8 @@ private:
     // Physical memory used for the data path after translation.
     memory::PhysicalMemory* m_pPhysicalMemory;
 
-    // Non-owning Streaming Multiprocessor (SM) that receives Cooperative Thread Array (CTA) launches from this compute
-    // engine.
-    sm::Sm* m_pLaunchSm;
+    // Owned Cooperative Thread Array (CTA) distributor that assigns CTAs to Streaming Multiprocessors (SMs).
+    CtaDistributor* m_pCtaDistributor;
 
     // Non-owning condition variable used to wake the compute worker after a grid is queued.
     pthread_cond_t* m_pWorkerCond;

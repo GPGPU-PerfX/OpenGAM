@@ -412,12 +412,65 @@ GAMresult Gpu::createComputeEngine()
         return result;
     }
 
-    gpc::Gpc* pGpc      = getGpc(0);
-    tpc::Tpc* pTpc      = (pGpc != nullptr) ? pGpc->getTpc(0) : nullptr;
-    sm::Sm*   pLaunchSm = (pTpc != nullptr) ? pTpc->getSm(0) : nullptr;
-
-    if (pLaunchSm == nullptr)
+    const int totalSmCount = this->smCount();
+    if (totalSmCount < 1)
     {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+        return result;
+    }
+
+    sm::Sm** ppSms = new (std::nothrow) sm::Sm*[totalSmCount];
+    if (ppSms == nullptr)
+    {
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+        return result;
+    }
+
+    int smIndex = 0;
+    for (int gpcIndex = 0; gpcIndex < m_gpcCount; ++gpcIndex)
+    {
+        gpc::Gpc* pGpc = getGpc(gpcIndex);
+        if (pGpc == nullptr)
+        {
+            delete[] ppSms;
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+            return result;
+        }
+
+        for (int tpcIndex = 0; tpcIndex < pGpc->tpcCount(); ++tpcIndex)
+        {
+            tpc::Tpc* pTpc = pGpc->getTpc(tpcIndex);
+            if (pTpc == nullptr)
+            {
+                delete[] ppSms;
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+                return result;
+            }
+
+            for (int smLocalIndex = 0; smLocalIndex < pTpc->smCount(); ++smLocalIndex)
+            {
+                sm::Sm* pSm = pTpc->getSm(smLocalIndex);
+                if ((pSm == nullptr) || (smIndex >= totalSmCount))
+                {
+                    delete[] ppSms;
+                    result = GAM_ERROR_INVALID_VALUE;
+                    GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
+                    return result;
+                }
+
+                ppSms[smIndex] = pSm;
+                ++smIndex;
+            }
+        }
+    }
+
+    if (smIndex != totalSmCount)
+    {
+        delete[] ppSms;
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
         return result;
@@ -425,8 +478,9 @@ GAMresult Gpu::createComputeEngine()
 
     compute::ComputeEngine* pComputeEngine = nullptr;
 
-    result =
-        compute::ComputeEngine::create(&pComputeEngine, m_pGmmu, m_pPhysicalMemory, pLaunchSm, &m_computeWorkerCond);
+    result = compute::ComputeEngine::create(
+        &pComputeEngine, m_pGmmu, m_pPhysicalMemory, ppSms, totalSmCount, &m_computeWorkerCond);
+    delete[] ppSms;
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);

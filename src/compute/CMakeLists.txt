@@ -7,6 +7,7 @@
 
 add_library(compute STATIC
     gam_compute_engine.cpp
+    gam_cta_distributor.cpp
 )
 
 set_target_properties(compute PROPERTIES

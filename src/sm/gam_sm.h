@@ -68,14 +68,25 @@ public:
     // remain valid.
     void reset();
 
-    // Execute one GRID_CTA launch described by descriptor. Virtual translations use the page directory in the instance
-    // block carried by the descriptor. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a
-    // page-directory walk fails with a Memory Management Unit (MMU) mapping or permission error. Instruction-fetch
-    // translations do not write a fault-buffer entry.
-    GAMresult executeCtaLaunch(const compute::CtaLaunchDescriptor& descriptor,
-                               gmmu::Gmmu*                         pGmmu,
-                               memory::PhysicalMemory*             pPhysicalMemory,
-                               bool*                               pMmuTranslationFault = nullptr);
+    // Clear the result of the most recent launch on this Streaming Multiprocessor (SM).
+    void clearLastLaunchResult();
+
+    // Mark the most recent launch on this Streaming Multiprocessor (SM) as completed.
+    void markLastLaunchCompleted();
+
+    // Execute one Cooperative Thread Array (CTA) at coordinates (ctaX, ctaY, ctaZ) from descriptor. Virtual
+    // translations use the page directory in the instance block carried by the descriptor. When
+    // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with a Memory
+    // Management Unit (MMU) mapping or permission error. Instruction-fetch translations do not write a fault-buffer
+    // entry. The CTA coordinates are accepted for later special-register reads and are unused by the current
+    // instruction subset.
+    GAMresult executeCta(const compute::CtaLaunchDescriptor& descriptor,
+                         std::uint32_t                       ctaX,
+                         std::uint32_t                       ctaY,
+                         std::uint32_t                       ctaZ,
+                         gmmu::Gmmu*                         pGmmu,
+                         memory::PhysicalMemory*             pPhysicalMemory,
+                         bool*                               pMmuTranslationFault = nullptr);
 
     // Return the result of the most recent launch attempted on this Streaming Multiprocessor (SM).
     const CtaLaunchResult& lastLaunchResult() const;
