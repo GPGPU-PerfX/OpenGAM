@@ -33,6 +33,7 @@ namespace cp
 namespace
 {
 
+// =====================================================================================================================
 // Return the GPFIFO circular-buffer entry mask for log2EntryCount.
 std::uint32_t gpfifoEntryMask(std::uint32_t log2EntryCount)
 {
@@ -288,7 +289,8 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
     for (std::uint32_t tsgId = 0; tsgId < kMaxTsgCount; ++tsgId)
     {
         const bool preserveMmuFaulted = m_tsgs[tsgId].mmuFaulted && pendingTsgs[tsgId].onRunlist;
-        m_tsgs[tsgId]                 = pendingTsgs[tsgId];
+
+        m_tsgs[tsgId] = pendingTsgs[tsgId];
         if (preserveMmuFaulted)
         {
             m_tsgs[tsgId].mmuFaulted = true;

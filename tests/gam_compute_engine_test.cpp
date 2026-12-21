@@ -8,6 +8,7 @@
 #include "gam_test_page_allocator.h"
 #include "gam_test_page_table_builder.h"
 #include "gam_test_runlist.h"
+#include "gam_test_system_memory.h"
 
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
@@ -41,6 +42,7 @@ using tests::helper::GamTestInstanceBlock;
 using tests::helper::GamTestPageAllocator;
 using tests::helper::GamTestPageTableBuilder;
 using tests::helper::GamTestRunlist;
+using tests::helper::GamTestSystemMemory;
 
 namespace
 {
@@ -154,6 +156,28 @@ void encodeReleaseSlot(std::uint32_t* pDwords,
         GAM_FIELD_SET(GAM_QMD_RELEASE_SEMAPHORE_ADDR_UPPER, 0U, static_cast<std::uint32_t>(address >> 32));
     pDwords[baseDword + 2U] = payloadLower;
     pDwords[baseDword + 3U] = payloadUpper;
+}
+
+struct CallbackThreadRecord
+{
+    GamTestSystemMemory*   pSystemMemory;
+    std::vector<pthread_t> threads;
+};
+
+GAMresult GAMAPI
+recordReadCallbackThread(void* userData, uint64_t busAddr, void* dst, size_t size, uint32_t accessFlags)
+{
+    CallbackThreadRecord* pRecord = static_cast<CallbackThreadRecord*>(userData);
+    pRecord->threads.push_back(pthread_self());
+    return GamTestSystemMemory::readCallback(pRecord->pSystemMemory, busAddr, dst, size, accessFlags);
+}
+
+GAMresult GAMAPI
+recordWriteCallbackThread(void* userData, uint64_t busAddr, const void* src, size_t size, uint32_t accessFlags)
+{
+    CallbackThreadRecord* pRecord = static_cast<CallbackThreadRecord*>(userData);
+    pRecord->threads.push_back(pthread_self());
+    return GamTestSystemMemory::writeCallback(pRecord->pSystemMemory, busAddr, src, size, accessFlags);
 }
 
 } // namespace
@@ -675,6 +699,39 @@ TEST_F(GamComputeEngineTest, Inline384ThenScheduleMatchesMemoryQmd)
     std::uint32_t got[GAM_QMD_DWORD_COUNT] = {};
     ASSERT_EQ(readPhys(m_inlinePage, got, sizeof(got)), GAM_SUCCESS);
     EXPECT_EQ(std::memcmp(got, qmd, sizeof(qmd)), 0);
+}
+
+TEST_F(GamComputeEngineTest, Inline256AfterInline384ClearsInlineAddress)
+{
+    setupChannel(1);
+    std::vector<std::uint32_t> words;
+    words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
+    words.push_back(
+        GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_384) |
+        GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_QMD_ADDRESS_SHIFTED8_UPPER,
+                      0U,
+                      static_cast<std::uint32_t>(kInlineQmdVirtBase >> 40)));
+    words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_B, 1, 0));
+    words.push_back(static_cast<std::uint32_t>(kInlineQmdVirtBase >> 8));
+    submitAndRing(words);
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_TRUE(getChannel(1)->getComputeEngineMethodState().inlineAddressUpperValid);
+    EXPECT_TRUE(getChannel(1)->getComputeEngineMethodState().inlineAddressValid);
+
+    // The next GPFIFO entry rejects SET_INLINE_QMD_ADDRESS_A with a 256-byte inline size.
+    const std::vector<std::uint32_t> rejected = {
+        makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0),
+        GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_256),
+    };
+    writePushbuffer(rejected);
+    writeGpfifoEntry(1, kPushbufferVirtBase, static_cast<std::uint32_t>(rejected.size()));
+    setUserdPut(2);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_ERROR_INVALID_VALUE);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_FALSE(getChannel(1)->getComputeEngineMethodState().inlineAddressUpperValid);
+    EXPECT_FALSE(getChannel(1)->getComputeEngineMethodState().inlineAddressValid);
 }
 
 TEST_F(GamComputeEngineTest, Inline256Rejected)
@@ -1466,4 +1523,59 @@ TEST_F(GamComputeEngineTest, OtherChannelHostReleaseCompletesAcquireWithoutDoorb
     EXPECT_FALSE(getChannel(1)->isPending());
     EXPECT_FALSE(getChannel(1)->isFaulted());
     EXPECT_EQ(readSemaphoreDword(0), 1U);
+}
+
+TEST_F(GamComputeEngineTest, SystemMemorySemaphoreCallbackRunsOnWorkerThread)
+{
+    setupChannel(1);
+
+    constexpr std::uint64_t   kSemaphoreBusAddr = 0x0000000040000000ULL;
+    std::vector<std::uint8_t> semaphoreHost(kPageSize, 0xA5U);
+    GamTestSystemMemory       systemMemory;
+    systemMemory.map(kSemaphoreBusAddr, semaphoreHost.data(), semaphoreHost.size());
+    CallbackThreadRecord record = {&systemMemory, {}};
+
+    GAMsystemMemoryInterface iface = {};
+    iface.read                     = &recordReadCallbackThread;
+    iface.write                    = &recordWriteCallbackThread;
+    iface.userData                 = &record;
+    ASSERT_EQ(gamGpuSetSystemMemoryInterface(m_gpu, &iface, 0), GAM_SUCCESS);
+
+    std::uint64_t semaphorePte = 0;
+    ASSERT_EQ(m_builder.getEntryPhysAddr(m_root, kSemaphoreVirtBase, 3, &semaphorePte), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.writeEntry(
+                  semaphorePte,
+                  gam::gmmu::makePageTableEntry(gam::memory::Aperture::SystemMemoryCoherent, kSemaphoreBusAddr)),
+              GAM_SUCCESS);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x11111111U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+
+    const pthread_t                  submitThread = pthread_self();
+    const std::vector<std::uint32_t> pb           = makeSchedulePb(0, kQmdVirtBase, true, true);
+    writePushbuffer(pb);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pb.size()));
+    setUserdPut(1);
+
+    pauseComputeWorker();
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
+    EXPECT_TRUE(record.threads.empty());
+
+    resumeComputeWorker();
+    waitComputeIdle();
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_TRUE(getLaunchSm()->lastLaunchResult().completed);
+
+    std::uint32_t payload = 0;
+    std::memcpy(&payload, semaphoreHost.data(), sizeof(payload));
+    EXPECT_EQ(payload, 0x11111111U);
+
+    ASSERT_FALSE(record.threads.empty());
+    for (const pthread_t& thread : record.threads)
+    {
+        EXPECT_EQ(pthread_equal(thread, submitThread), 0);
+    }
 }

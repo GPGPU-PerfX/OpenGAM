@@ -303,6 +303,9 @@ private:
     // Compute worker loop. Takes and releases m_mutex around waits, each grid, and acquire retries.
     void computeWorkerLoop();
 
+    // Wait on m_computeWorkerCond for up to retryIntervalNs, or until signaled. Caller holds m_mutex.
+    void waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs);
+
     // Service fetch units from the worker when not already inside a nested service. Caller holds m_mutex.
     void serviceFetchUnitsFromWorkerLocked();
 

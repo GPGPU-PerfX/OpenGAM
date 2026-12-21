@@ -20,8 +20,9 @@
  * leaves the channel on that method, keeps it pending, and first switches to the next pending channel in the same TSG
  * and run queue. Host methods implemented here include SET_OBJECT (binds the copy-engine or compute class), NOP, WFI,
  * YIELD, semaphore address and payload, semaphore acquire and release, and memory-operation words A through D. Engine
- * methods on subchannels 0 through 4 are forwarded to the GPU copy engine. The command processor does not expose a
- * public handle.
+ * methods on subchannels 0 through 4 are forwarded to the GPU compute engine when the subchannel is bound to the
+ * compute class, and to the GPU copy engine when the subchannel is bound to the copy-engine class or is unbound. The
+ * command processor does not expose a public handle.
  */
 
 #ifndef OPENGAM_CP_GAM_CMD_PROCESSOR_H

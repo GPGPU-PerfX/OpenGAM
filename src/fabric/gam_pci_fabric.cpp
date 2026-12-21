@@ -19,11 +19,13 @@ namespace fabric
 namespace
 {
 
+// =====================================================================================================================
 bool isBar1OrBar2(GAMbar bar)
 {
     return (bar == GAM_BAR_1) || (bar == GAM_BAR_2);
 }
 
+// =====================================================================================================================
 bool rangesOverlap(std::uint64_t aBase, std::uint64_t aSize, std::uint64_t bBase, std::uint64_t bSize)
 {
     if ((aSize == 0U) || (bSize == 0U))

@@ -53,11 +53,18 @@ Gpu::Gpu(int                ordinal,
 {
     pthread_mutex_init(&m_mutex, nullptr);
 
+#if defined(__APPLE__)
+    // macOS has no pthread_condattr_setclock. The default condition variable is fine because the acquire retry wait
+    // there uses a relative timeout.
+    pthread_cond_init(&m_computeWorkerCond, nullptr);
+#else
+    // Time the acquire retry wait against the monotonic clock, so system clock changes do not shorten or lengthen it.
     pthread_condattr_t condAttr;
     pthread_condattr_init(&condAttr);
     pthread_condattr_setclock(&condAttr, CLOCK_MONOTONIC);
     pthread_cond_init(&m_computeWorkerCond, &condAttr);
     pthread_condattr_destroy(&condAttr);
+#endif
 }
 
 // =====================================================================================================================
@@ -1096,6 +1103,31 @@ bool Gpu::computeWorkerHasRunnableWorkLocked() const
 }
 
 // =====================================================================================================================
+void Gpu::waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs)
+{
+#if defined(__APPLE__)
+    // macOS pthread_cond_timedwait measures its absolute timeout against the system clock, so wait a relative interval
+    // instead. A signal or broadcast still wakes the worker early.
+    timespec relativeTimeout = {};
+    relativeTimeout.tv_sec   = retryIntervalNs / (1000L * 1000L * 1000L);
+    relativeTimeout.tv_nsec  = retryIntervalNs % (1000L * 1000L * 1000L);
+    pthread_cond_timedwait_relative_np(&m_computeWorkerCond, &m_mutex, &relativeTimeout);
+#else
+    timespec absTimeout = {};
+    clock_gettime(CLOCK_MONOTONIC, &absTimeout);
+    absTimeout.tv_sec += retryIntervalNs / (1000L * 1000L * 1000L);
+    absTimeout.tv_nsec += retryIntervalNs % (1000L * 1000L * 1000L);
+    if (absTimeout.tv_nsec >= 1000L * 1000L * 1000L)
+    {
+        absTimeout.tv_sec += 1;
+        absTimeout.tv_nsec -= 1000L * 1000L * 1000L;
+    }
+
+    pthread_cond_timedwait(&m_computeWorkerCond, &m_mutex, &absTimeout);
+#endif
+}
+
+// =====================================================================================================================
 void Gpu::computeWorkerLoop()
 {
     // Model-only interval between Host semaphore acquire retries when the compute queue is empty. Not a hardware timing
@@ -1198,16 +1230,7 @@ void Gpu::computeWorkerLoop()
 
         if (stillAcquireStalled && queueEmpty && (!m_computeWorkerStop) && (!m_computeWorkerPaused))
         {
-            timespec absTimeout = {};
-            clock_gettime(CLOCK_MONOTONIC, &absTimeout);
-            absTimeout.tv_nsec += kAcquireRetryIntervalNs;
-            if (absTimeout.tv_nsec >= 1000L * 1000L * 1000L)
-            {
-                absTimeout.tv_sec += 1;
-                absTimeout.tv_nsec -= 1000L * 1000L * 1000L;
-            }
-
-            pthread_cond_timedwait(&m_computeWorkerCond, &m_mutex, &absTimeout);
+            waitComputeWorkerForAcquireRetryLocked(kAcquireRetryIntervalNs);
         }
 
         pthread_mutex_unlock(&m_mutex);

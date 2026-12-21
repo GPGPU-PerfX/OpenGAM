@@ -593,7 +593,8 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
     for (std::uint32_t i = 0; i < GAM_QMD_DWORD_COUNT; ++i)
     {
         const std::size_t byteIndex = static_cast<std::size_t>(i) * sizeof(std::uint32_t);
-        dwords[i]                   = static_cast<std::uint32_t>(bytes[byteIndex]) |
+
+        dwords[i] = static_cast<std::uint32_t>(bytes[byteIndex]) |
                     (static_cast<std::uint32_t>(bytes[byteIndex + 1U]) << 8) |
                     (static_cast<std::uint32_t>(bytes[byteIndex + 2U]) << 16) |
                     (static_cast<std::uint32_t>(bytes[byteIndex + 3U]) << 24);
@@ -856,7 +857,10 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
         const std::uint32_t inlineSize = GAM_FIELD_GET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, data);
         if (inlineSize != GAM_COMPUTE_INLINE_QMD_SIZE_384)
         {
-            result = GAM_ERROR_INVALID_VALUE;
+            // A rejected SET_INLINE_QMD_ADDRESS_A leaves no usable inline destination from an earlier A or B.
+            pMethodState->inlineAddressUpperValid = false;
+            pMethodState->inlineAddressValid      = false;
+            result                                = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to set inline qmd address a, result=%d", result);
             return result;
         }
