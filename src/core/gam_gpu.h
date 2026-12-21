@@ -137,8 +137,8 @@ public:
     ce::CopyEngine* getCopyEngine();
 
     // Create the compute engine bound to this GPU's GPU Memory Management Unit (GMMU), physical memory, and Graphics
-    // Processing Cluster (GPC) 0 / Texture Processing Cluster (TPC) 0 / Streaming Multiprocessor (SM) 0. Starts the
-    // compute worker thread. On failure, leave this GPU with no compute engine.
+    // Processing Cluster (GPC) 0 / Texture Processing Cluster (TPC) 0 / Streaming Multiprocessor (SM) 0. On failure,
+    // leave this GPU with no compute engine.
     GAMresult createComputeEngine();
 
     // Return the compute engine owned by this GPU, or null if none has been created.
@@ -175,6 +175,10 @@ public:
 
     // Bind this GPU's physical memory to the process bus router. Call after createDeviceMemory.
     void bindBusRouter();
+
+    // Start the compute worker thread. Call after every GPU component has been created, so the worker always runs on a
+    // fully created GPU.
+    GAMresult startComputeWorker();
 
     // Take the per-GPU lock for fabric inbound routing. Caller holds the fabric lock and does not already hold
     // this GPU lock.
@@ -296,9 +300,6 @@ private:
 
     // True when the compute queue has work or a channel is stopped on acquire. Caller holds m_mutex.
     bool computeWorkerHasRunnableWorkLocked() const;
-
-    // Start the compute worker thread. Caller owns m_pComputeEngine.
-    GAMresult startComputeWorker();
 
     // Request the compute worker to stop, wake it, and join without holding m_mutex.
     void stopComputeWorkerAndJoin();

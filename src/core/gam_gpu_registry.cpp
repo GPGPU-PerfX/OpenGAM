@@ -150,6 +150,16 @@ GAMresult GpuRegistry::create(Gpu**              ppGpu,
 
             pGpu->bindBusRouter();
 
+            // Start the compute worker only after every GPU component exists, so the worker never sees a missing
+            // compute engine or command processor.
+            result = pGpu->startComputeWorker();
+            if (result != GAM_SUCCESS)
+            {
+                delete pGpu;
+                GAM_LOG_ERROR("failed to create gpu, result=%d", result);
+                return result;
+            }
+
             m_pGpus[i] = pGpu;
             ++m_count;
             if (m_gpuHandleCounter == INT_MAX)

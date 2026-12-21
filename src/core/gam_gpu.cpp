@@ -222,41 +222,15 @@ void Gpu::reset()
 void Gpu::resetLocked()
 {
     // Drop queued compute grids before resetting components. The worker is not executing under this lock.
-    if (m_pComputeEngine != nullptr)
-    {
-        m_pComputeEngine->dropAllQueuedGrids();
-    }
+    m_pComputeEngine->dropAllQueuedGrids();
 
     // Registers are reset first because register banks control the units reset after them.
-    if (m_pRegisterFile != nullptr)
-    {
-        m_pRegisterFile->reset();
-    }
-
-    if (m_pCmdProcessor != nullptr)
-    {
-        m_pCmdProcessor->reset();
-    }
-
-    if (m_pCopyEngine != nullptr)
-    {
-        m_pCopyEngine->reset();
-    }
-
-    if (m_pComputeEngine != nullptr)
-    {
-        m_pComputeEngine->reset();
-    }
-
-    if (m_pGmmu != nullptr)
-    {
-        m_pGmmu->reset();
-    }
-
-    if (m_pPhysicalMemory != nullptr)
-    {
-        m_pPhysicalMemory->resetDeviceMemory();
-    }
+    m_pRegisterFile->reset();
+    m_pCmdProcessor->reset();
+    m_pCopyEngine->reset();
+    m_pComputeEngine->reset();
+    m_pGmmu->reset();
+    m_pPhysicalMemory->resetDeviceMemory();
 
     for (int i = 0; i < m_gpcCount; ++i)
     {
@@ -460,16 +434,6 @@ GAMresult Gpu::createComputeEngine()
     }
 
     m_pComputeEngine = pComputeEngine;
-
-    result = startComputeWorker();
-    if (result != GAM_SUCCESS)
-    {
-        delete m_pComputeEngine;
-        m_pComputeEngine = nullptr;
-        GAM_LOG_ERROR("failed to create gpu compute engine, result=%d", result);
-        return result;
-    }
-
     return result;
 }
 
@@ -1006,10 +970,7 @@ void Gpu::stopComputeWorkerAndJoin()
     pthread_join(m_computeWorkerThread, nullptr);
     m_computeWorkerStarted = false;
 
-    if (m_pComputeEngine != nullptr)
-    {
-        m_pComputeEngine->dropAllQueuedGrids();
-    }
+    m_pComputeEngine->dropAllQueuedGrids();
 }
 
 // =====================================================================================================================
@@ -1025,7 +986,7 @@ void* Gpu::computeWorkerThreadMain(void* pArg)
 // =====================================================================================================================
 void Gpu::serviceFetchUnitsFromWorkerLocked()
 {
-    if ((m_pCmdProcessor == nullptr) || m_computeWorkerServicingFetchUnits)
+    if (m_computeWorkerServicingFetchUnits)
     {
         return;
     }
@@ -1042,12 +1003,12 @@ void Gpu::serviceFetchUnitsFromWorkerLocked()
 // =====================================================================================================================
 bool Gpu::computeWorkerHasRunnableWorkLocked() const
 {
-    if ((m_pComputeEngine != nullptr) && (!m_pComputeEngine->isQueueEmpty()))
+    if (!m_pComputeEngine->isQueueEmpty())
     {
         return true;
     }
 
-    if ((m_pCmdProcessor != nullptr) && m_pCmdProcessor->hasChannelStoppedOnAcquire())
+    if (m_pCmdProcessor->hasChannelStoppedOnAcquire())
     {
         return true;
     }
@@ -1098,10 +1059,7 @@ void Gpu::computeWorkerLoop()
 
         if (m_computeWorkerStop)
         {
-            if (m_pComputeEngine != nullptr)
-            {
-                m_pComputeEngine->dropAllQueuedGrids();
-            }
+            m_pComputeEngine->dropAllQueuedGrids();
 
             pthread_mutex_unlock(&m_mutex);
             return;
@@ -1109,19 +1067,13 @@ void Gpu::computeWorkerLoop()
 
         bool servicedAfterWork = false;
 
-        if ((m_pComputeEngine != nullptr) && (!m_pComputeEngine->isQueueEmpty()))
+        if (!m_pComputeEngine->isQueueEmpty())
         {
             compute::QueuedGrid grid    = {};
             const bool          gotGrid = m_pComputeEngine->tryPopFrontQueuedGrid(&grid);
             if (gotGrid)
             {
-                const cp::CmdProcessor* pCmdProcessorConst = m_pCmdProcessor;
-                const cp::Channel*      pChannel           = nullptr;
-
-                if (pCmdProcessorConst != nullptr)
-                {
-                    pChannel = pCmdProcessorConst->getChannel(grid.channelId);
-                }
+                const cp::Channel* pChannel = m_pCmdProcessor->getChannel(grid.channelId);
 
                 const bool discard = ((pChannel == nullptr) || (!pChannel->isBound()) || pChannel->isFaulted() ||
                                       (pChannel->getUnbindGeneration() != grid.unbindGeneration) ||
@@ -1139,11 +1091,7 @@ void Gpu::computeWorkerLoop()
                     }
                     else
                     {
-                        if (m_pCmdProcessor != nullptr)
-                        {
-                            m_pCmdProcessor->faultChannel(executionResult.channelId,
-                                                          executionResult.mmuTranslationFault);
-                        }
+                        m_pCmdProcessor->faultChannel(executionResult.channelId, executionResult.mmuTranslationFault);
 
                         m_pComputeEngine->dropQueuedGridsForChannel(executionResult.channelId);
                         GAM_LOG_ERROR("asynchronous compute grid failed, result=%d", executionResult.result);
@@ -1154,13 +1102,13 @@ void Gpu::computeWorkerLoop()
 
         // Retry Host semaphore acquires whenever any channel is still waiting, including after a failed grid or when
         // the compute queue is empty.
-        if ((m_pCmdProcessor != nullptr) && m_pCmdProcessor->hasChannelStoppedOnAcquire() && (!servicedAfterWork))
+        if (m_pCmdProcessor->hasChannelStoppedOnAcquire() && (!servicedAfterWork))
         {
             serviceFetchUnitsFromWorkerLocked();
         }
 
-        const bool stillAcquireStalled = (m_pCmdProcessor != nullptr) && m_pCmdProcessor->hasChannelStoppedOnAcquire();
-        const bool queueEmpty          = (m_pComputeEngine == nullptr) || m_pComputeEngine->isQueueEmpty();
+        const bool stillAcquireStalled = m_pCmdProcessor->hasChannelStoppedOnAcquire();
+        const bool queueEmpty          = m_pComputeEngine->isQueueEmpty();
 
         if (stillAcquireStalled && queueEmpty && (!m_computeWorkerStop))
         {
