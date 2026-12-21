@@ -48,7 +48,7 @@ protected:
         m_pLaunchSm = new gam::sm::Sm(0);
         ASSERT_EQ(pthread_cond_init(&m_workerCond, nullptr), 0);
         ASSERT_EQ(gam::compute::ComputeEngine::create(
-                      &m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm, &m_workerCond),
+                      &m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, &m_pLaunchSm, 1, &m_workerCond),
                   GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(
                       &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine, &m_workerCond),
@@ -745,9 +745,9 @@ TEST(GamCmdProcessorCreateTest, RejectsNullOutPointerAndNullGmmuAndSecondCreateO
     gam::compute::ComputeEngine* pComputeEngine = nullptr;
     pthread_cond_t               workerCond;
     ASSERT_EQ(pthread_cond_init(&workerCond, nullptr), 0);
-    EXPECT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, pLaunchSm, nullptr),
+    EXPECT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, &pLaunchSm, 1, nullptr),
               GAM_ERROR_INVALID_VALUE);
-    ASSERT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, pLaunchSm, &workerCond),
+    ASSERT_EQ(gam::compute::ComputeEngine::create(&pComputeEngine, pGmmu, pPhysicalMemory, &pLaunchSm, 1, &workerCond),
               GAM_SUCCESS);
     ASSERT_NE(pComputeEngine, nullptr);
 

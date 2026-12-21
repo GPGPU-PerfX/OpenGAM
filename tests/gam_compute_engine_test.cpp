@@ -122,6 +122,26 @@ void encodeValidGridCtaQmd(std::uint32_t* pDwords, std::uint64_t programAddress)
     pDwords[39] = static_cast<std::uint32_t>(programAddress >> 32);
 }
 
+void encodeGridCtaQmd(std::uint32_t* pDwords,
+                      std::uint64_t  programAddress,
+                      std::uint32_t  gridWidth,
+                      std::uint32_t  gridHeight,
+                      std::uint32_t  gridDepth,
+                      std::uint32_t  ctaThreadDimension0,
+                      std::uint32_t  ctaThreadDimension1,
+                      std::uint32_t  ctaThreadDimension2,
+                      std::uint32_t  registerCount = 0U)
+{
+    encodeValidGridCtaQmd(pDwords, programAddress);
+    pDwords[32] = gridWidth;
+    pDwords[33] = gridHeight;
+    pDwords[34] = gridDepth;
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, 0U, ctaThreadDimension0);
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36], ctaThreadDimension1);
+    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, 0U, ctaThreadDimension2);
+    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_REGISTER_COUNT, pDwords[37], registerCount);
+}
+
 void encodeValidGridNullQmd(std::uint32_t* pDwords)
 {
     std::memset(pDwords, 0, GAM_QMD_SIZE_BYTES);
@@ -200,6 +220,18 @@ protected:
     void SetUp() override
     {
         ASSERT_EQ(::setenv("OPENGAM_DEVICE_MEMORY_SIZE", kTestDeviceMemorySizeEnv, 1), 0);
+        if (m_gpcCountEnv != nullptr)
+        {
+            ASSERT_EQ(::setenv("OPENGAM_GPC_COUNT", m_gpcCountEnv, 1), 0);
+        }
+        if (m_tpcCountPerGpcEnv != nullptr)
+        {
+            ASSERT_EQ(::setenv("OPENGAM_TPC_COUNT_PER_GPC", m_tpcCountPerGpcEnv, 1), 0);
+        }
+        if (m_smCountPerTpcEnv != nullptr)
+        {
+            ASSERT_EQ(::setenv("OPENGAM_SM_COUNT_PER_TPC", m_smCountPerTpcEnv, 1), 0);
+        }
         ASSERT_EQ(gamInit(0), GAM_SUCCESS);
         ASSERT_EQ(gamGpuCreate(&m_gpu, 0), GAM_SUCCESS);
         m_builder = GamTestPageTableBuilder(m_gpu, &m_allocator);
@@ -213,6 +245,9 @@ protected:
         // gamDeinit destroys the GPU, which stops and joins the worker thread.
         EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
+        ::unsetenv("OPENGAM_GPC_COUNT");
+        ::unsetenv("OPENGAM_TPC_COUNT_PER_GPC");
+        ::unsetenv("OPENGAM_SM_COUNT_PER_TPC");
     }
 
     std::uint64_t allocatePage()
@@ -306,6 +341,31 @@ protected:
         EXPECT_NE(pGpu->getComputeEngine(), nullptr);
         return pGpu->getGpc(0)->getTpc(0)->getSm(0);
     }
+
+    const gam::sm::Sm* getSmFlat(int flatIndex) const
+    {
+        const gam::core::Gpu* pGpu      = getGpu();
+        int                   remaining = flatIndex;
+        for (int gpcIndex = 0; gpcIndex < pGpu->gpcCount(); ++gpcIndex)
+        {
+            const gam::gpc::Gpc* pGpc = pGpu->getGpc(gpcIndex);
+            EXPECT_NE(pGpc, nullptr);
+            for (int tpcIndex = 0; tpcIndex < pGpc->tpcCount(); ++tpcIndex)
+            {
+                const gam::tpc::Tpc* pTpc = pGpc->getTpc(tpcIndex);
+                EXPECT_NE(pTpc, nullptr);
+                if (remaining < pTpc->smCount())
+                {
+                    return pTpc->getSm(remaining);
+                }
+                remaining -= pTpc->smCount();
+            }
+        }
+        ADD_FAILURE() << "flat SM index out of range: " << flatIndex;
+        return nullptr;
+    }
+
+    int smCount() const { return getGpu()->smCount(); }
 
     void writeGpfifoEntry(std::uint32_t index, std::uint64_t pbVirtAddr, std::uint32_t lengthDwords)
     {
@@ -454,6 +514,36 @@ protected:
         EXPECT_TRUE(waitForSemaphoreDword(markerOffset, payload));
     }
 
+    // Like runMarkerGridAndWait, but schedules a GRID_NULL so Streaming Multiprocessor (SM) launch results from earlier
+    // grids are left unchanged.
+    void runMarkerNullGridAndWait(std::uint64_t markerOffset, std::uint32_t payload)
+    {
+        std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+        encodeValidGridNullQmd(qmd);
+        encodeReleaseSlot(qmd,
+                          0U,
+                          true,
+                          GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD,
+                          false,
+                          false,
+                          kSemaphoreVirtBase + markerOffset,
+                          payload,
+                          0U);
+        ASSERT_EQ(writePhys(m_markerQmdPage, qmd, GAM_QMD_SIZE_BYTES), GAM_SUCCESS);
+
+        const std::vector<std::uint32_t> pb = makeSchedulePb(0, kMarkerQmdVirtBase, true, true);
+        ASSERT_EQ(writePhys(m_markerPbPage, pb.data(), pb.size() * sizeof(std::uint32_t)), GAM_SUCCESS);
+        const std::uint32_t gpfifoWords[2] = {
+            makeGpfifoWord0(kMarkerPushbufferVirtBase),
+            makeGpfifoWord1(kMarkerPushbufferVirtBase, static_cast<std::uint32_t>(pb.size())),
+        };
+        ASSERT_EQ(writePhys(m_markerGpfifoPage, gpfifoWords, sizeof(gpfifoWords)), GAM_SUCCESS);
+        const std::uint32_t put = 1;
+        ASSERT_EQ(writePhys(m_markerUserd + GAM_USERD_GPFIFO_PUT, &put, sizeof(put)), GAM_SUCCESS);
+        ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, kMarkerChannelId), GAM_SUCCESS);
+        EXPECT_TRUE(waitForSemaphoreDword(markerOffset, payload));
+    }
+
     void fillSemaphorePage(std::uint8_t value)
     {
         std::uint8_t bytes[kPageSize];
@@ -507,7 +597,10 @@ protected:
         return words;
     }
 
-    GAMgpu                  m_gpu = 0;
+    const char*             m_gpcCountEnv       = nullptr;
+    const char*             m_tpcCountPerGpcEnv = nullptr;
+    const char*             m_smCountPerTpcEnv  = nullptr;
+    GAMgpu                  m_gpu               = 0;
     GamTestPageAllocator    m_allocator{kTestDeviceMemorySize};
     GamTestPageTableBuilder m_builder{0, &m_allocator};
     std::uint64_t           m_runlist           = 0;
@@ -1038,8 +1131,7 @@ TEST_F(GamComputeEngineTest, ZeroGridDimensionCompletesWithoutThreads)
     EXPECT_FALSE(getChannel(1)->isFaulted());
 
     const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
-    EXPECT_TRUE(launch.launched);
-    EXPECT_TRUE(launch.completed);
+    EXPECT_FALSE(launch.launched);
     EXPECT_EQ(launch.completedCtaCount, 0U);
     EXPECT_EQ(launch.completedThreadCount, 0U);
 }
@@ -1732,4 +1824,327 @@ TEST_F(GamComputeEngineTest, SystemMemorySemaphoreCallbackRunsOnWorkerThread)
     {
         EXPECT_EQ(pthread_equal(thread, submitThread), 0);
     }
+}
+
+class GamCtaScheduling2x2x1Test : public GamComputeEngineTest
+{
+public:
+    GamCtaScheduling2x2x1Test()
+    {
+        m_gpcCountEnv       = "2";
+        m_tpcCountPerGpcEnv = "2";
+        m_smCountPerTpcEnv  = "1";
+    }
+};
+
+class GamCtaScheduling1x1x2Test : public GamComputeEngineTest
+{
+public:
+    GamCtaScheduling1x1x2Test()
+    {
+        m_gpcCountEnv       = "1";
+        m_tpcCountPerGpcEnv = "1";
+        m_smCountPerTpcEnv  = "2";
+    }
+};
+
+class GamCtaScheduling2x1x1Test : public GamComputeEngineTest
+{
+public:
+    GamCtaScheduling2x1x1Test()
+    {
+        m_gpcCountEnv       = "2";
+        m_tpcCountPerGpcEnv = "1";
+        m_smCountPerTpcEnv  = "1";
+    }
+};
+
+TEST_F(GamCtaScheduling2x2x1Test, EightCtasDistributeTwoPerSm)
+{
+    ASSERT_EQ(smCount(), 4);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 8U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x11111111U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x11111111U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const gam::sm::CtaLaunchResult& launch = getSmFlat(i)->lastLaunchResult();
+        EXPECT_TRUE(launch.launched) << "sm=" << i;
+        EXPECT_TRUE(launch.completed) << "sm=" << i;
+        EXPECT_EQ(launch.completedCtaCount, 2U) << "sm=" << i;
+        EXPECT_EQ(launch.completedThreadCount, 2U) << "sm=" << i;
+    }
+}
+
+TEST_F(GamCtaScheduling2x2x1Test, FewerCtasThanSmsLeaveTrailingSmsIdle)
+{
+    ASSERT_EQ(smCount(), 4);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x12121212U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x12121212U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    EXPECT_TRUE(getSmFlat(0)->lastLaunchResult().launched);
+    EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 1U);
+    EXPECT_TRUE(getSmFlat(1)->lastLaunchResult().launched);
+    EXPECT_EQ(getSmFlat(1)->lastLaunchResult().completedCtaCount, 1U);
+    EXPECT_FALSE(getSmFlat(2)->lastLaunchResult().launched);
+    EXPECT_FALSE(getSmFlat(3)->lastLaunchResult().launched);
+}
+
+TEST_F(GamCtaScheduling2x2x1Test, ConsecutiveSmallGridsContinueRoundRobinCursor)
+{
+    ASSERT_EQ(smCount(), 4);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd0[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd0, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd0, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x13131313U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd0);
+
+    std::uint32_t qmd1[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd1, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(qmd1,
+                      0U,
+                      true,
+                      GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD,
+                      false,
+                      false,
+                      kSemaphoreVirtBase + 4U,
+                      0x14141414U,
+                      0U);
+    ASSERT_EQ(writePhys(m_qmdPage1, qmd1, GAM_QMD_SIZE_BYTES), GAM_SUCCESS);
+
+    const std::vector<std::uint32_t> pb0 = makeSchedulePb(0, kQmdVirtBase, true, true);
+    writePushbuffer(pb0);
+    writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pb0.size()));
+    setUserdPut(1);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x13131313U));
+    EXPECT_TRUE(getSmFlat(0)->lastLaunchResult().launched);
+    EXPECT_FALSE(getSmFlat(1)->lastLaunchResult().launched);
+
+    const std::uint64_t              pb1Virt = kPushbufferVirtBase + 0x400;
+    const std::vector<std::uint32_t> pb1     = makeSchedulePb(0, kQmdVirtBase + kPageSize, false, true);
+    ASSERT_EQ(writePhys(m_pbPage + 0x400, pb1.data(), pb1.size() * sizeof(std::uint32_t)), GAM_SUCCESS);
+    writeGpfifoEntry(1, pb1Virt, static_cast<std::uint32_t>(pb1.size()));
+    setUserdPut(2);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
+    ASSERT_TRUE(waitForSemaphoreDword(4, 0x14141414U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    // The second GRID_CTA clears every SM result, then places its one CTA on SM 1.
+    EXPECT_FALSE(getSmFlat(0)->lastLaunchResult().launched);
+    EXPECT_TRUE(getSmFlat(1)->lastLaunchResult().launched);
+    EXPECT_EQ(getSmFlat(1)->lastLaunchResult().completedCtaCount, 1U);
+    EXPECT_FALSE(getSmFlat(2)->lastLaunchResult().launched);
+    EXPECT_FALSE(getSmFlat(3)->lastLaunchResult().launched);
+}
+
+TEST_F(GamCtaScheduling1x1x2Test, TwoSmsInOneTpcBothUsed)
+{
+    ASSERT_EQ(smCount(), 2);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 2U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x15151515U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x15151515U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    EXPECT_TRUE(getSmFlat(0)->lastLaunchResult().launched);
+    EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 1U);
+    EXPECT_TRUE(getSmFlat(1)->lastLaunchResult().launched);
+    EXPECT_EQ(getSmFlat(1)->lastLaunchResult().completedCtaCount, 1U);
+}
+
+TEST_F(GamCtaScheduling2x2x1Test, MultidimensionalGridRoundRobinsAcrossSms)
+{
+    ASSERT_EQ(smCount(), 4);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    // 3x2x2 = 12 CTAs → each of 4 SMs gets 3 CTAs.
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 3U, 2U, 2U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x16161616U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x16161616U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const gam::sm::CtaLaunchResult& launch = getSmFlat(i)->lastLaunchResult();
+        EXPECT_TRUE(launch.launched) << "sm=" << i;
+        EXPECT_TRUE(launch.completed) << "sm=" << i;
+        EXPECT_EQ(launch.completedCtaCount, 3U) << "sm=" << i;
+    }
+}
+
+TEST_F(GamCtaScheduling2x1x1Test, CtaFailureStopsGridAndSkipsLaterSms)
+{
+    ASSERT_EQ(smCount(), 2);
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0xAB);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes];
+    std::memset(program, 0, sizeof(program));
+    program[0] = 0x21;
+    program[1] = 0x72;
+    writeProgramBytes(0, program, sizeof(program));
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x17171717U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerNullGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xABABABABU);
+
+    EXPECT_TRUE(getSmFlat(0)->lastLaunchResult().launched);
+    EXPECT_FALSE(getSmFlat(0)->lastLaunchResult().completed);
+    EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 0U);
+    EXPECT_FALSE(getSmFlat(1)->lastLaunchResult().launched);
+}
+
+TEST_F(GamCtaScheduling2x2x1Test, ZeroGridDimensionSucceedsWithoutCtas)
+{
+    ASSERT_EQ(smCount(), 4);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 0U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x18181818U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x18181818U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    for (int i = 0; i < 4; ++i)
+    {
+        EXPECT_FALSE(getSmFlat(i)->lastLaunchResult().launched) << "sm=" << i;
+        EXPECT_EQ(getSmFlat(i)->lastLaunchResult().completedCtaCount, 0U) << "sm=" << i;
+    }
+}
+
+TEST_F(GamCtaScheduling2x1x1Test, ResetClearsRoundRobinCursor)
+{
+    ASSERT_EQ(smCount(), 2);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x19191919U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x19191919U));
+    EXPECT_TRUE(getSmFlat(0)->lastLaunchResult().launched);
+    EXPECT_FALSE(getSmFlat(1)->lastLaunchResult().launched);
+
+    ASSERT_EQ(gamGpuReset(m_gpu), GAM_SUCCESS);
+
+    // Device memory is cleared by reset; rebuild the channel and program mapping.
+    m_runlist = allocatePage();
+    m_userd   = allocatePage();
+    ASSERT_EQ(m_userd % gam::cp::kUserdAlign, 0U);
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x1A1A1A1AU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x1A1A1A1AU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    EXPECT_TRUE(getSmFlat(0)->lastLaunchResult().launched);
+    EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 1U);
+    EXPECT_FALSE(getSmFlat(1)->lastLaunchResult().launched);
+}
+
+TEST_F(GamComputeEngineTest, CtaThreadCountAboveLimitFaultsChannel)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0xCD);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1025U, 1U, 1U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x1B1B1B1BU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xCDCDCDCDU);
+}
+
+TEST_F(GamComputeEngineTest, CtaRegisterFileAboveLimitFaultsChannel)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0xEF);
+
+    // 1024 threads warp-rounded stay 1024; registerCount 65 → 65*1024 > 65536.
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 32U, 32U, 1U, 65U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x1C1C1C1CU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xEFEFEFEFU);
+}
+
+TEST_F(GamComputeEngineTest, LegalCtaResourceLimitsSucceed)
+{
+    setupChannel(1);
+    fillSemaphorePage(0x00);
+
+    // 1024 threads and registerCount 64 → 64*1024 == 65536, which is accepted.
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 32U, 32U, 1U, 64U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x1D1D1D1DU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x1D1D1D1DU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
+    EXPECT_TRUE(launch.launched);
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedCtaCount, 1U);
+    EXPECT_EQ(launch.completedThreadCount, 1024U);
 }

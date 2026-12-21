@@ -261,81 +261,77 @@ GAMresult Sm::executeThread(gmmu::Gmmu*             pGmmu,
 }
 
 // =====================================================================================================================
-GAMresult Sm::executeCtaLaunch(const compute::CtaLaunchDescriptor& descriptor,
-                               gmmu::Gmmu*                         pGmmu,
-                               memory::PhysicalMemory*             pPhysicalMemory,
-                               bool*                               pMmuTranslationFault)
+void Sm::clearLastLaunchResult()
+{
+    m_lastLaunchResult = {};
+}
+
+// =====================================================================================================================
+void Sm::markLastLaunchCompleted()
+{
+    m_lastLaunchResult.completed = true;
+}
+
+// =====================================================================================================================
+GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
+                         std::uint32_t                       ctaX,
+                         std::uint32_t                       ctaY,
+                         std::uint32_t                       ctaZ,
+                         gmmu::Gmmu*                         pGmmu,
+                         memory::PhysicalMemory*             pPhysicalMemory,
+                         bool*                               pMmuTranslationFault)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pPhysicalMemory != nullptr);
 
-    if (pMmuTranslationFault != nullptr)
+    (void)ctaX;
+    (void)ctaY;
+    (void)ctaZ;
+
+    if (!m_lastLaunchResult.launched)
     {
-        *pMmuTranslationFault = false;
+        m_lastLaunchResult.launched             = true;
+        m_lastLaunchResult.completed            = false;
+        m_lastLaunchResult.completedCtaCount    = 0;
+        m_lastLaunchResult.completedThreadCount = 0;
+        std::memset(m_lastLaunchResult.lastThreadRegisters, 0, sizeof(m_lastLaunchResult.lastThreadRegisters));
     }
 
-    m_lastLaunchResult                      = {};
-    m_lastLaunchResult.launched             = true;
-    m_lastLaunchResult.completed            = false;
-    m_lastLaunchResult.completedCtaCount    = 0;
-    m_lastLaunchResult.completedThreadCount = 0;
-    std::memset(m_lastLaunchResult.lastThreadRegisters, 0, sizeof(m_lastLaunchResult.lastThreadRegisters));
+    const std::uint32_t dim0 = descriptor.ctaThreadDimension0;
+    const std::uint32_t dim1 = descriptor.ctaThreadDimension1;
+    const std::uint32_t dim2 = descriptor.ctaThreadDimension2;
 
-    const std::uint32_t gridWidth  = descriptor.gridWidth;
-    const std::uint32_t gridHeight = descriptor.gridHeight;
-    const std::uint32_t gridDepth  = descriptor.gridDepth;
-    const std::uint32_t dim0       = descriptor.ctaThreadDimension0;
-    const std::uint32_t dim1       = descriptor.ctaThreadDimension1;
-    const std::uint32_t dim2       = descriptor.ctaThreadDimension2;
-
-    if ((gridWidth == 0U) || (gridHeight == 0U) || (gridDepth == 0U) || (dim0 == 0U) || (dim1 == 0U) || (dim2 == 0U))
+    for (std::uint32_t threadZ = 0; threadZ < dim2; ++threadZ)
     {
-        m_lastLaunchResult.completed = true;
-        return result;
-    }
-
-    for (std::uint32_t ctaZ = 0; ctaZ < gridDepth; ++ctaZ)
-    {
-        for (std::uint32_t ctaY = 0; ctaY < gridHeight; ++ctaY)
+        for (std::uint32_t threadY = 0; threadY < dim1; ++threadY)
         {
-            for (std::uint32_t ctaX = 0; ctaX < gridWidth; ++ctaX)
+            for (std::uint32_t threadX = 0; threadX < dim0; ++threadX)
             {
-                for (std::uint32_t threadZ = 0; threadZ < dim2; ++threadZ)
+                std::uint32_t registers[kGeneralPurposeRegisterCount];
+                std::memset(registers, 0, sizeof(registers));
+
+                result = executeThread(pGmmu,
+                                       pPhysicalMemory,
+                                       descriptor.instanceBlockAperture,
+                                       descriptor.instanceBlockPhysAddr,
+                                       descriptor.programAddress,
+                                       registers,
+                                       pMmuTranslationFault);
+                if (result != GAM_SUCCESS)
                 {
-                    for (std::uint32_t threadY = 0; threadY < dim1; ++threadY)
-                    {
-                        for (std::uint32_t threadX = 0; threadX < dim0; ++threadX)
-                        {
-                            std::uint32_t registers[kGeneralPurposeRegisterCount];
-                            std::memset(registers, 0, sizeof(registers));
-
-                            result = executeThread(pGmmu,
-                                                   pPhysicalMemory,
-                                                   descriptor.instanceBlockAperture,
-                                                   descriptor.instanceBlockPhysAddr,
-                                                   descriptor.programAddress,
-                                                   registers,
-                                                   pMmuTranslationFault);
-                            if (result != GAM_SUCCESS)
-                            {
-                                GAM_LOG_ERROR("failed to execute cta launch thread, result=%d", result);
-                                return result;
-                            }
-
-                            std::memcpy(m_lastLaunchResult.lastThreadRegisters, registers, sizeof(registers));
-                            ++m_lastLaunchResult.completedThreadCount;
-                        }
-                    }
+                    GAM_LOG_ERROR("failed to execute cta thread, result=%d", result);
+                    return result;
                 }
 
-                ++m_lastLaunchResult.completedCtaCount;
+                std::memcpy(m_lastLaunchResult.lastThreadRegisters, registers, sizeof(registers));
+                ++m_lastLaunchResult.completedThreadCount;
             }
         }
     }
 
-    m_lastLaunchResult.completed = true;
+    ++m_lastLaunchResult.completedCtaCount;
     return result;
 }
 

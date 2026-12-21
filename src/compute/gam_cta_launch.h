@@ -52,7 +52,8 @@ struct CtaLaunchDescriptor
     // Cooperative Thread Array (CTA) thread dimension 2.
     std::uint32_t ctaThreadDimension2;
 
-    // Register count from the Queue Meta Data (QMD). Stored in the descriptor; not used as an execution limit.
+    // Register count from the Queue Meta Data (QMD). Used with the warp-rounded Cooperative Thread Array (CTA)
+    // thread count when checking the per-CTA register-file limit.
     std::uint32_t registerCount;
 
     // Barrier count from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.

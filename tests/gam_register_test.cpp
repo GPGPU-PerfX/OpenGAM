@@ -99,7 +99,7 @@ protected:
         m_pLaunchSm = new gam::sm::Sm(0);
         ASSERT_EQ(pthread_cond_init(&m_workerCond, nullptr), 0);
         ASSERT_EQ(gam::compute::ComputeEngine::create(
-                      &m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, m_pLaunchSm, &m_workerCond),
+                      &m_pComputeEngine, m_pGmmu, m_pPhysicalMemory, &m_pLaunchSm, 1, &m_workerCond),
                   GAM_SUCCESS);
         ASSERT_EQ(gam::cp::CmdProcessor::create(
                       &m_pCmdProcessor, m_pGmmu, m_pPhysicalMemory, m_pCopyEngine, m_pComputeEngine, &m_workerCond),

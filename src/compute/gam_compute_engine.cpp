@@ -5,6 +5,8 @@
 
 #include "gam_compute_engine.h"
 
+#include "gam_cta_distributor.h"
+
 #include "gam_assert.h"
 #include "gam_compute_engine_methods.h"
 #include "gam_field.h"
@@ -283,17 +285,17 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
 // =====================================================================================================================
 ComputeEngine::ComputeEngine(gmmu::Gmmu*             pGmmu,
                              memory::PhysicalMemory* pPhysicalMemory,
-                             sm::Sm*                 pLaunchSm,
+                             CtaDistributor*         pCtaDistributor,
                              pthread_cond_t*         pWorkerCond)
     : m_pGmmu(pGmmu)
     , m_pPhysicalMemory(pPhysicalMemory)
-    , m_pLaunchSm(pLaunchSm)
+    , m_pCtaDistributor(pCtaDistributor)
     , m_pWorkerCond(pWorkerCond)
     , m_resetGeneration(0)
 {
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pPhysicalMemory != nullptr);
-    GAM_ASSERT(pLaunchSm != nullptr);
+    GAM_ASSERT(pCtaDistributor != nullptr);
     GAM_ASSERT(pWorkerCond != nullptr);
 }
 
@@ -301,22 +303,33 @@ ComputeEngine::ComputeEngine(gmmu::Gmmu*             pGmmu,
 GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
                                 gmmu::Gmmu*             pGmmu,
                                 memory::PhysicalMemory* pPhysicalMemory,
-                                sm::Sm*                 pLaunchSm,
+                                sm::Sm**                ppSms,
+                                int                     smCount,
                                 pthread_cond_t*         pWorkerCond)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppComputeEngine == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (pLaunchSm == nullptr) ||
-        (pWorkerCond == nullptr))
+    if ((ppComputeEngine == nullptr) || (pGmmu == nullptr) || (pPhysicalMemory == nullptr) || (ppSms == nullptr) ||
+        (smCount < 1) || (pWorkerCond == nullptr))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
         return result;
     }
 
-    ComputeEngine* pComputeEngine = new (std::nothrow) ComputeEngine(pGmmu, pPhysicalMemory, pLaunchSm, pWorkerCond);
+    CtaDistributor* pCtaDistributor = nullptr;
+    result                          = CtaDistributor::create(&pCtaDistributor, ppSms, smCount);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
+        return result;
+    }
+
+    ComputeEngine* pComputeEngine =
+        new (std::nothrow) ComputeEngine(pGmmu, pPhysicalMemory, pCtaDistributor, pWorkerCond);
     if (pComputeEngine == nullptr)
     {
+        delete pCtaDistributor;
         result = GAM_ERROR_OUT_OF_MEMORY;
         GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
         return result;
@@ -327,13 +340,18 @@ GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
 }
 
 // =====================================================================================================================
-ComputeEngine::~ComputeEngine() = default;
+ComputeEngine::~ComputeEngine()
+{
+    delete m_pCtaDistributor;
+    m_pCtaDistributor = nullptr;
+}
 
 // =====================================================================================================================
 void ComputeEngine::reset()
 {
     dropAllQueuedGrids();
     ++m_resetGeneration;
+    m_pCtaDistributor->reset();
 }
 
 // =====================================================================================================================
@@ -393,7 +411,7 @@ void ComputeEngine::executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResu
 
     GAM_ASSERT(pGrid != nullptr);
     GAM_ASSERT(pResult != nullptr);
-    GAM_ASSERT(m_pLaunchSm != nullptr);
+    GAM_ASSERT(m_pCtaDistributor != nullptr);
 
     pResult->channelId           = pGrid->channelId;
     pResult->completed           = false;
@@ -402,7 +420,7 @@ void ComputeEngine::executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResu
 
     if (!pGrid->isGridNull)
     {
-        result = m_pLaunchSm->executeCtaLaunch(pGrid->descriptor, m_pGmmu, m_pPhysicalMemory, &mmuTranslationFault);
+        result = m_pCtaDistributor->executeGrid(pGrid->descriptor, m_pGmmu, m_pPhysicalMemory, &mmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             pResult->result              = result;
@@ -663,7 +681,7 @@ GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockA
 
     GAM_ASSERT(pMethodState != nullptr);
     GAM_ASSERT(pMethodState->lastDecodedQmdValid);
-    GAM_ASSERT(m_pLaunchSm != nullptr);
+    GAM_ASSERT(m_pCtaDistributor != nullptr);
 
     QueuedGrid grid = {};
 
