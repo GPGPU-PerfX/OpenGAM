@@ -131,8 +131,8 @@ public:
     // Return true when a GPFIFO or push-buffer fault has frozen this channel.
     bool isFaulted() const;
 
-    // Return the bind generation. It increases when a bound channel is unbound.
-    std::uint64_t getBindGeneration() const;
+    // Return the unbind generation. It increases when a bound channel is unbound.
+    std::uint64_t getUnbindGeneration() const;
 
     // Return the open push-buffer decode state.
     const PushbufferDecodeState& getPushbufferDecodeState() const;
@@ -234,8 +234,8 @@ private:
     // True when a GPFIFO or push-buffer fault has frozen this channel.
     bool m_faulted;
 
-    // Bind generation. Increases when a bound channel becomes unbound.
-    std::uint64_t m_bindGeneration;
+    // Unbind generation. Increases when a bound channel becomes unbound.
+    std::uint64_t m_unbindGeneration;
 
     // Open push-buffer method sequence, if any.
     PushbufferDecodeState m_pbState;

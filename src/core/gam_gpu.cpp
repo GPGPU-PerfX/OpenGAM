@@ -1124,7 +1124,7 @@ void Gpu::computeWorkerLoop()
                 }
 
                 const bool discard = ((pChannel == nullptr) || (!pChannel->isBound()) || pChannel->isFaulted() ||
-                                      (pChannel->getBindGeneration() != grid.bindGeneration) ||
+                                      (pChannel->getUnbindGeneration() != grid.unbindGeneration) ||
                                       (grid.resetGeneration != m_pComputeEngine->getResetGeneration()));
 
                 if (!discard)

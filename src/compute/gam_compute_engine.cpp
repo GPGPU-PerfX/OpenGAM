@@ -656,7 +656,7 @@ void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
 GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockAperture,
                                             std::uint64_t             instBlockPhysAddr,
                                             std::uint32_t             channelId,
-                                            std::uint64_t             bindGeneration,
+                                            std::uint64_t             unbindGeneration,
                                             ComputeEngineMethodState* pMethodState)
 {
     GAMresult result = GAM_SUCCESS;
@@ -668,7 +668,7 @@ GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockA
     QueuedGrid grid = {};
 
     grid.channelId             = channelId;
-    grid.bindGeneration        = bindGeneration;
+    grid.unbindGeneration      = unbindGeneration;
     grid.resetGeneration       = m_resetGeneration;
     grid.instanceBlockAperture = instBlockAperture;
     grid.instanceBlockPhysAddr = instBlockPhysAddr;
@@ -746,7 +746,7 @@ GAMresult ComputeEngine::releaseCompletionSemaphores(memory::Aperture  instBlock
 GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockAperture,
                                        std::uint64_t             instBlockPhysAddr,
                                        std::uint32_t             channelId,
-                                       std::uint64_t             bindGeneration,
+                                       std::uint64_t             unbindGeneration,
                                        ComputeEngineMethodState* pMethodState,
                                        std::uint32_t             methodByteAddr,
                                        std::uint32_t             data,
@@ -803,7 +803,7 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
             return result;
         }
 
-        result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, bindGeneration, pMethodState);
+        result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, unbindGeneration, pMethodState);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
@@ -838,7 +838,8 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
                 return result;
             }
 
-            result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, bindGeneration, pMethodState);
+            result =
+                launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, unbindGeneration, pMethodState);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);

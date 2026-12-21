@@ -87,8 +87,8 @@ struct QueuedGrid
     // Channel that scheduled this grid.
     std::uint32_t channelId;
 
-    // Channel bind generation sampled when this grid was enqueued.
-    std::uint64_t bindGeneration;
+    // Channel unbind generation sampled when this grid was enqueued.
+    std::uint64_t unbindGeneration;
 
     // Compute-engine reset generation sampled when this grid was enqueued.
     std::uint64_t resetGeneration;
@@ -155,7 +155,7 @@ public:
     GAMresult executeMethod(memory::Aperture          instBlockAperture,
                             std::uint64_t             instBlockPhysAddr,
                             std::uint32_t             channelId,
-                            std::uint64_t             bindGeneration,
+                            std::uint64_t             unbindGeneration,
                             ComputeEngineMethodState* pMethodState,
                             std::uint32_t             methodByteAddr,
                             std::uint32_t             data,
@@ -228,7 +228,7 @@ private:
     GAMresult launchValidatedQmd(memory::Aperture          instBlockAperture,
                                  std::uint64_t             instBlockPhysAddr,
                                  std::uint32_t             channelId,
-                                 std::uint64_t             bindGeneration,
+                                 std::uint64_t             unbindGeneration,
                                  ComputeEngineMethodState* pMethodState);
 
     // Release each enabled completion-release semaphore slot in slot order after a successful grid completion.
