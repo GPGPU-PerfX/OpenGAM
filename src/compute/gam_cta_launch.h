@@ -30,8 +30,7 @@ struct CtaLaunchDescriptor
     // Constant-buffer valid bits, indexed 0 through 7.
     bool constantBufferValid[GAM_QMD_CONSTANT_BUFFER_COUNT];
 
-    // Constant-buffer slots 0 through 7. Stored in the descriptor; the Streaming Multiprocessor (SM) does not read
-    // them.
+    // Constant-buffer slots 0 through 7. The Streaming Multiprocessor (SM) reads them for LDC and ULDC.
     DecodedConstantBuffer constantBuffers[GAM_QMD_CONSTANT_BUFFER_COUNT];
 
     // Grid width.

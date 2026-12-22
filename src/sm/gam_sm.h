@@ -77,9 +77,9 @@ public:
     // Execute one Cooperative Thread Array (CTA) at coordinates (ctaX, ctaY, ctaZ) from descriptor. Virtual
     // translations use the page directory in the instance block carried by the descriptor. When
     // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with a Memory
-    // Management Unit (MMU) mapping or permission error. Instruction-fetch translations do not write a fault-buffer
-    // entry. The CTA coordinates are accepted for later special-register reads and are unused by the current
-    // instruction subset.
+    // Management Unit (MMU) mapping or permission error. Instruction-fetch, constant-buffer, and global-store
+    // translations do not write a fault-buffer entry. The CTA coordinates are accepted for later special-register
+    // reads and are unused by the current instruction subset.
     GAMresult executeCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
@@ -115,20 +115,45 @@ private:
                           std::uint64_t           size,
                           bool*                   pMmuTranslationFault) const;
 
+    // Write size bytes from pSrc to virtAddr through the instance-block page directory.
+    GAMresult writeVirtual(gmmu::Gmmu*             pGmmu,
+                           memory::PhysicalMemory* pPhysicalMemory,
+                           memory::Aperture        instBlockAperture,
+                           std::uint64_t           instBlockPhysAddr,
+                           std::uint64_t           virtAddr,
+                           const void*             pSrc,
+                           std::uint64_t           size,
+                           bool*                   pMmuTranslationFault) const;
+
     // Read one general-purpose register. The zero register always returns 0.
     static std::uint32_t readRegister(const std::uint32_t* pRegisters, std::uint32_t index);
 
     // Write one general-purpose register. Writes to the zero register are discarded.
     static void writeRegister(std::uint32_t* pRegisters, std::uint32_t index, std::uint32_t value);
 
-    // Execute one thread starting at programAddress until EXIT, an error, or the step limit.
-    GAMresult executeThread(gmmu::Gmmu*             pGmmu,
-                            memory::PhysicalMemory* pPhysicalMemory,
-                            memory::Aperture        instBlockAperture,
-                            std::uint64_t           instBlockPhysAddr,
-                            std::uint64_t           programAddress,
-                            std::uint32_t*          pRegisters,
-                            bool*                   pMmuTranslationFault) const;
+    // Read one uniform register. The uniform zero register always returns 0.
+    static std::uint32_t readUniformRegister(const std::uint32_t* pUniformRegisters, std::uint32_t index);
+
+    // Write one uniform register. Writes to the uniform zero register are discarded.
+    static void writeUniformRegister(std::uint32_t* pUniformRegisters, std::uint32_t index, std::uint32_t value);
+
+    // Read accessBytes from constant-buffer bank at offset into pDst.
+    GAMresult readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
+                                 gmmu::Gmmu*                         pGmmu,
+                                 memory::PhysicalMemory*             pPhysicalMemory,
+                                 std::uint32_t                       bank,
+                                 std::uint32_t                       offset,
+                                 std::uint32_t                       accessBytes,
+                                 void*                               pDst,
+                                 bool*                               pMmuTranslationFault) const;
+
+    // Execute one thread starting at the program address in descriptor until EXIT, an error, or the step limit.
+    GAMresult executeThread(const compute::CtaLaunchDescriptor& descriptor,
+                            gmmu::Gmmu*                         pGmmu,
+                            memory::PhysicalMemory*             pPhysicalMemory,
+                            std::uint32_t*                      pRegisters,
+                            std::uint32_t*                      pUniformRegisters,
+                            bool*                               pMmuTranslationFault) const;
 
     // Stable index within the parent Texture Processing Cluster (TPC), assigned for the lifetime of this Streaming
     // Multiprocessor (SM).
