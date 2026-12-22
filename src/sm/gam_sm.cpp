@@ -386,191 +386,363 @@ GAMresult Sm::readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
 }
 
 // =====================================================================================================================
-GAMresult Sm::executeThread(const compute::CtaLaunchDescriptor& descriptor,
-                            gmmu::Gmmu*                         pGmmu,
-                            memory::PhysicalMemory*             pPhysicalMemory,
-                            std::uint32_t*                      pRegisters,
-                            std::uint32_t*                      pUniformRegisters,
-                            bool*                               pMmuTranslationFault) const
+GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
+                                 gmmu::Gmmu*                         pGmmu,
+                                 memory::PhysicalMemory*             pPhysicalMemory,
+                                 ThreadExecutionState*               pThreadState,
+                                 std::uint32_t*                      pUniformRegisters,
+                                 std::uint32_t                       ctaX,
+                                 std::uint32_t                       ctaY,
+                                 std::uint32_t                       ctaZ,
+                                 bool*                               pExited,
+                                 bool*                               pMmuTranslationFault) const
 {
-    GAMresult     result = GAM_SUCCESS;
-    std::uint64_t pc     = descriptor.programAddress;
+    GAMresult result = GAM_SUCCESS;
 
-    for (std::uint32_t step = 0; step < kMaxInstructionsPerThread; ++step)
+    GAM_ASSERT(pThreadState != nullptr);
+    GAM_ASSERT(pUniformRegisters != nullptr);
+    GAM_ASSERT(pExited != nullptr);
+
+    *pExited = false;
+
+    std::uint8_t instructionBytes[kInstructionWordBytes];
+
+    result = readVirtual(pGmmu,
+                         pPhysicalMemory,
+                         descriptor.instanceBlockAperture,
+                         descriptor.instanceBlockPhysAddr,
+                         pThreadState->programCounter,
+                         instructionBytes,
+                         kInstructionWordBytes,
+                         pMmuTranslationFault);
+    if (result != GAM_SUCCESS)
     {
-        std::uint8_t instructionBytes[kInstructionWordBytes];
+        GAM_LOG_ERROR("failed to fetch sm instruction, result=%d", result);
+        return result;
+    }
+
+    const DecodedInstruction decoded = decodeInstructionWord(instructionBytes);
+    if (decoded.opcode == DecodedOpcode::Nop)
+    {
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Exit)
+    {
+        *pExited = true;
+    }
+    else if (decoded.opcode == DecodedOpcode::Mov)
+    {
+        const std::uint32_t value = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Ldc)
+    {
+        std::uint8_t data[8];
+        std::memset(data, 0, sizeof(data));
+
+        result = readConstantBuffer(descriptor,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    decoded.constantBank,
+                                    decoded.constantOffset,
+                                    decoded.accessBytes,
+                                    data,
+                                    pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute ldc, result=%d", result);
+            return result;
+        }
+
+        std::uint32_t lower = 0;
+        std::memcpy(&lower, data, sizeof(lower));
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, lower);
+
+        if (decoded.accessBytes == 8U)
+        {
+            std::uint32_t upper = 0;
+            std::memcpy(&upper, data + 4, sizeof(upper));
+            if (decoded.destinationRegister != kZeroRegisterIndex)
+            {
+                Sm::writeRegister(pThreadState->registers, decoded.destinationRegister + 1U, upper);
+            }
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Uldc)
+    {
+        std::uint8_t data[8];
+        std::memset(data, 0, sizeof(data));
+
+        result = readConstantBuffer(descriptor,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    decoded.constantBank,
+                                    decoded.constantOffset,
+                                    decoded.accessBytes,
+                                    data,
+                                    pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute uldc, result=%d", result);
+            return result;
+        }
+
+        std::uint32_t lower = 0;
+        std::uint32_t upper = 0;
+        std::memcpy(&lower, data, sizeof(lower));
+        std::memcpy(&upper, data + 4, sizeof(upper));
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, lower);
+        if (decoded.destinationRegister != kUniformZeroRegisterIndex)
+        {
+            Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister + 1U, upper);
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Iadd3)
+    {
+        const std::uint32_t a = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       b = 0;
+
+        if (decoded.iadd3SecondSourceKind == Iadd3SecondSourceKind::Register)
+        {
+            b = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        }
+        else if (decoded.iadd3SecondSourceKind == Iadd3SecondSourceKind::Immediate)
+        {
+            b = decoded.immediate;
+        }
+        else
+        {
+            b = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, a + b);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Stg)
+    {
+        if ((decoded.accessBytes != 4U) || ((decoded.memoryImmediateOffset & 3) != 0))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute stg, misaligned or unsupported width, result=%d", result);
+            return result;
+        }
+
+        // Descriptor contents are an address-space / cache-policy tag. The store address is the register pair
+        // plus the signed immediate offset.
+
+        const std::uint32_t addressLow  = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t addressHigh = Sm::readRegister(
+            pThreadState->registers,
+            (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
+        const std::uint64_t baseAddress =
+            (static_cast<std::uint64_t>(addressHigh) << 32) | static_cast<std::uint64_t>(addressLow);
+        const std::uint64_t virtAddr =
+            static_cast<std::uint64_t>(static_cast<std::int64_t>(baseAddress) + decoded.memoryImmediateOffset);
+        if ((virtAddr & 3U) != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute stg, misaligned address, result=%d", result);
+            return result;
+        }
+
+        const std::uint32_t data = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+
+        result = writeVirtual(pGmmu,
+                              pPhysicalMemory,
+                              descriptor.instanceBlockAperture,
+                              descriptor.instanceBlockPhysAddr,
+                              virtAddr,
+                              &data,
+                              sizeof(data),
+                              pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute stg, result=%d", result);
+            return result;
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Ldg)
+    {
+        if ((decoded.accessBytes != 4U) && (decoded.accessBytes != 8U))
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute ldg, unsupported width, result=%d", result);
+            return result;
+        }
+
+        // Descriptor contents are an address-space / cache-policy tag. The load address is the register pair plus
+        // the signed immediate offset.
+
+        const std::uint32_t addressLow  = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t addressHigh = Sm::readRegister(
+            pThreadState->registers,
+            (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
+        const std::uint64_t baseAddress =
+            (static_cast<std::uint64_t>(addressHigh) << 32) | static_cast<std::uint64_t>(addressLow);
+        const std::uint64_t virtAddr =
+            static_cast<std::uint64_t>(static_cast<std::int64_t>(baseAddress) + decoded.memoryImmediateOffset);
+        if ((virtAddr & (static_cast<std::uint64_t>(decoded.accessBytes) - 1U)) != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute ldg, misaligned address, result=%d", result);
+            return result;
+        }
+
+        std::uint8_t data[8];
+        std::memset(data, 0, sizeof(data));
 
         result = readVirtual(pGmmu,
                              pPhysicalMemory,
                              descriptor.instanceBlockAperture,
                              descriptor.instanceBlockPhysAddr,
-                             pc,
-                             instructionBytes,
-                             kInstructionWordBytes,
+                             virtAddr,
+                             data,
+                             decoded.accessBytes,
                              pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
-            GAM_LOG_ERROR("failed to fetch sm instruction, result=%d", result);
+            GAM_LOG_ERROR("failed to execute ldg, result=%d", result);
             return result;
         }
 
-        const DecodedInstruction decoded = decodeInstructionWord(instructionBytes);
-        if (decoded.opcode == DecodedOpcode::Nop)
+        std::uint32_t lower = 0;
+        std::memcpy(&lower, data, sizeof(lower));
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, lower);
+
+        if (decoded.accessBytes == 8U)
         {
-            pc += kInstructionWordBytes;
-        }
-        else if (decoded.opcode == DecodedOpcode::Exit)
-        {
-            return result;
-        }
-        else if (decoded.opcode == DecodedOpcode::Mov)
-        {
-            const std::uint32_t value = Sm::readRegister(pRegisters, decoded.sourceRegister);
-            Sm::writeRegister(pRegisters, decoded.destinationRegister, value);
-            pc += kInstructionWordBytes;
-        }
-        else if (decoded.opcode == DecodedOpcode::Ldc)
-        {
-            std::uint8_t data[8];
-            std::memset(data, 0, sizeof(data));
-
-            result = readConstantBuffer(descriptor,
-                                        pGmmu,
-                                        pPhysicalMemory,
-                                        decoded.constantBank,
-                                        decoded.constantOffset,
-                                        decoded.accessBytes,
-                                        data,
-                                        pMmuTranslationFault);
-            if (result != GAM_SUCCESS)
-            {
-                GAM_LOG_ERROR("failed to execute ldc, result=%d", result);
-                return result;
-            }
-
-            std::uint32_t lower = 0;
-            std::memcpy(&lower, data, sizeof(lower));
-            Sm::writeRegister(pRegisters, decoded.destinationRegister, lower);
-
-            if (decoded.accessBytes == 8U)
-            {
-                std::uint32_t upper = 0;
-                std::memcpy(&upper, data + 4, sizeof(upper));
-                if (decoded.destinationRegister != kZeroRegisterIndex)
-                {
-                    Sm::writeRegister(pRegisters, decoded.destinationRegister + 1U, upper);
-                }
-            }
-
-            pc += kInstructionWordBytes;
-        }
-        else if (decoded.opcode == DecodedOpcode::Uldc)
-        {
-            std::uint8_t data[8];
-            std::memset(data, 0, sizeof(data));
-
-            result = readConstantBuffer(descriptor,
-                                        pGmmu,
-                                        pPhysicalMemory,
-                                        decoded.constantBank,
-                                        decoded.constantOffset,
-                                        decoded.accessBytes,
-                                        data,
-                                        pMmuTranslationFault);
-            if (result != GAM_SUCCESS)
-            {
-                GAM_LOG_ERROR("failed to execute uldc, result=%d", result);
-                return result;
-            }
-
-            std::uint32_t lower = 0;
             std::uint32_t upper = 0;
-            std::memcpy(&lower, data, sizeof(lower));
             std::memcpy(&upper, data + 4, sizeof(upper));
-            Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, lower);
-            if (decoded.destinationRegister != kUniformZeroRegisterIndex)
+            if (decoded.destinationRegister != kZeroRegisterIndex)
             {
-                Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister + 1U, upper);
+                Sm::writeRegister(pThreadState->registers, decoded.destinationRegister + 1U, upper);
             }
-
-            pc += kInstructionWordBytes;
         }
-        else if (decoded.opcode == DecodedOpcode::Iadd3)
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::S2r)
+    {
+        std::uint32_t value = 0;
+
+        if (decoded.specialRegisterIndex == kSpecialRegisterThreadIndexX)
         {
-            const std::uint32_t a = Sm::readRegister(pRegisters, decoded.sourceRegister);
-            std::uint32_t       b = 0;
-
-            if (decoded.iadd3SecondSourceKind == Iadd3SecondSourceKind::Register)
-            {
-                b = Sm::readRegister(pRegisters, decoded.secondSourceRegister);
-            }
-            else if (decoded.iadd3SecondSourceKind == Iadd3SecondSourceKind::Immediate)
-            {
-                b = decoded.immediate;
-            }
-            else
-            {
-                b = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
-            }
-
-            Sm::writeRegister(pRegisters, decoded.destinationRegister, a + b);
-            pc += kInstructionWordBytes;
+            value = pThreadState->threadX;
         }
-        else if (decoded.opcode == DecodedOpcode::Stg)
+        else if (decoded.specialRegisterIndex == kSpecialRegisterThreadIndexY)
         {
-            if ((decoded.accessBytes != 4U) || ((decoded.storeImmediateOffset & 3) != 0))
-            {
-                result = GAM_ERROR_INVALID_VALUE;
-                GAM_LOG_ERROR("failed to execute stg, misaligned or unsupported width, result=%d", result);
-                return result;
-            }
-
-            // Descriptor contents are an address-space / cache-policy tag. The store address is the register pair
-            // plus the signed immediate offset.
-
-            const std::uint32_t addressLow  = Sm::readRegister(pRegisters, decoded.sourceRegister);
-            const std::uint32_t addressHigh = Sm::readRegister(
-                pRegisters,
-                (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
-            const std::uint64_t baseAddress =
-                (static_cast<std::uint64_t>(addressHigh) << 32) | static_cast<std::uint64_t>(addressLow);
-            const std::uint64_t virtAddr =
-                static_cast<std::uint64_t>(static_cast<std::int64_t>(baseAddress) + decoded.storeImmediateOffset);
-            if ((virtAddr & 3U) != 0U)
-            {
-                result = GAM_ERROR_INVALID_VALUE;
-                GAM_LOG_ERROR("failed to execute stg, misaligned address, result=%d", result);
-                return result;
-            }
-
-            const std::uint32_t data = Sm::readRegister(pRegisters, decoded.secondSourceRegister);
-
-            result = writeVirtual(pGmmu,
-                                  pPhysicalMemory,
-                                  descriptor.instanceBlockAperture,
-                                  descriptor.instanceBlockPhysAddr,
-                                  virtAddr,
-                                  &data,
-                                  sizeof(data),
-                                  pMmuTranslationFault);
-            if (result != GAM_SUCCESS)
-            {
-                GAM_LOG_ERROR("failed to execute stg, result=%d", result);
-                return result;
-            }
-
-            pc += kInstructionWordBytes;
+            value = pThreadState->threadY;
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterThreadIndexZ)
+        {
+            value = pThreadState->threadZ;
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexX)
+        {
+            value = ctaX;
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexY)
+        {
+            value = ctaY;
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexZ)
+        {
+            value = ctaZ;
         }
         else
         {
             result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to execute unsupported sm instruction, result=%d", result);
+            GAM_LOG_ERROR("failed to execute s2r, unsupported special register, result=%d", result);
+            return result;
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute unsupported sm instruction, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Sm::executeWarp(const compute::CtaLaunchDescriptor& descriptor,
+                          gmmu::Gmmu*                         pGmmu,
+                          memory::PhysicalMemory*             pPhysicalMemory,
+                          ThreadExecutionState*               pThreadStates,
+                          std::uint32_t                       warpThreadCount,
+                          std::uint32_t*                      pUniformRegisters,
+                          std::uint32_t                       ctaX,
+                          std::uint32_t                       ctaY,
+                          std::uint32_t                       ctaZ,
+                          bool*                               pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pThreadStates != nullptr);
+    GAM_ASSERT(pUniformRegisters != nullptr);
+    GAM_ASSERT(warpThreadCount > 0U);
+    GAM_ASSERT(warpThreadCount <= kWarpThreadCount);
+
+    for (std::uint32_t step = 0; step < kMaxInstructionsPerThread; ++step)
+    {
+        bool anyActive = false;
+
+        for (std::uint32_t lane = 0; lane < warpThreadCount; ++lane)
+        {
+            ThreadExecutionState& threadState = pThreadStates[lane];
+            if (!threadState.active)
+            {
+                continue;
+            }
+
+            anyActive = true;
+
+            bool exited = false;
+            result      = executeInstruction(descriptor,
+                                        pGmmu,
+                                        pPhysicalMemory,
+                                        &threadState,
+                                        pUniformRegisters,
+                                        ctaX,
+                                        ctaY,
+                                        ctaZ,
+                                        &exited,
+                                        pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to execute warp instruction, result=%d", result);
+                return result;
+            }
+
+            if (exited)
+            {
+                threadState.active = false;
+                std::memcpy(
+                    m_lastLaunchResult.lastThreadRegisters, threadState.registers, sizeof(threadState.registers));
+                ++m_lastLaunchResult.completedThreadCount;
+            }
+        }
+
+        if (!anyActive)
+        {
             return result;
         }
     }
 
     result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to execute sm thread, instruction step limit exceeded, result=%d", result);
+    GAM_LOG_ERROR("failed to execute sm warp, instruction step limit exceeded, result=%d", result);
     return result;
 }
 
@@ -600,10 +772,6 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     GAM_ASSERT(pGmmu != nullptr);
     GAM_ASSERT(pPhysicalMemory != nullptr);
 
-    (void)ctaX;
-    (void)ctaY;
-    (void)ctaZ;
-
     if (!m_lastLaunchResult.launched)
     {
         m_lastLaunchResult.launched             = true;
@@ -616,29 +784,49 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     const std::uint32_t dim0 = descriptor.ctaThreadDimension0;
     const std::uint32_t dim1 = descriptor.ctaThreadDimension1;
     const std::uint32_t dim2 = descriptor.ctaThreadDimension2;
+    const std::uint64_t threadCount =
+        static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1) * static_cast<std::uint64_t>(dim2);
 
-    for (std::uint32_t threadZ = 0; threadZ < dim2; ++threadZ)
+    for (std::uint64_t warpBase = 0; warpBase < threadCount; warpBase += kWarpThreadCount)
     {
-        for (std::uint32_t threadY = 0; threadY < dim1; ++threadY)
+        const std::uint32_t warpThreadCount = static_cast<std::uint32_t>(
+            ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
+
+        std::uint32_t        uniformRegisters[kUniformRegisterCount];
+        ThreadExecutionState threadStates[kWarpThreadCount];
+        std::memset(uniformRegisters, 0, sizeof(uniformRegisters));
+        std::memset(threadStates, 0, sizeof(threadStates));
+
+        for (std::uint32_t lane = 0; lane < warpThreadCount; ++lane)
         {
-            for (std::uint32_t threadX = 0; threadX < dim0; ++threadX)
-            {
-                std::uint32_t registers[kGeneralPurposeRegisterCount];
-                std::uint32_t uniformRegisters[kUniformRegisterCount];
-                std::memset(registers, 0, sizeof(registers));
-                std::memset(uniformRegisters, 0, sizeof(uniformRegisters));
+            const std::uint64_t linear  = warpBase + lane;
+            const std::uint32_t threadX = static_cast<std::uint32_t>(linear % static_cast<std::uint64_t>(dim0));
+            const std::uint32_t threadY = static_cast<std::uint32_t>((linear / static_cast<std::uint64_t>(dim0)) %
+                                                                     static_cast<std::uint64_t>(dim1));
+            const std::uint32_t threadZ = static_cast<std::uint32_t>(
+                linear / (static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1)));
 
-                result = executeThread(
-                    descriptor, pGmmu, pPhysicalMemory, registers, uniformRegisters, pMmuTranslationFault);
-                if (result != GAM_SUCCESS)
-                {
-                    GAM_LOG_ERROR("failed to execute cta thread, result=%d", result);
-                    return result;
-                }
+            threadStates[lane].programCounter = descriptor.programAddress;
+            threadStates[lane].active         = true;
+            threadStates[lane].threadX        = threadX;
+            threadStates[lane].threadY        = threadY;
+            threadStates[lane].threadZ        = threadZ;
+        }
 
-                std::memcpy(m_lastLaunchResult.lastThreadRegisters, registers, sizeof(registers));
-                ++m_lastLaunchResult.completedThreadCount;
-            }
+        result = executeWarp(descriptor,
+                             pGmmu,
+                             pPhysicalMemory,
+                             threadStates,
+                             warpThreadCount,
+                             uniformRegisters,
+                             ctaX,
+                             ctaY,
+                             ctaZ,
+                             pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute cta warp, result=%d", result);
+            return result;
         }
     }
 
