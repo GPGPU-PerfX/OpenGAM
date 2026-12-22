@@ -51,8 +51,7 @@ std::uint32_t Sm::readUniformRegister(const std::uint32_t* pUniformRegisters, st
     {
         return 0U;
     }
-
-    if (index >= kUniformRegisterCount)
+    else if (index >= kUniformRegisterCount)
     {
         return 0U;
     }
@@ -68,8 +67,7 @@ void Sm::writeUniformRegister(std::uint32_t* pUniformRegisters, std::uint32_t in
     {
         return;
     }
-
-    if (index >= kUniformRegisterCount)
+    else if (index >= kUniformRegisterCount)
     {
         return;
     }
