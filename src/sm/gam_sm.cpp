@@ -483,13 +483,17 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         }
 
         std::uint32_t lower = 0;
-        std::uint32_t upper = 0;
         std::memcpy(&lower, data, sizeof(lower));
-        std::memcpy(&upper, data + 4, sizeof(upper));
         Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, lower);
-        if (decoded.destinationRegister != kUniformZeroRegisterIndex)
+
+        if (decoded.accessBytes == 8U)
         {
-            Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister + 1U, upper);
+            std::uint32_t upper = 0;
+            std::memcpy(&upper, data + 4, sizeof(upper));
+            if (decoded.destinationRegister != kUniformZeroRegisterIndex)
+            {
+                Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister + 1U, upper);
+            }
         }
 
         pThreadState->programCounter += kInstructionWordBytes;
@@ -517,10 +521,18 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
     else if (decoded.opcode == DecodedOpcode::Stg)
     {
-        if ((decoded.accessBytes != 4U) || ((decoded.memoryImmediateOffset & 3) != 0))
+        if ((decoded.accessBytes != 4U) && (decoded.accessBytes != 8U))
         {
             result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to execute stg, misaligned or unsupported width, result=%d", result);
+            GAM_LOG_ERROR("failed to execute stg, unsupported width, result=%d", result);
+            return result;
+        }
+
+        const std::int32_t alignmentMask = static_cast<std::int32_t>(decoded.accessBytes) - 1;
+        if ((decoded.memoryImmediateOffset & alignmentMask) != 0)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute stg, misaligned offset, result=%d", result);
             return result;
         }
 
@@ -535,22 +547,35 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             (static_cast<std::uint64_t>(addressHigh) << 32) | static_cast<std::uint64_t>(addressLow);
         const std::uint64_t virtAddr =
             static_cast<std::uint64_t>(static_cast<std::int64_t>(baseAddress) + decoded.memoryImmediateOffset);
-        if ((virtAddr & 3U) != 0U)
+        if ((virtAddr & (static_cast<std::uint64_t>(decoded.accessBytes) - 1U)) != 0U)
         {
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute stg, misaligned address, result=%d", result);
             return result;
         }
 
-        const std::uint32_t data = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        std::uint8_t data[8];
+        std::memset(data, 0, sizeof(data));
+
+        const std::uint32_t dataLow = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        std::memcpy(data, &dataLow, sizeof(dataLow));
+
+        if (decoded.accessBytes == 8U)
+        {
+            const std::uint32_t dataHigh = Sm::readRegister(pThreadState->registers,
+                                                            (decoded.secondSourceRegister == kZeroRegisterIndex)
+                                                                ? kZeroRegisterIndex
+                                                                : (decoded.secondSourceRegister + 1U));
+            std::memcpy(data + 4, &dataHigh, sizeof(dataHigh));
+        }
 
         result = writeVirtual(pGmmu,
                               pPhysicalMemory,
                               descriptor.instanceBlockAperture,
                               descriptor.instanceBlockPhysAddr,
                               virtAddr,
-                              &data,
-                              sizeof(data),
+                              data,
+                              decoded.accessBytes,
                               pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -616,6 +641,74 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             {
                 Sm::writeRegister(pThreadState->registers, decoded.destinationRegister + 1U, upper);
             }
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Imad)
+    {
+        const std::uint32_t multiplicand = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       multiplier   = 0;
+
+        if (decoded.imadSecondSourceKind == ImadSecondSourceKind::Immediate)
+        {
+            multiplier = decoded.immediate;
+        }
+        else
+        {
+            multiplier = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+
+        const std::uint32_t addend    = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        std::uint32_t       resultLow = 0;
+
+        if (decoded.imadUnsigned)
+        {
+            const std::uint64_t product =
+                static_cast<std::uint64_t>(multiplicand) * static_cast<std::uint64_t>(multiplier);
+            resultLow = static_cast<std::uint32_t>(product + static_cast<std::uint64_t>(addend));
+        }
+        else
+        {
+            const std::int64_t product = static_cast<std::int64_t>(static_cast<std::int32_t>(multiplicand)) *
+                                         static_cast<std::int64_t>(static_cast<std::int32_t>(multiplier));
+            resultLow =
+                static_cast<std::uint32_t>(product + static_cast<std::int64_t>(static_cast<std::int32_t>(addend)));
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, resultLow);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::ImadWide)
+    {
+        const std::uint32_t multiplicand = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t multiplier   = decoded.immediate;
+        const std::uint32_t addendLow    = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        const std::uint32_t addendHigh   = Sm::readRegister(pThreadState->registers,
+                                                          (decoded.secondSourceRegister == kZeroRegisterIndex)
+                                                                ? kZeroRegisterIndex
+                                                                : (decoded.secondSourceRegister + 1U));
+        const std::uint64_t addend =
+            (static_cast<std::uint64_t>(addendHigh) << 32) | static_cast<std::uint64_t>(addendLow);
+        std::uint64_t resultWide = 0;
+
+        if (decoded.imadUnsigned)
+        {
+            resultWide = (static_cast<std::uint64_t>(multiplicand) * static_cast<std::uint64_t>(multiplier)) + addend;
+        }
+        else
+        {
+            const std::int64_t product = static_cast<std::int64_t>(static_cast<std::int32_t>(multiplicand)) *
+                                         static_cast<std::int64_t>(static_cast<std::int32_t>(multiplier));
+            resultWide = static_cast<std::uint64_t>(product) + addend;
+        }
+
+        const std::uint32_t resultLow  = static_cast<std::uint32_t>(resultWide);
+        const std::uint32_t resultHigh = static_cast<std::uint32_t>(resultWide >> 32);
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, resultLow);
+        if (decoded.destinationRegister != kZeroRegisterIndex)
+        {
+            Sm::writeRegister(pThreadState->registers, decoded.destinationRegister + 1U, resultHigh);
         }
 
         pThreadState->programCounter += kInstructionWordBytes;
