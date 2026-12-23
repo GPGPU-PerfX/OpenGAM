@@ -7,7 +7,7 @@
  * @file gam_sm.h
  * @brief Internal representation of one Streaming Multiprocessor.
  *
- * A `gam::sm::Sm` is owned by a `gam::tpc::Tpc`. It stores a stable index within that Texture Processing Cluster (TPC)
+ * A gam::sm::Sm is owned by a gam::tpc::Tpc. It stores a stable index within that Texture Processing Cluster (TPC)
  * and does not expose a public handle. It can receive a Cooperative Thread Array (CTA) launch descriptor, fetch
  * instruction words, and execute a minimal subset until each thread reaches EXIT.
  */
@@ -77,9 +77,10 @@ public:
     // Execute one Cooperative Thread Array (CTA) at coordinates (ctaX, ctaY, ctaZ) from descriptor. Virtual
     // translations use the page directory in the instance block carried by the descriptor. When
     // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with a Memory
-    // Management Unit (MMU) mapping or permission error. Instruction-fetch, constant-buffer, and global-store
-    // translations do not write a fault-buffer entry. The CTA coordinates are accepted for later special-register
-    // reads and are unused by the current instruction subset.
+    // Management Unit (MMU) mapping or permission error. Instruction-fetch, constant-buffer, global-load, and
+    // global-store translations do not write a fault-buffer entry. Threads of one warp share one uniform register
+    // file and advance one instruction at a time. The CTA coordinates supply the Cooperative Thread Array (CTA)
+    // index special registers.
     GAMresult executeCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
@@ -147,13 +148,51 @@ private:
                                  void*                               pDst,
                                  bool*                               pMmuTranslationFault) const;
 
-    // Execute one thread starting at the program address in descriptor until EXIT, an error, or the step limit.
-    GAMresult executeThread(const compute::CtaLaunchDescriptor& descriptor,
-                            gmmu::Gmmu*                         pGmmu,
-                            memory::PhysicalMemory*             pPhysicalMemory,
-                            std::uint32_t*                      pRegisters,
-                            std::uint32_t*                      pUniformRegisters,
-                            bool*                               pMmuTranslationFault) const;
+    // Per-thread execution state used while a warp advances instruction by instruction.
+    struct ThreadExecutionState
+    {
+        // General-purpose registers for this thread.
+        std::uint32_t registers[kGeneralPurposeRegisterCount];
+
+        // Program counter for this thread.
+        std::uint64_t programCounter;
+
+        // True while this thread has not executed EXIT.
+        bool active;
+
+        // Thread index X component within the Cooperative Thread Array (CTA).
+        std::uint32_t threadX;
+
+        // Thread index Y component within the Cooperative Thread Array (CTA).
+        std::uint32_t threadY;
+
+        // Thread index Z component within the Cooperative Thread Array (CTA).
+        std::uint32_t threadZ;
+    };
+
+    // Execute one instruction for one thread. Set *pExited when the instruction is EXIT.
+    GAMresult executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
+                                 gmmu::Gmmu*                         pGmmu,
+                                 memory::PhysicalMemory*             pPhysicalMemory,
+                                 ThreadExecutionState*               pThreadState,
+                                 std::uint32_t*                      pUniformRegisters,
+                                 std::uint32_t                       ctaX,
+                                 std::uint32_t                       ctaY,
+                                 std::uint32_t                       ctaZ,
+                                 bool*                               pExited,
+                                 bool*                               pMmuTranslationFault) const;
+
+    // Execute one warp of threads that share pUniformRegisters and advance instruction by instruction.
+    GAMresult executeWarp(const compute::CtaLaunchDescriptor& descriptor,
+                          gmmu::Gmmu*                         pGmmu,
+                          memory::PhysicalMemory*             pPhysicalMemory,
+                          ThreadExecutionState*               pThreadStates,
+                          std::uint32_t                       warpThreadCount,
+                          std::uint32_t*                      pUniformRegisters,
+                          std::uint32_t                       ctaX,
+                          std::uint32_t                       ctaY,
+                          std::uint32_t                       ctaZ,
+                          bool*                               pMmuTranslationFault);
 
     // Stable index within the parent Texture Processing Cluster (TPC), assigned for the lifetime of this Streaming
     // Multiprocessor (SM).

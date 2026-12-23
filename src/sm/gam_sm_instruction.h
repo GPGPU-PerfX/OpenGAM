@@ -39,6 +39,9 @@ inline constexpr std::uint32_t kUniformRegisterCount = 64U;
 // Model-owned per-thread instruction step limit. Not a hardware field.
 inline constexpr std::uint32_t kMaxInstructionsPerThread = 256U;
 
+// Number of threads in one warp. Warps contain consecutive linear thread indices.
+inline constexpr std::uint32_t kWarpThreadCount = 32U;
+
 // Bit layout of the supported instruction words.
 //
 // Each instruction word is 16 bytes. Bytes 0 through 7 hold the little-endian low 64-bit half, written lo below, and
@@ -108,7 +111,14 @@ inline constexpr std::uint16_t kOpcodeLdc = 0x7b82U;
 
 // ULDC.64 destination uniform register, c[bank][offset].
 // lo[11:0] = 0xab9, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
-// lo[23:16] = destination uniform register. The 64-bit form writes this register and the next one.
+// lo[21:16] = destination uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
+// printed as URZ. The 64-bit form writes this register and the next one. When the destination is 62, the next
+// register is the uniform zero register, and that write is discarded. When the destination is the uniform zero
+// register, the upper half is not written.
+// lo[23:22] = 0 in every ULDC dump. In assembled words whose destination byte was changed, the disassembly prints
+// the uniform register of lo[21:16] and prints nothing for lo[23:22]: 0x40 prints UR0, 0x44, 0x84, and 0xc4 print
+// UR4, and 0xff prints URZ. The dumps do not show whether a nonzero lo[23:22] changes execution, so the decoder
+// does not interpret lo[23:22].
 // lo[31:24] = 0 when the dump prints a constant byte offset alone. The form that adds a uniform register to the
 // offset prints that uniform register inside the brackets, with or without an added offset, has lo[31:24] equal to
 // that uniform register, and has
@@ -154,7 +164,12 @@ inline constexpr std::uint16_t kOpcodeIadd3Immediate = 0x7810U;
 
 // IADD3 with a uniform-register second source.
 // lo[11:0] = 0xc10, opcode bits.
-// lo[39:32] = second source uniform register.
+// lo[37:32] = second source uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero
+// register, printed as URZ.
+// lo[39:38] = 0 in every dump of this form. In assembled words whose uniform-source byte was changed, the
+// disassembly prints the uniform register of lo[37:32] and prints nothing for lo[39:38]: 0x40 prints UR0, 0x44,
+// 0x84, and 0xc4 print UR4, and 0xff prints URZ. The dumps do not show whether a nonzero lo[39:38] changes
+// execution, so the decoder does not interpret lo[39:38].
 // lo[63:40] = 0 in every dump of this form.
 // Opcode in the first two little-endian bytes of an IADD3 with a uniform-register second source.
 inline constexpr std::uint16_t kOpcodeIadd3Uniform = 0x7c10U;
@@ -165,14 +180,77 @@ inline constexpr std::uint16_t kOpcodeIadd3Uniform = 0x7c10U;
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
 // lo[39:32] = data general-purpose register.
 // lo[63:40] = signed 24-bit immediate offset added to the address register pair.
-// hi[7:0] = descriptor uniform register. Every descriptor-form STG dump prints uniform register 4 as the
-// descriptor and has hi[7:0] = 4.
+// hi[5:0] = descriptor uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
+// printed as URZ. The descriptor-form STG dumps print uniform registers 4, 6, and 8 as the descriptor.
+// hi[7:6] = 0 in every STG dump. In assembled words whose descriptor byte was changed, the disassembly prints the
+// uniform register of hi[5:0] and prints nothing for hi[7:6]: 0x40 prints UR0, 0x44, 0x84, and 0xc4 print UR4, and
+// 0xff prints URZ. The dumps do not show whether a nonzero hi[7:6] changes execution, so the decoder does not
+// interpret hi[7:6]. The descriptor contents are not read and do not take part in the address.
 // hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0x1 for 8-bit unsigned, and 0x5 for 16-bit unsigned.
 // Only the 32-bit form is admitted.
 // hi[15:12] = 1, hi[23:16] = 0x10, and hi[31:24] = 0x0c in every STG dump. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most STG dumps.
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeStg = 0x7986U;
+
+// 32-bit or 64-bit LDG.E destination register, desc[uniform register][address register.64 + immediate offset].
+// lo[11:0] = 0x981, opcode bits. lo[15:12] = 0x7, unpredicated predicate field. Predicated dumps have
+// lo[15:12] = 0x0 for @P0, 0x8 for @!P0, and 0x9 for @!P1, so their low 16 bits differ and the decoder does not
+// admit them.
+// lo[23:16] = destination general-purpose register. The 64-bit form writes this register and the next one.
+// lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
+// lo[37:32] = descriptor uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
+// printed as URZ. The dumps print uniform registers 4, 6, and 8 as the descriptor.
+// lo[39:38] = 0 in every LDG dump. In assembled words whose descriptor byte was changed, for both the 32-bit and
+// the 64-bit form, the disassembly prints the uniform register of lo[37:32] and prints nothing for lo[39:38]:
+// 0x40 prints UR0, 0x44, 0x84, and 0xc4 print UR4, and 0xff prints URZ. The dumps do not show whether a nonzero
+// lo[39:38] changes execution, so the decoder does not interpret lo[39:38].
+// The descriptor contents are not read and do not take part in the address.
+// lo[63:40] = signed 24-bit immediate byte offset added to the address register pair. The dumps contain positive
+// offsets up to 0x400 and the negative offset -0x8.
+// hi[7:0] = 0 in every LDG dump.
+// hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0x1 for 8-bit unsigned, 0x3 for 8-bit signed,
+// 0x5 for 16-bit unsigned, 0x7 for 16-bit signed, and 0xd for 128 bits. Only the 32-bit and 64-bit forms are
+// admitted.
+// hi[15:12] = 1 and hi[23:16] = 0x1e in dumps without a cache modifier. Dumps with a cache modifier change these
+// bits. The decoder admits those forms with the same width, because the loaded value does not depend on the cache
+// modifier.
+// hi[31:24] = 0x0c in every LDG dump. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in every LDG dump.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeLdg = 0x7981U;
+
+// S2R destination register, special register.
+// lo[11:0] = 0x919, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
+// lo[23:16] = destination general-purpose register.
+// lo[63:24] = 0 in every S2R dump.
+// hi[7:0] = 0 in every S2R dump.
+// hi[15:8] = special register index. The admitted indices are 0x21, 0x22, and 0x23 for the thread-index special
+// register X, Y, and Z components, and 0x25, 0x26, and 0x27 for the Cooperative Thread Array (CTA) index special
+// register X, Y, and Z components. Other indices are not admitted.
+// hi[23:16] = 0 and hi[31:24] = 0 in every S2R dump. hi[40:32] = 0.
+// hi[45:41] and hi[48:46] are control bits that vary between dumps. hi[54:49] = 7 and hi[63:55] = 0 in every S2R
+// dump.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeS2r = 0x7919U;
+
+// Special register index for the thread-index X component.
+inline constexpr std::uint32_t kSpecialRegisterThreadIndexX = 0x21U;
+
+// Special register index for the thread-index Y component.
+inline constexpr std::uint32_t kSpecialRegisterThreadIndexY = 0x22U;
+
+// Special register index for the thread-index Z component.
+inline constexpr std::uint32_t kSpecialRegisterThreadIndexZ = 0x23U;
+
+// Special register index for the Cooperative Thread Array (CTA) index X component.
+inline constexpr std::uint32_t kSpecialRegisterCtaIndexX = 0x25U;
+
+// Special register index for the Cooperative Thread Array (CTA) index Y component.
+inline constexpr std::uint32_t kSpecialRegisterCtaIndexY = 0x26U;
+
+// Special register index for the Cooperative Thread Array (CTA) index Z component.
+inline constexpr std::uint32_t kSpecialRegisterCtaIndexZ = 0x27U;
 
 // Evidence control word stored in bytes 8 through 15 of a NOP instruction. See the NOP bit layout above.
 inline constexpr std::uint64_t kNopInstructionHi = 0x000fc00000000000ULL;
@@ -207,6 +285,18 @@ inline constexpr std::uint64_t kIadd3UniformInstructionHi = 0x004fc4000fffe0ffUL
 // Evidence control word stored in bytes 8 through 15 of a 32-bit descriptor-form STG.E, before the uniform
 // descriptor register index is placed in bits [7:0]. See the STG.E bit layout above.
 inline constexpr std::uint64_t kStgE32DescriptorInstructionHiBase = 0x001fe8000c101900ULL;
+
+// Evidence control word stored in bytes 8 through 15 of a 32-bit descriptor-form LDG.E. See the LDG.E bit layout
+// above.
+inline constexpr std::uint64_t kLdgE32DescriptorInstructionHi = 0x001eaa000c1e1900ULL;
+
+// Evidence control word stored in bytes 8 through 15 of a 64-bit descriptor-form LDG.E. See the LDG.E bit layout
+// above.
+inline constexpr std::uint64_t kLdgE64DescriptorInstructionHi = 0x001eaa000c1e1b00ULL;
+
+// Evidence control word stored in bytes 8 through 15 of an S2R instruction, before the special register index is
+// placed in bits [15:8]. See the S2R bit layout above.
+inline constexpr std::uint64_t kS2rInstructionHiBase = 0x000e2e0000000000ULL;
 
 /** Second-source kind for a decoded IADD3 instruction. */
 enum class Iadd3SecondSourceKind : std::uint32_t
@@ -245,8 +335,14 @@ enum class DecodedOpcode : std::uint32_t
     // 32-bit global store through a descriptor and a 64-bit address register pair.
     Stg = 6,
 
+    // 32-bit or 64-bit global load through a descriptor and a 64-bit address register pair.
+    Ldg = 7,
+
+    // Move a special register into a destination general-purpose register.
+    S2r = 8,
+
     // Opcode outside the supported subset.
-    Unsupported = 7,
+    Unsupported = 9,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -264,7 +360,7 @@ struct DecodedInstruction
     // Second general-purpose source, or the data register for STG.
     std::uint32_t secondSourceRegister;
 
-    // Uniform register index for ULDC destination, STG descriptor, or IADD3 uniform second source.
+    // Uniform register index for ULDC destination, STG or LDG descriptor, or IADD3 uniform second source.
     std::uint32_t uniformRegister;
 
     // Constant-buffer bank for LDC and ULDC.
@@ -276,10 +372,13 @@ struct DecodedInstruction
     // Immediate second source for IADD3.
     std::uint32_t immediate;
 
-    // Signed immediate offset added to the STG address register pair.
-    std::int32_t storeImmediateOffset;
+    // Signed immediate offset added to the STG or LDG address register pair.
+    std::int32_t memoryImmediateOffset;
 
-    // Access width in bytes for LDC, ULDC, and STG.
+    // Special register index for S2R.
+    std::uint32_t specialRegisterIndex;
+
+    // Access width in bytes for LDC, ULDC, STG, and LDG.
     std::uint32_t accessBytes;
 
     // Second-source kind for IADD3.
@@ -386,7 +485,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         else
         {
             decoded.opcode              = DecodedOpcode::Uldc;
-            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
             decoded.uniformRegister     = decoded.destinationRegister;
             decoded.constantOffset      = static_cast<std::uint32_t>((lo >> 38) & 0xffffU);
             decoded.constantBank        = static_cast<std::uint32_t>((lo >> 54) & 0x7U);
@@ -435,7 +534,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode                = DecodedOpcode::Iadd3;
             decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
             decoded.iadd3SecondSourceKind = Iadd3SecondSourceKind::UniformRegister;
         }
     }
@@ -448,12 +547,57 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         }
         else
         {
-            decoded.opcode               = DecodedOpcode::Stg;
-            decoded.sourceRegister       = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.secondSourceRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
-            decoded.storeImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-            decoded.uniformRegister      = static_cast<std::uint32_t>(hi & 0xffULL);
-            decoded.accessBytes          = 4U;
+            decoded.opcode                = DecodedOpcode::Stg;
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
+            decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0x3fULL);
+            decoded.accessBytes           = 4U;
+        }
+    }
+    else if (opcode == kOpcodeLdg)
+    {
+        // Admit 32-bit and 64-bit loads. Cache-modifier variants keep the same width and are admitted.
+        const std::uint32_t sizeCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
+        if (sizeCode == 0x9U)
+        {
+            decoded.opcode                = DecodedOpcode::Ldg;
+            decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
+            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
+            decoded.accessBytes           = 4U;
+        }
+        else if (sizeCode == 0xbU)
+        {
+            decoded.opcode                = DecodedOpcode::Ldg;
+            decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
+            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
+            decoded.accessBytes           = 8U;
+        }
+        else
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+    }
+    else if (opcode == kOpcodeS2r)
+    {
+        const std::uint32_t specialRegisterIndex = static_cast<std::uint32_t>((hi >> 8) & 0xffU);
+        if ((specialRegisterIndex == kSpecialRegisterThreadIndexX) ||
+            (specialRegisterIndex == kSpecialRegisterThreadIndexY) ||
+            (specialRegisterIndex == kSpecialRegisterThreadIndexZ) ||
+            (specialRegisterIndex == kSpecialRegisterCtaIndexX) ||
+            (specialRegisterIndex == kSpecialRegisterCtaIndexY) || (specialRegisterIndex == kSpecialRegisterCtaIndexZ))
+        {
+            decoded.opcode               = DecodedOpcode::S2r;
+            decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.specialRegisterIndex = specialRegisterIndex;
+        }
+        else
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
         }
     }
     else
@@ -572,6 +716,37 @@ inline void encodeStgE32DescriptorInstruction(std::uint8_t* pOut,
         ((static_cast<std::uint64_t>(dataRegister) & 0xffU) << 32) | (static_cast<std::uint64_t>(imm24) << 40);
     const std::uint64_t hi =
         kStgE32DescriptorInstructionHiBase | (static_cast<std::uint64_t>(uniformRegister) & 0xffULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode a 32-bit or 64-bit LDG.E desc[uniformRegister][addressRegister.64+immediateOffset] instruction word.
+inline void encodeLdgEDescriptorInstruction(std::uint8_t* pOut,
+                                            std::uint32_t destinationRegister,
+                                            std::uint32_t uniformRegister,
+                                            std::uint32_t addressRegister,
+                                            std::int32_t  immediateOffset,
+                                            std::uint32_t accessBytes)
+{
+    const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0xffffffU;
+    const std::uint64_t lo =
+        static_cast<std::uint64_t>(kOpcodeLdg) | ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+        ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+        ((static_cast<std::uint64_t>(uniformRegister) & 0xffU) << 32) | (static_cast<std::uint64_t>(imm24) << 40);
+    const std::uint64_t hi = (accessBytes == 8U) ? kLdgE64DescriptorInstructionHi : kLdgE32DescriptorInstructionHi;
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode an S2R destinationRegister, specialRegisterIndex instruction word into 16 bytes.
+inline void encodeS2rInstruction(std::uint8_t* pOut,
+                                 std::uint32_t destinationRegister,
+                                 std::uint32_t specialRegisterIndex)
+{
+    const std::uint64_t lo =
+        static_cast<std::uint64_t>(kOpcodeS2r) | ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16);
+    const std::uint64_t hi =
+        kS2rInstructionHiBase | ((static_cast<std::uint64_t>(specialRegisterIndex) & 0xffULL) << 8);
 
     storeInstructionWord(lo, hi, pOut);
 }
