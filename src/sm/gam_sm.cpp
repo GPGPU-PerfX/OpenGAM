@@ -128,7 +128,7 @@ GAMresult Sm::translate(gmmu::Gmmu*             pGmmu,
         return result;
     }
 
-    // Instruction-fetch, constant-buffer, and global-store translations do not write a fault-buffer entry.
+    // Instruction-fetch, constant-buffer, global-load, and global-store translations do not write a fault-buffer entry.
     result = pGmmu->translateFromPageDirectoryBase(
         pageDirectoryAperture, pageDirectoryBase, virtAddr, accessType, pPhysAddr, pLeafAperture, nullptr);
     if (result != GAM_SUCCESS)

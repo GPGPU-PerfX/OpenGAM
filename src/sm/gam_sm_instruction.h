@@ -81,6 +81,7 @@ inline constexpr std::uint16_t kOpcodeNop = 0x7918U;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeExit = 0x794dU;
 
+// MOV Rd, Rs
 // MOV destination register, source register.
 // lo[11:0] = 0x202, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
 // lo[23:16] = destination general-purpose register.
@@ -94,6 +95,8 @@ inline constexpr std::uint16_t kOpcodeExit = 0x794dU;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeMov = 0x7202U;
 
+// LDC Rd, c[bank][offset]
+// LDC.64 Rd, c[bank][offset]
 // LDC destination register, c[bank][offset], 32-bit or 64-bit.
 // lo[11:0] = 0xb82, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
 // lo[23:16] = destination general-purpose register. The 64-bit form writes this register and the next one.
@@ -109,6 +112,7 @@ inline constexpr std::uint16_t kOpcodeMov = 0x7202U;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeLdc = 0x7b82U;
 
+// ULDC.64 URd, c[bank][offset]
 // ULDC.64 destination uniform register, c[bank][offset].
 // lo[11:0] = 0xab9, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
 // lo[21:16] = destination uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
@@ -149,6 +153,7 @@ inline constexpr std::uint16_t kOpcodeUldc = 0x7ab9U;
 // hi[31:28] = 0 in every IADD3 dump. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most IADD3 dumps.
 
+// IADD3 Rd, Ra, Rb, RZ
 // IADD3 with a general-purpose register second source.
 // lo[11:0] = 0x210, opcode bits.
 // lo[39:32] = second source general-purpose register.
@@ -156,12 +161,14 @@ inline constexpr std::uint16_t kOpcodeUldc = 0x7ab9U;
 // Opcode in the first two little-endian bytes of a three-register IADD3 with general-purpose sources.
 inline constexpr std::uint16_t kOpcodeIadd3Register = 0x7210U;
 
+// IADD3 Rd, Ra, imm, RZ
 // IADD3 with a 32-bit immediate second source.
 // lo[11:0] = 0x810, opcode bits.
 // lo[63:32] = 32-bit immediate second source. Negative immediates are stored in two's complement.
 // Opcode in the first two little-endian bytes of an IADD3 with an immediate second source.
 inline constexpr std::uint16_t kOpcodeIadd3Immediate = 0x7810U;
 
+// IADD3 Rd, Ra, URb, RZ
 // IADD3 with a uniform-register second source.
 // lo[11:0] = 0xc10, opcode bits.
 // lo[37:32] = second source uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero
@@ -174,6 +181,7 @@ inline constexpr std::uint16_t kOpcodeIadd3Immediate = 0x7810U;
 // Opcode in the first two little-endian bytes of an IADD3 with a uniform-register second source.
 inline constexpr std::uint16_t kOpcodeIadd3Uniform = 0x7c10U;
 
+// STG.E desc[URd][Ra.64+offset], Rb
 // 32-bit STG.E desc[uniform register][address register.64 + immediate offset], data register.
 // lo[11:0] = 0x986, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
 // lo[23:16] = 0 in every STG dump.
@@ -193,6 +201,8 @@ inline constexpr std::uint16_t kOpcodeIadd3Uniform = 0x7c10U;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeStg = 0x7986U;
 
+// LDG.E Rd, desc[URd][Ra.64+offset]
+// LDG.E.64 Rd, desc[URd][Ra.64+offset]
 // 32-bit or 64-bit LDG.E destination register, desc[uniform register][address register.64 + immediate offset].
 // lo[11:0] = 0x981, opcode bits. lo[15:12] = 0x7, unpredicated predicate field. Predicated dumps have
 // lo[15:12] = 0x0 for @P0, 0x8 for @!P0, and 0x9 for @!P1, so their low 16 bits differ and the decoder does not
@@ -220,6 +230,7 @@ inline constexpr std::uint16_t kOpcodeStg = 0x7986U;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeLdg = 0x7981U;
 
+// S2R Rd, SR
 // S2R destination register, special register.
 // lo[11:0] = 0x919, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
 // lo[23:16] = destination general-purpose register.
