@@ -111,7 +111,14 @@ inline constexpr std::uint16_t kOpcodeLdc = 0x7b82U;
 
 // ULDC.64 destination uniform register, c[bank][offset].
 // lo[11:0] = 0xab9, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
-// lo[23:16] = destination uniform register. The 64-bit form writes this register and the next one.
+// lo[21:16] = destination uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
+// printed as URZ. The 64-bit form writes this register and the next one. When the destination is 62, the next
+// register is the uniform zero register, and that write is discarded. When the destination is the uniform zero
+// register, the upper half is not written.
+// lo[23:22] = 0 in every ULDC dump. In assembled words whose destination byte was changed, the disassembly prints
+// the uniform register of lo[21:16] and prints nothing for lo[23:22]: 0x40 prints UR0, 0x44, 0x84, and 0xc4 print
+// UR4, and 0xff prints URZ. The dumps do not show whether a nonzero lo[23:22] changes execution, so the decoder
+// does not interpret lo[23:22].
 // lo[31:24] = 0 when the dump prints a constant byte offset alone. The form that adds a uniform register to the
 // offset prints that uniform register inside the brackets, with or without an added offset, has lo[31:24] equal to
 // that uniform register, and has
@@ -157,7 +164,12 @@ inline constexpr std::uint16_t kOpcodeIadd3Immediate = 0x7810U;
 
 // IADD3 with a uniform-register second source.
 // lo[11:0] = 0xc10, opcode bits.
-// lo[39:32] = second source uniform register.
+// lo[37:32] = second source uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero
+// register, printed as URZ.
+// lo[39:38] = 0 in every dump of this form. In assembled words whose uniform-source byte was changed, the
+// disassembly prints the uniform register of lo[37:32] and prints nothing for lo[39:38]: 0x40 prints UR0, 0x44,
+// 0x84, and 0xc4 print UR4, and 0xff prints URZ. The dumps do not show whether a nonzero lo[39:38] changes
+// execution, so the decoder does not interpret lo[39:38].
 // lo[63:40] = 0 in every dump of this form.
 // Opcode in the first two little-endian bytes of an IADD3 with a uniform-register second source.
 inline constexpr std::uint16_t kOpcodeIadd3Uniform = 0x7c10U;
@@ -168,8 +180,12 @@ inline constexpr std::uint16_t kOpcodeIadd3Uniform = 0x7c10U;
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
 // lo[39:32] = data general-purpose register.
 // lo[63:40] = signed 24-bit immediate offset added to the address register pair.
-// hi[7:0] = descriptor uniform register. Every descriptor-form STG dump prints uniform register 4 as the
-// descriptor and has hi[7:0] = 4.
+// hi[5:0] = descriptor uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
+// printed as URZ. The descriptor-form STG dumps print uniform registers 4, 6, and 8 as the descriptor.
+// hi[7:6] = 0 in every STG dump. In assembled words whose descriptor byte was changed, the disassembly prints the
+// uniform register of hi[5:0] and prints nothing for hi[7:6]: 0x40 prints UR0, 0x44, 0x84, and 0xc4 print UR4, and
+// 0xff prints URZ. The dumps do not show whether a nonzero hi[7:6] changes execution, so the decoder does not
+// interpret hi[7:6]. The descriptor contents are not read and do not take part in the address.
 // hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0x1 for 8-bit unsigned, and 0x5 for 16-bit unsigned.
 // Only the 32-bit form is admitted.
 // hi[15:12] = 1, hi[23:16] = 0x10, and hi[31:24] = 0x0c in every STG dump. hi[40:32] = 0.
@@ -183,7 +199,12 @@ inline constexpr std::uint16_t kOpcodeStg = 0x7986U;
 // admit them.
 // lo[23:16] = destination general-purpose register. The 64-bit form writes this register and the next one.
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
-// lo[39:32] = descriptor uniform register. The dumps print uniform registers 4, 6, and 8 as the descriptor.
+// lo[37:32] = descriptor uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
+// printed as URZ. The dumps print uniform registers 4, 6, and 8 as the descriptor.
+// lo[39:38] = 0 in every LDG dump. In assembled words whose descriptor byte was changed, for both the 32-bit and
+// the 64-bit form, the disassembly prints the uniform register of lo[37:32] and prints nothing for lo[39:38]:
+// 0x40 prints UR0, 0x44, 0x84, and 0xc4 print UR4, and 0xff prints URZ. The dumps do not show whether a nonzero
+// lo[39:38] changes execution, so the decoder does not interpret lo[39:38].
 // The descriptor contents are not read and do not take part in the address.
 // lo[63:40] = signed 24-bit immediate byte offset added to the address register pair. The dumps contain positive
 // offsets up to 0x400 and the negative offset -0x8.
@@ -464,7 +485,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         else
         {
             decoded.opcode              = DecodedOpcode::Uldc;
-            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
             decoded.uniformRegister     = decoded.destinationRegister;
             decoded.constantOffset      = static_cast<std::uint32_t>((lo >> 38) & 0xffffU);
             decoded.constantBank        = static_cast<std::uint32_t>((lo >> 54) & 0x7U);
@@ -513,7 +534,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode                = DecodedOpcode::Iadd3;
             decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
             decoded.iadd3SecondSourceKind = Iadd3SecondSourceKind::UniformRegister;
         }
     }
@@ -530,7 +551,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
             decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-            decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0xffULL);
+            decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0x3fULL);
             decoded.accessBytes           = 4U;
         }
     }
@@ -543,7 +564,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode                = DecodedOpcode::Ldg;
             decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
             decoded.accessBytes           = 4U;
         }
@@ -552,7 +573,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode                = DecodedOpcode::Ldg;
             decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
             decoded.accessBytes           = 8U;
         }
