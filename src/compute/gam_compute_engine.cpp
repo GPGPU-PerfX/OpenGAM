@@ -275,9 +275,8 @@ GAMresult ComputeEngine::chooseEffectiveSharedMemoryCarveoutKb(const DecodedQmd&
         *pKilobytes = demandKb;
         return result;
     }
-
-    if ((decoded.minSmConfigSharedMemSize == 0U) || (decoded.maxSmConfigSharedMemSize == 0U) ||
-        (decoded.targetSmConfigSharedMemSize == 0U))
+    else if ((decoded.minSmConfigSharedMemSize == 0U) || (decoded.maxSmConfigSharedMemSize == 0U) ||
+             (decoded.targetSmConfigSharedMemSize == 0U))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR(
@@ -324,8 +323,7 @@ GAMresult ComputeEngine::chooseEffectiveSharedMemoryCarveoutKb(const DecodedQmd&
     {
         effectiveKb = minKb;
     }
-
-    if (effectiveKb > maxKb)
+    else if (effectiveKb > maxKb)
     {
         effectiveKb = maxKb;
     }
