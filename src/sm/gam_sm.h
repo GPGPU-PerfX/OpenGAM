@@ -200,20 +200,21 @@ private:
         std::uint32_t uniformRegisters[kUniformRegisterCount];
 
         // True when this warp has arrived at a BAR.SYNC and is waiting for the remaining warps.
-        bool barrierBlocked;
+        bool waitingAtBarrier;
     };
 
     // One Cooperative Thread Array (CTA) barrier slot.
     struct CtaBarrierState
     {
-        // Number of warps that have arrived since the barrier was armed.
+        // Number of warps that have arrived in the current synchronization round.
         std::uint32_t arrivedCount;
 
         // Number of warps that must arrive before waiters are released.
         std::uint32_t requiredCount;
 
-        // True after the first arrival arms this barrier for the current round.
-        bool armed;
+        // True while a synchronization round is in progress: at least one warp has arrived and the round has not yet
+        // been released.
+        bool roundInProgress;
     };
 
     // Per-CTA shared-memory and barrier state passed through warp issue for one executeCta call.
@@ -237,7 +238,7 @@ private:
         // Total warps made resident for this Cooperative Thread Array (CTA).
         std::uint32_t warpCount;
 
-        // Warps of this Cooperative Thread Array (CTA); used to clear barrierBlocked on release.
+        // Warps of this Cooperative Thread Array (CTA); used to clear waitingAtBarrier on release.
         WarpExecutionState* pWarps;
     };
 
@@ -329,7 +330,7 @@ private:
                           const void*                pData,
                           std::uint32_t              accessBytes);
 
-    // Arrive at barrierIndex for the issuing warp. On the releasing arrival, clear barrierBlocked for every waiter.
+    // Arrive at barrierIndex for the issuing warp. On the releasing arrival, clear waitingAtBarrier for every waiter.
     GAMresult arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* pWarp, std::uint32_t barrierIndex);
 
     // Stable index within the parent Texture Processing Cluster (TPC), assigned for the lifetime of this Streaming

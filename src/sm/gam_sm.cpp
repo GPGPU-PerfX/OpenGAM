@@ -1076,7 +1076,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     {
         // Arrive once per warp for this barrier issue. Sibling lanes that already advanced past this
         // BAR.SYNC in the same issue must still count as part of the issue; otherwise a later lane can
-        // re-arm the barrier after the first lane releases it.
+        // start another synchronization round on the barrier after the first lane releases it.
         const std::uint64_t barProgramCounter       = pThreadState->programCounter;
         const std::uint64_t afterBarProgramCounter  = barProgramCounter + kInstructionWordBytes;
         bool                isLowestActiveLaneAtBar = true;
@@ -1139,7 +1139,7 @@ bool Sm::isWarpReady(const WarpExecutionState& warp)
 // =====================================================================================================================
 bool Sm::isWarpIssuable(const WarpExecutionState& warp)
 {
-    return Sm::isWarpReady(warp) && !warp.barrierBlocked;
+    return Sm::isWarpReady(warp) && !warp.waitingAtBarrier;
 }
 
 // =====================================================================================================================
@@ -1277,11 +1277,11 @@ GAMresult Sm::arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* 
     }
 
     CtaBarrierState& barrier = context->pBarriers[barrierIndex];
-    if (!barrier.armed)
+    if (!barrier.roundInProgress)
     {
-        barrier.armed         = true;
-        barrier.arrivedCount  = 0U;
-        barrier.requiredCount = 0U;
+        barrier.roundInProgress = true;
+        barrier.arrivedCount    = 0U;
+        barrier.requiredCount   = 0U;
         for (std::uint32_t warpIndex = 0; warpIndex < context->warpCount; ++warpIndex)
         {
             if (Sm::isWarpReady(context->pWarps[warpIndex]))
@@ -1291,24 +1291,24 @@ GAMresult Sm::arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* 
         }
     }
 
-    if (pWarp->barrierBlocked)
+    if (pWarp->waitingAtBarrier)
     {
         // The warp already arrived and is waiting for release.
         return result;
     }
 
-    pWarp->barrierBlocked = true;
+    pWarp->waitingAtBarrier = true;
     ++barrier.arrivedCount;
 
     if (barrier.arrivedCount >= barrier.requiredCount)
     {
         for (std::uint32_t warpIndex = 0; warpIndex < context->warpCount; ++warpIndex)
         {
-            context->pWarps[warpIndex].barrierBlocked = false;
+            context->pWarps[warpIndex].waitingAtBarrier = false;
         }
 
-        barrier.armed        = false;
-        barrier.arrivedCount = 0U;
+        barrier.roundInProgress = false;
+        barrier.arrivedCount    = 0U;
     }
 
     return result;
@@ -1389,14 +1389,14 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
         }
     }
 
-    // A warp whose threads have all executed EXIT can no longer arrive at a barrier, so drop it from every armed
-    // barrier and release the waiters when the remaining arrivals are enough.
+    // A warp whose threads have all executed EXIT can no longer arrive at a barrier, so drop it from every barrier
+    // whose synchronization round is in progress and release the waiters when the remaining arrivals are enough.
     if (!Sm::isWarpReady(*pWarp))
     {
         for (std::uint32_t barrierIndex = 0; barrierIndex < pCtaContext->barrierCount; ++barrierIndex)
         {
             CtaBarrierState& barrier = pCtaContext->pBarriers[barrierIndex];
-            if (!barrier.armed)
+            if (!barrier.roundInProgress)
             {
                 continue;
             }
@@ -1410,11 +1410,11 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
             {
                 for (std::uint32_t warpIndex = 0; warpIndex < pCtaContext->warpCount; ++warpIndex)
                 {
-                    pCtaContext->pWarps[warpIndex].barrierBlocked = false;
+                    pCtaContext->pWarps[warpIndex].waitingAtBarrier = false;
                 }
 
-                barrier.armed        = false;
-                barrier.arrivedCount = 0U;
+                barrier.roundInProgress = false;
+                barrier.arrivedCount    = 0U;
             }
         }
     }
@@ -1509,7 +1509,7 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
         const std::uint64_t warpBase = static_cast<std::uint64_t>(warpIndex) * kWarpThreadCount;
         warp.threadCount             = static_cast<std::uint32_t>(
             ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
-        warp.barrierBlocked = false;
+        warp.waitingAtBarrier = false;
         std::memset(warp.threadStates, 0, sizeof(warp.threadStates));
         std::memset(warp.uniformRegisters, 0, sizeof(warp.uniformRegisters));
 
@@ -1533,9 +1533,9 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     std::vector<CtaBarrierState> barriers(descriptor.barrierCount);
     for (std::uint32_t barrierIndex = 0; barrierIndex < descriptor.barrierCount; ++barrierIndex)
     {
-        barriers[barrierIndex].arrivedCount  = 0U;
-        barriers[barrierIndex].requiredCount = 0U;
-        barriers[barrierIndex].armed         = false;
+        barriers[barrierIndex].arrivedCount    = 0U;
+        barriers[barrierIndex].requiredCount   = 0U;
+        barriers[barrierIndex].roundInProgress = false;
     }
 
     CtaExecutionContext ctaContext       = {};
