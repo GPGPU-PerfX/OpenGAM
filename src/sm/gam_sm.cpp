@@ -714,15 +714,15 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             std::memcpy(data + 4, &dataHigh, sizeof(dataHigh));
         }
 
-        result = m_l1Cache.write(this,
-                                 pGmmu,
-                                 pPhysicalMemory,
-                                 descriptor.instanceBlockAperture,
-                                 descriptor.instanceBlockPhysAddr,
-                                 virtAddr,
-                                 data,
-                                 decoded.accessBytes,
-                                 pMmuTranslationFault);
+        result = m_l1DataCache.write(this,
+                                     pGmmu,
+                                     pPhysicalMemory,
+                                     descriptor.instanceBlockAperture,
+                                     descriptor.instanceBlockPhysAddr,
+                                     virtAddr,
+                                     data,
+                                     decoded.accessBytes,
+                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute stg, result=%d", result);
@@ -761,15 +761,15 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         std::uint8_t data[8];
         std::memset(data, 0, sizeof(data));
 
-        result = m_l1Cache.read(this,
-                                pGmmu,
-                                pPhysicalMemory,
-                                descriptor.instanceBlockAperture,
-                                descriptor.instanceBlockPhysAddr,
-                                virtAddr,
-                                data,
-                                decoded.accessBytes,
-                                pMmuTranslationFault);
+        result = m_l1DataCache.read(this,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    descriptor.instanceBlockAperture,
+                                    descriptor.instanceBlockPhysAddr,
+                                    virtAddr,
+                                    data,
+                                    decoded.accessBytes,
+                                    pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute ldg, result=%d", result);
@@ -1423,30 +1423,30 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
 }
 
 // =====================================================================================================================
-GAMresult Sm::L1Cache::read(const Sm*               pSm,
-                            gmmu::Gmmu*             pGmmu,
-                            memory::PhysicalMemory* pPhysicalMemory,
-                            memory::Aperture        instBlockAperture,
-                            std::uint64_t           instBlockPhysAddr,
-                            std::uint64_t           virtAddr,
-                            void*                   pDst,
-                            std::uint64_t           size,
-                            bool*                   pMmuTranslationFault) const
+GAMresult Sm::L1DataCache::read(const Sm*               pSm,
+                                gmmu::Gmmu*             pGmmu,
+                                memory::PhysicalMemory* pPhysicalMemory,
+                                memory::Aperture        instBlockAperture,
+                                std::uint64_t           instBlockPhysAddr,
+                                std::uint64_t           virtAddr,
+                                void*                   pDst,
+                                std::uint64_t           size,
+                                bool*                   pMmuTranslationFault) const
 {
     return pSm->readVirtual(
         pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pDst, size, pMmuTranslationFault);
 }
 
 // =====================================================================================================================
-GAMresult Sm::L1Cache::write(const Sm*               pSm,
-                             gmmu::Gmmu*             pGmmu,
-                             memory::PhysicalMemory* pPhysicalMemory,
-                             memory::Aperture        instBlockAperture,
-                             std::uint64_t           instBlockPhysAddr,
-                             std::uint64_t           virtAddr,
-                             const void*             pSrc,
-                             std::uint64_t           size,
-                             bool*                   pMmuTranslationFault) const
+GAMresult Sm::L1DataCache::write(const Sm*               pSm,
+                                 gmmu::Gmmu*             pGmmu,
+                                 memory::PhysicalMemory* pPhysicalMemory,
+                                 memory::Aperture        instBlockAperture,
+                                 std::uint64_t           instBlockPhysAddr,
+                                 std::uint64_t           virtAddr,
+                                 const void*             pSrc,
+                                 std::uint64_t           size,
+                                 bool*                   pMmuTranslationFault) const
 {
     return pSm->writeVirtual(
         pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pSrc, size, pMmuTranslationFault);

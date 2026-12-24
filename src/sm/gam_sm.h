@@ -242,13 +242,14 @@ private:
         WarpExecutionState* pWarps;
     };
 
-    // Level-1 (L1) cache object held by the Streaming Multiprocessor (SM). Global loads and stores pass through this
-    // object without hit, miss, or replacement behavior; they still reach the Graphics Memory Management Unit (GMMU).
-    class L1Cache
+    // Level-1 (L1) data cache object held by the Streaming Multiprocessor (SM). Global loads and stores pass through
+    // this object without hit, miss, or replacement behavior; they still reach the Graphics Memory Management Unit
+    // (GMMU).
+    class L1DataCache
     {
     public:
-        // Construct a pass-through Level-1 (L1) cache.
-        L1Cache() = default;
+        // Construct a pass-through Level-1 (L1) data cache.
+        L1DataCache() = default;
 
         // Read size bytes at virtAddr through the instance-block page directory into pDst. The read is not cached.
         // pSm supplies the Streaming Multiprocessor (SM) translation path.
@@ -344,8 +345,8 @@ private:
     // launch for the duration of executeCta.
     std::vector<std::uint8_t> m_sharedMemoryStorage;
 
-    // Level-1 (L1) cache pass-through object. Global loads and stores do not consult hit or miss state.
-    L1Cache m_l1Cache;
+    // Level-1 (L1) data cache pass-through object. Global loads and stores do not consult hit or miss state.
+    L1DataCache m_l1DataCache;
 
     // Current shared-memory carveout capacity in kilobytes after the most recent successful launch setup.
     std::uint32_t m_sharedMemoryCarveoutKb;
