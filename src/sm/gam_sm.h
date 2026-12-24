@@ -23,6 +23,7 @@
 #include <opengam.h>
 
 #include <cstdint>
+#include <vector>
 
 namespace gam
 {
@@ -54,10 +55,10 @@ struct CtaLaunchResult
     // General-purpose registers of the last thread that finished successfully.
     std::uint32_t lastThreadRegisters[kGeneralPurposeRegisterCount];
 
-    // Number of cycles accounted for the launch. Every issued warp instruction costs one cycle. A cycle in which no
-    // resident warp can issue ends the Cooperative Thread Array (CTA), because every resident warp has exited while no
-    // barrier or scoreboard wait is supported. The count accumulates over every CTA of the launch. It is an issue
-    // accounting value, not a calibrated hardware cycle count.
+    // Number of cycles accounted for the launch. Every issued warp instruction costs one cycle. A cycle in which every
+    // ready resident warp is waiting at a barrier counts as an idle cycle and still increments this value. The
+    // Cooperative Thread Array (CTA) completes only when every resident warp has executed EXIT. The count accumulates
+    // over every CTA of the launch. It is an issue accounting value, not a calibrated hardware cycle count.
     std::uint64_t cycleCount;
 
     // Number of warp instructions issued for the launch. One issue executes one instruction for the active threads of
@@ -185,18 +186,6 @@ private:
         std::uint32_t threadZ;
     };
 
-    // Execute one instruction for one thread. Set *pExited when the instruction is EXIT.
-    GAMresult executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
-                                 gmmu::Gmmu*                         pGmmu,
-                                 memory::PhysicalMemory*             pPhysicalMemory,
-                                 ThreadExecutionState*               pThreadState,
-                                 std::uint32_t*                      pUniformRegisters,
-                                 std::uint32_t                       ctaX,
-                                 std::uint32_t                       ctaY,
-                                 std::uint32_t                       ctaZ,
-                                 bool*                               pExited,
-                                 bool*                               pMmuTranslationFault) const;
-
     // Resident execution state of one warp of a Cooperative Thread Array (CTA). Threads of one warp share one uniform
     // register file.
     struct WarpExecutionState
@@ -209,10 +198,77 @@ private:
 
         // Uniform registers shared by the threads of this warp.
         std::uint32_t uniformRegisters[kUniformRegisterCount];
+
+        // True when this warp has arrived at a BAR.SYNC and is waiting for the remaining warps.
+        bool barrierBlocked;
+    };
+
+    // One Cooperative Thread Array (CTA) barrier slot.
+    struct CtaBarrierState
+    {
+        // Number of warps that have arrived since the barrier was armed.
+        std::uint32_t arrivedCount;
+
+        // Number of warps that must arrive before waiters are released.
+        std::uint32_t requiredCount;
+
+        // True after the first arrival arms this barrier for the current round.
+        bool armed;
+    };
+
+    // Per-CTA shared-memory and barrier state passed through warp issue for one executeCta call.
+    struct CtaExecutionContext
+    {
+        // Shared-memory storage for this Streaming Multiprocessor (SM), sized to the effective carveout.
+        std::uint8_t* pSharedMemory;
+
+        // Byte size of the shared-memory storage.
+        std::uint32_t sharedMemoryCapacityBytes;
+
+        // Byte size leased to the current Cooperative Thread Array (CTA).
+        std::uint32_t sharedLeaseBytes;
+
+        // Barrier slots; length equals descriptor.barrierCount.
+        CtaBarrierState* pBarriers;
+
+        // Number of barrier slots.
+        std::uint32_t barrierCount;
+
+        // Total warps made resident for this Cooperative Thread Array (CTA).
+        std::uint32_t warpCount;
+
+        // Warps of this Cooperative Thread Array (CTA); used to clear barrierBlocked on release.
+        WarpExecutionState* pWarps;
+    };
+
+    // Level-1 (L1) cache object held by the Streaming Multiprocessor (SM). Global loads and stores pass through this
+    // object without hit, miss, or replacement behavior; they still reach the Graphics Memory Management Unit (GMMU).
+    class L1Cache
+    {
+    public:
+        // Construct a pass-through Level-1 (L1) cache.
+        L1Cache() = default;
     };
 
     // Return true when the warp has at least one thread that has not executed EXIT.
     static bool isWarpReady(const WarpExecutionState& warp);
+
+    // Return true when the warp can issue: it is ready and not waiting at a barrier.
+    static bool isWarpIssuable(const WarpExecutionState& warp);
+
+    // Execute one instruction for one thread. Set *pExited when the instruction is EXIT.
+    GAMresult executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
+                                 gmmu::Gmmu*                         pGmmu,
+                                 memory::PhysicalMemory*             pPhysicalMemory,
+                                 ThreadExecutionState*               pThreadState,
+                                 std::uint32_t*                      pUniformRegisters,
+                                 CtaExecutionContext*                pCtaContext,
+                                 std::uint32_t                       ctaX,
+                                 std::uint32_t                       ctaY,
+                                 std::uint32_t                       ctaZ,
+                                 WarpExecutionState*                 pWarp,
+                                 bool*                               pExited,
+                                 bool*                               pMmuTranslationFault);
 
     // Return the lowest program counter among the threads of the warp that have not executed EXIT. The warp must be
     // ready.
@@ -223,11 +279,34 @@ private:
                                    gmmu::Gmmu*                         pGmmu,
                                    memory::PhysicalMemory*             pPhysicalMemory,
                                    WarpExecutionState*                 pWarp,
+                                   CtaExecutionContext*                pCtaContext,
                                    std::uint64_t                       programCounter,
                                    std::uint32_t                       ctaX,
                                    std::uint32_t                       ctaY,
                                    std::uint32_t                       ctaZ,
                                    bool*                               pMmuTranslationFault);
+
+    // Resolve a shared-memory address into a lease offset. Cluster rank must match the local Cooperative Group Array
+    // (CGA) Cooperative Thread Array (CTA) id supported by this launch; other ranks are rejected until cluster launch
+    // is available.
+    GAMresult mapSharedAddress(const CtaExecutionContext& context,
+                               std::uint32_t              rawAddress,
+                               std::uint32_t*             pOffset) const;
+
+    // Read accessBytes from the current Cooperative Thread Array (CTA) shared lease at byte offset.
+    GAMresult readShared(const CtaExecutionContext& context,
+                         std::uint32_t              offset,
+                         void*                      pData,
+                         std::uint32_t              accessBytes) const;
+
+    // Write accessBytes into the current Cooperative Thread Array (CTA) shared lease at byte offset.
+    GAMresult writeShared(const CtaExecutionContext& context,
+                          std::uint32_t              offset,
+                          const void*                pData,
+                          std::uint32_t              accessBytes);
+
+    // Arrive at barrierIndex for the issuing warp. On the releasing arrival, clear barrierBlocked for every waiter.
+    GAMresult arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* pWarp, std::uint32_t barrierIndex);
 
     // Stable index within the parent Texture Processing Cluster (TPC), assigned for the lifetime of this Streaming
     // Multiprocessor (SM).
@@ -235,6 +314,16 @@ private:
 
     // Result of the most recent launch attempted on this Streaming Multiprocessor (SM).
     CtaLaunchResult m_lastLaunchResult;
+
+    // Shared-memory storage for this Streaming Multiprocessor (SM). Sized to the effective carveout of the current
+    // launch for the duration of executeCta.
+    std::vector<std::uint8_t> m_sharedMemoryStorage;
+
+    // Level-1 (L1) cache pass-through object. Global loads and stores do not consult hit or miss state.
+    L1Cache m_l1Cache;
+
+    // Current shared-memory carveout capacity in kilobytes after the most recent successful launch setup.
+    std::uint32_t m_sharedMemoryCarveoutKb;
 };
 
 } // namespace sm

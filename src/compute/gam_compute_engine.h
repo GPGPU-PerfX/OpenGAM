@@ -214,6 +214,20 @@ private:
     // Validate one enabled completion-release semaphore slot for forms this engine can write.
     static GAMresult validateReleaseSemaphore(const DecodedReleaseSemaphore& release);
 
+    // Return true when kb is one of the supported shared-memory carveout levels.
+    static bool isSupportedSharedMemoryCarveoutKb(std::uint32_t kb);
+
+    // Convert a Queue Meta Data (QMD) shared-memory carveout encoding to kilobytes. Encoding 0 is rejected because
+    // its meaning is not established by the available evidence.
+    static GAMresult decodeSharedMemoryCarveoutEncoding(std::uint32_t encoding, std::uint32_t* pKilobytes);
+
+    // Return the smallest supported carveout level in kilobytes that can hold sizeBytes, or an error when sizeBytes
+    // exceeds the largest supported level.
+    static GAMresult chooseDemandSharedMemoryCarveoutKb(std::uint32_t sizeBytes, std::uint32_t* pKilobytes);
+
+    // Choose the effective carveout level for one launch from MIN/TARGET/MAX encodings and sharedMemorySize.
+    static GAMresult chooseEffectiveSharedMemoryCarveoutKb(const DecodedQmd& decoded, std::uint32_t* pKilobytes);
+
     // Read a 384-byte QMD at virtAddr, decode it, validate it, and store the result in *pMethodState.
     GAMresult readAndValidateQmd(memory::Aperture          instBlockAperture,
                                  std::uint64_t             instBlockPhysAddr,

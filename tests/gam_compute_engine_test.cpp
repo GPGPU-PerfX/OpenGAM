@@ -145,6 +145,24 @@ void encodeGridCtaQmd(std::uint32_t* pDwords,
     pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_REGISTER_COUNT, pDwords[37], registerCount);
 }
 
+// =====================================================================================================================
+void encodeSharedAndBarrierFields(std::uint32_t* pDwords,
+                                  std::uint32_t  sharedMemorySize,
+                                  std::uint32_t  barrierCount,
+                                  std::uint32_t  minEncoding            = 0U,
+                                  std::uint32_t  maxEncoding            = 0U,
+                                  std::uint32_t  targetEncoding         = 0U,
+                                  bool           sharedAllocationEnable = false)
+{
+    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE, pDwords[18], sharedMemorySize);
+    pDwords[19] = GAM_FIELD_SET(GAM_QMD_DWORD_19_MIN_SM_CONFIG_SHARED_MEM_SIZE, 0U, minEncoding);
+    pDwords[19] = GAM_FIELD_SET(GAM_QMD_DWORD_19_MAX_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19], maxEncoding);
+    pDwords[19] = GAM_FIELD_SET(GAM_QMD_DWORD_19_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19], targetEncoding);
+    pDwords[19] =
+        GAM_FIELD_SET(GAM_QMD_DWORD_19_SHARED_ALLOCATION_ENABLE, pDwords[19], sharedAllocationEnable ? 1U : 0U);
+    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_BARRIER_COUNT, pDwords[37], barrierCount);
+}
+
 void encodeValidGridNullQmd(std::uint32_t* pDwords)
 {
     std::memset(pDwords, 0, GAM_QMD_SIZE_BYTES);
@@ -4413,4 +4431,335 @@ TEST_F(GamComputeEngineTest, TwoWarpStepLimitWithoutExitFailsAndFaultsChannel)
     // Two warps may run for at most kMaxInstructionsPerThread cycles each before the cycle limit stops the
     // Cooperative Thread Array (CTA). The marker grid runs on the same Streaming Multiprocessor (SM) afterwards, so
     // the launch result of the failed CTA is not checked here.
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedStsLds32RoundTrip)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
+    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeLeaImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 5U, 7U, 0U, 2U);
+    gam::sm::encodeIadd3ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 0U, 7U, 7U);
+    gam::sm::encodeStsInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 5U, 0U, 0, 4U, false, 0U);
+    gam::sm::encodeLdsInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 6U, 5U, 0, 4U, false, 0U);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 8U, 7U, 4U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 4U, 8U, 0, 6U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 9U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 8U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 64U, 0U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xa1a1a1a1U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xa1a1a1a1U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[8] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 8U; ++i)
+    {
+        EXPECT_EQ(results[i], i + 7U) << "i=" << i;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedStsLds64UniformBase)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 12U];
+    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeUmovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 0x40U);
+    gam::sm::encodeLeaImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 5U, 7U, 0U, 3U);
+    gam::sm::encodeIadd3ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 0U, 7U, 0U);
+    gam::sm::encodeIadd3ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 1U, 7U, 100U);
+    gam::sm::encodeStsInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 5U, 0U, 0, 8U, true, 6U);
+    gam::sm::encodeLdsInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 8U, 5U, 0, 8U, true, 6U);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 9U), 10U, 7U, 4U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 10U), 4U, 10U, 0, 8U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 11U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 4U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 0x100U, 0U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xa2a2a2a2U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xa2a2a2a2U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[4] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 4U; ++i)
+    {
+        EXPECT_EQ(results[i], i) << "i=" << i;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedOutOfLeaseFaultsChannel)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0x00);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 3U];
+    gam::sm::encodeIadd3ImmediateInstruction(program, 0U, 255U, 0x10U);
+    gam::sm::encodeStsInstruction(program + gam::sm::kInstructionWordBytes, 0U, 0U, 0, 4U, false, 0U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 2U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeSharedAndBarrierFields(qmd, 8U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, TwoWarpBarSyncBroadcast)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // 64 threads / 2 warps: each stores tid at [tid*4], barriers, then all load shared[0] (value 0).
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
+    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeLeaImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 5U, 7U, 0U, 2U);
+    gam::sm::encodeStsInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 5U, 7U, 0, 4U, false, 0U);
+    gam::sm::encodeBarSyncDeferBlockingInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 0U);
+    gam::sm::encodeLdsInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 6U, 255U, 0, 4U, false, 0U);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 8U, 7U, 4U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 4U, 8U, 0, 6U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 9U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 64U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 256U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xa3a3a3a3U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xa3a3a3a3U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[64] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 64U; ++i)
+    {
+        EXPECT_EQ(results[i], 0U) << "i=" << i;
+    }
+
+    const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedThreadCount, 64U);
+    EXPECT_GE(launch.cycleCount, launch.issuedWarpInstructionCount);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedWindowSetupAndUprmtLocalRank)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 15U];
+    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 9U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeS2urInstruction(
+        program + (gam::sm::kInstructionWordBytes * 3U), 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeUmovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 6U, 0x400U);
+    gam::sm::encodeUleaInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 6U, 5U, 6U, 0x18U);
+    gam::sm::encodeS2urInstruction(
+        program + (gam::sm::kInstructionWordBytes * 6U), 7U, gam::sm::kSpecialRegisterSharedWindowHigh);
+    gam::sm::encodeUmovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 8U, 0U);
+    gam::sm::encodeUprmtInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 6U, 8U, 0x654U, 6U);
+    gam::sm::encodeLeaUniformInstruction(program + (gam::sm::kInstructionWordBytes * 9U), 5U, 9U, 6U, 2U);
+    gam::sm::encodeStsInstruction(program + (gam::sm::kInstructionWordBytes * 10U), 5U, 9U, 0, 4U, false, 0U);
+    gam::sm::encodeLdsInstruction(program + (gam::sm::kInstructionWordBytes * 11U), 11U, 5U, 0, 4U, false, 0U);
+    gam::sm::encodeImadWideImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * 12U), 12U, 9U, 4U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 13U), 4U, 12U, 0, 11U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 14U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 4U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 0x500U, 0U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xa4a4a4a4U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xa4a4a4a4U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[4] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 4U; ++i)
+    {
+        EXPECT_EQ(results[i], i) << "i=" << i;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedMemorySizeOverLimitFaultsChannel)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0x00);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeExitInstruction(program);
+    writeProgramBytes(0, program, sizeof(program));
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeSharedAndBarrierFields(qmd, (227U * 1024U) + 1U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedCarveoutDemandExceedsMaxFaultsChannel)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0x00);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeExitInstruction(program);
+    writeProgramBytes(0, program, sizeof(program));
+
+    // Encoding for 8 KB is (8/4)+1 = 3. Request 64 KB shared while MAX is 8 KB.
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeSharedAndBarrierFields(qmd, 64U * 1024U, 0U, 3U, 3U, 3U, true);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedInstructionDecodeRoundTrip)
+{
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+
+    gam::sm::encodeStsInstruction(word, 5U, 0U, 0x80, 4U, false, 0U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Sts);
+        EXPECT_EQ(decoded.sourceRegister, 5U);
+        EXPECT_EQ(decoded.secondSourceRegister, 0U);
+        EXPECT_EQ(decoded.memoryImmediateOffset, 0x80);
+        EXPECT_EQ(decoded.accessBytes, 4U);
+        EXPECT_FALSE(decoded.memoryHasUniformBase);
+    }
+
+    gam::sm::encodeLdsInstruction(word, 7U, 255U, 0, 8U, true, 4U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Lds);
+        EXPECT_EQ(decoded.destinationRegister, 7U);
+        EXPECT_EQ(decoded.sourceRegister, 255U);
+        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.accessBytes, 8U);
+        EXPECT_TRUE(decoded.memoryHasUniformBase);
+    }
+
+    gam::sm::encodeBarSyncDeferBlockingInstruction(word, 0U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::BarSync);
+        EXPECT_TRUE(decoded.barDeferBlocking);
+        EXPECT_EQ(decoded.barrierIndex, 0U);
+    }
+
+    gam::sm::encodeS2urInstruction(word, 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::S2ur);
+        EXPECT_EQ(decoded.destinationRegister, 5U);
+        EXPECT_EQ(decoded.specialRegisterIndex, gam::sm::kSpecialRegisterCgaCtaId);
+    }
+
+    gam::sm::encodeUleaInstruction(word, 4U, 5U, 4U, 0x18U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ulea);
+        EXPECT_EQ(decoded.destinationRegister, 4U);
+        EXPECT_EQ(decoded.sourceRegister, 5U);
+        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.shiftCount, 0x18U);
+    }
+
+    gam::sm::encodeUprmtInstruction(word, 4U, 8U, 0x654U, 4U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Uprmt);
+        EXPECT_EQ(decoded.destinationRegister, 4U);
+        EXPECT_EQ(decoded.sourceRegister, 8U);
+        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.permuteSelector, 0x654U);
+    }
 }

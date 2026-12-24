@@ -55,11 +55,29 @@ struct CtaLaunchDescriptor
     // thread count when checking the per-CTA register-file limit.
     std::uint32_t registerCount;
 
-    // Barrier count from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.
+    // Barrier count from the Queue Meta Data (QMD). Selects how many Cooperative Thread Array (CTA) barrier
+    // slots the Streaming Multiprocessor (SM) arms for BAR.SYNC.
     std::uint32_t barrierCount;
 
-    // Shared-memory size from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.
+    // Shared-memory size from the Queue Meta Data (QMD), in bytes. The Streaming Multiprocessor (SM) allocates
+    // this many bytes from its shared-memory carveout for the Cooperative Thread Array (CTA).
     std::uint32_t sharedMemorySize;
+
+    // Minimum Streaming Multiprocessor (SM) shared-memory carveout encoding from the Queue Meta Data (QMD).
+    std::uint32_t minSmConfigSharedMemSize;
+
+    // Maximum Streaming Multiprocessor (SM) shared-memory carveout encoding from the Queue Meta Data (QMD).
+    std::uint32_t maxSmConfigSharedMemSize;
+
+    // Target Streaming Multiprocessor (SM) shared-memory carveout encoding from the Queue Meta Data (QMD).
+    std::uint32_t targetSmConfigSharedMemSize;
+
+    // Shared-memory allocation enable from the Queue Meta Data (QMD).
+    bool sharedAllocationEnable;
+
+    // Effective shared-memory carveout capacity for this launch, in kilobytes, after applying the Queue Meta
+    // Data (QMD) MIN/TARGET/MAX encodings and the sharedMemorySize lower bound.
+    std::uint32_t effectiveSharedMemoryCarveoutKb;
 
     // Shader local-memory low size from the Queue Meta Data (QMD). Stored in the descriptor; not used by the executor.
     std::uint32_t shaderLocalMemoryLowSize;
