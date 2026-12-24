@@ -702,27 +702,26 @@ inline std::int32_t signExtend30(std::uint32_t value)
 // Evaluate the instruction predicate field against per-thread predicate registers P0 through P6.
 inline bool evaluateInstructionPredicate(std::uint32_t predicateField, const bool* pPredicates)
 {
+    bool predicateTrue = false;
+
     if (predicateField == 0x7U)
     {
-        return true;
+        predicateTrue = true;
     }
-
-    if (predicateField == 0xfU)
+    else if (predicateField == 0xfU)
     {
-        return false;
+        predicateTrue = false;
     }
-
-    if (predicateField <= 0x6U)
+    else if (predicateField <= 0x6U)
     {
-        return pPredicates[predicateField];
+        predicateTrue = pPredicates[predicateField];
     }
-
-    if (predicateField <= 0xeU)
+    else if (predicateField <= 0xeU)
     {
-        return !pPredicates[predicateField - 0x8U];
+        predicateTrue = !pPredicates[predicateField - 0x8U];
     }
 
-    return false;
+    return predicateTrue;
 }
 
 // Write lo[15:12] of an already-encoded instruction word.
