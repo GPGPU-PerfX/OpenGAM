@@ -36,6 +36,11 @@ inline constexpr std::uint32_t kUniformZeroRegisterIndex = 63U;
 // Number of uniform register indices, including the uniform zero register index.
 inline constexpr std::uint32_t kUniformRegisterCount = 64U;
 
+// Byte offset of the shared-memory window base above the start of the Cooperative Thread Array (CTA) shared
+// allocation. The compiler builds local shared addresses from 0x400, which is the 1 KB reserved at the start of that
+// allocation, so a window address maps to the CTA-local offset address minus this base.
+inline constexpr std::uint32_t kSharedWindowBaseBytes = 0x400U;
+
 // Model-owned per-thread instruction step limit. Not a hardware field.
 inline constexpr std::uint32_t kMaxInstructionsPerThread = 256U;
 
@@ -374,7 +379,8 @@ inline constexpr std::uint16_t kOpcodeIsetpUniform = 0x7c0cU;
 // lo[31:24] = address general-purpose register Ra.
 // lo[39:32] = data general-purpose register Rb. The 64-bit form stores this register and the next one.
 // lo[63:40] = signed 24-bit immediate byte offset added to Ra.
-// hi[7:0] = uniform-register window base when the with-uniform opcode is used; otherwise 0 in the dumps.
+// hi[7:0] = uniform-register window base when the with-uniform opcode is used, a 6-bit index from 0 to 63 held in
+// the low 6 bits of this byte; otherwise 0 in the dumps.
 // hi[11:8] = access width: 0x8 for 32 bits, 0xa for 64 bits.
 // hi[23:12] = 0 in every STS dump.
 // hi[31:24] = 0x08 when the with-uniform opcode is used; otherwise 0 in the dumps.
@@ -398,7 +404,8 @@ inline constexpr std::uint16_t kOpcodeStsUniform = 0x7988U;
 // lo[15:0] = 0x7984 (lo[11:0] = 0x984, lo[15:12] = predicate field) in every LDS dump, with or without a uniform base.
 // lo[23:16] = destination general-purpose register. The 64-bit form writes this register and the next one.
 // lo[31:24] = address general-purpose register Ra, or 0xff for the zero register.
-// lo[39:32] = uniform-register window base when a uniform base is used; otherwise 0 in the dumps.
+// lo[39:32] = uniform-register window base when a uniform base is used, a 6-bit index from 0 to 63 held in the low
+// 6 bits of this byte; otherwise 0 in the dumps.
 // lo[63:40] = signed 24-bit immediate byte offset added to Ra.
 // hi[7:0] = 0 in every LDS dump.
 // hi[11:8] = access width: 0x8 for 32 bits, 0xa for 64 bits.
@@ -432,7 +439,7 @@ inline constexpr std::uint16_t kOpcodeS2ur = 0x79c3U;
 // UMOV URd, imm32
 // Move a 32-bit immediate into a destination uniform register.
 // lo[15:0] = 0x7882 (lo[11:0] = 0x882, lo[15:12] = predicate field).
-// lo[23:16] = destination uniform register.
+// lo[23:16] = destination uniform register, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
 // lo[31:24] = 0 in every immediate UMOV dump.
 // lo[63:32] = 32-bit immediate.
 // hi[31:0] = 0 in every immediate UMOV dump. hi[40:32] = 0.
@@ -442,9 +449,9 @@ inline constexpr std::uint16_t kOpcodeUmovImmediate = 0x7882U;
 // UMOV URd, URs
 // Move a uniform register into a destination uniform register.
 // lo[15:0] = 0x7c82 (lo[11:0] = 0xc82, lo[15:12] = predicate field).
-// lo[23:16] = destination uniform register.
+// lo[23:16] = destination uniform register, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
 // lo[31:24] = 0 in every register-form UMOV dump.
-// lo[39:32] = source uniform register.
+// lo[39:32] = source uniform register, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
 // lo[63:40] = 0 in every register-form UMOV dump.
 // hi[23:0] = 0. hi[31:24] = 0x08 in every register-form UMOV dump.
 // hi[40:32] = 0. hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most
@@ -455,9 +462,9 @@ inline constexpr std::uint16_t kOpcodeUmovRegister = 0x7c82U;
 // Uniform effective address: URd = (URa << shift) + URb + URc, with URc fixed to the uniform zero register in every
 // dump.
 // lo[15:0] = 0x7291 (lo[11:0] = 0x291, lo[15:12] = predicate field).
-// lo[23:16] = destination uniform register.
-// lo[31:24] = first source uniform register URa.
-// lo[39:32] = second source uniform register URb.
+// lo[23:16] = destination uniform register, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
+// lo[31:24] = first source uniform register URa, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
+// lo[39:32] = second source uniform register URb, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
 // lo[63:40] = 0 in every ULEA dump.
 // hi[7:0] = third source uniform register; every dump holds 0x3f, the uniform zero register.
 // hi[15:8] = (shift << 3). The shift count occupies the field formed by that left shift.
@@ -486,7 +493,7 @@ inline constexpr std::uint16_t kOpcodeLeaImmediate = 0x7811U;
 // lo[15:0] = 0x7c11 (lo[11:0] = 0xc11, lo[15:12] = predicate field).
 // lo[23:16] = destination general-purpose register.
 // lo[31:24] = first source general-purpose register Ra.
-// lo[39:32] = second source uniform register URb.
+// lo[39:32] = second source uniform register URb, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
 // lo[63:40] = 0 in every uniform-form LEA dump.
 // hi[7:0] = third source general-purpose register; every dump holds 0xff, the zero register.
 // hi[15:8] = (shift << 3). The shift count occupies the field formed by that left shift.
@@ -501,10 +508,10 @@ inline constexpr std::uint16_t kOpcodeLeaUniform = 0x7c11U;
 // digits 0..3 take URa bytes 0..3, and digits 4..7 take URb bytes 0..3. Digits 8..15 are not present in the dumps and
 // are not admitted.
 // lo[15:0] = 0x7896 (lo[11:0] = 0x896, lo[15:12] = predicate field).
-// lo[23:16] = destination uniform register.
-// lo[31:24] = first source uniform register URa.
+// lo[23:16] = destination uniform register, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
+// lo[31:24] = first source uniform register URa, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
 // lo[63:32] = permute selector; the dumps hold a value that fits in 16 bits and use only digits 0..7.
-// hi[7:0] = second source uniform register URb.
+// hi[7:0] = second source uniform register URb, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
 // hi[23:8] = 0. hi[31:24] = 0x08 in the dump.
 // hi[40:32] = 0. hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
 inline constexpr std::uint16_t kOpcodeUprmt = 0x7896U;
@@ -1327,7 +1334,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.memoryHasUniformBase  = hasUniformBase;
             if (hasUniformBase)
             {
-                decoded.uniformRegister = static_cast<std::uint32_t>(hi & 0xffU);
+                decoded.uniformRegister = static_cast<std::uint32_t>(hi & 0x3fU);
             }
         }
     }
@@ -1349,7 +1356,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.memoryHasUniformBase  = hasUniformBase;
             if (hasUniformBase)
             {
-                decoded.uniformRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+                decoded.uniformRegister = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
             }
         }
     }
@@ -1373,7 +1380,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             (specialRegisterIndex == kSpecialRegisterSharedWindowHigh))
         {
             decoded.opcode               = DecodedOpcode::S2ur;
-            decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
             decoded.specialRegisterIndex = specialRegisterIndex;
         }
         else
@@ -1385,22 +1392,22 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     {
         decoded.opcode              = DecodedOpcode::Umov;
         decoded.umovSourceKind      = UmovSourceKind::Immediate;
-        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
         decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUmovRegister & 0x0fffU))
     {
         decoded.opcode              = DecodedOpcode::Umov;
         decoded.umovSourceKind      = UmovSourceKind::UniformRegister;
-        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-        decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
+        decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUlea & 0x0fffU))
     {
         decoded.opcode              = DecodedOpcode::Ulea;
-        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-        decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-        decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
+        decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0x3fU);
+        decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
         decoded.shiftCount          = static_cast<std::uint32_t>((hi >> 11) & 0x3fU);
     }
     else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeLeaImmediate & 0x0fffU)) ||
@@ -1418,7 +1425,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         else
         {
             decoded.leaSecondSourceKind = LeaSecondSourceKind::UniformRegister;
-            decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUprmt & 0x0fffU))
@@ -1441,10 +1448,10 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         else
         {
             decoded.opcode              = DecodedOpcode::Uprmt;
-            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
+            decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0x3fU);
             decoded.permuteSelector     = selector;
-            decoded.uniformRegister     = static_cast<std::uint32_t>(hi & 0xffU);
+            decoded.uniformRegister     = static_cast<std::uint32_t>(hi & 0x3fU);
         }
     }
     else

@@ -714,14 +714,15 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             std::memcpy(data + 4, &dataHigh, sizeof(dataHigh));
         }
 
-        result = writeVirtual(pGmmu,
-                              pPhysicalMemory,
-                              descriptor.instanceBlockAperture,
-                              descriptor.instanceBlockPhysAddr,
-                              virtAddr,
-                              data,
-                              decoded.accessBytes,
-                              pMmuTranslationFault);
+        result = m_l1Cache.write(this,
+                                 pGmmu,
+                                 pPhysicalMemory,
+                                 descriptor.instanceBlockAperture,
+                                 descriptor.instanceBlockPhysAddr,
+                                 virtAddr,
+                                 data,
+                                 decoded.accessBytes,
+                                 pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute stg, result=%d", result);
@@ -760,14 +761,15 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         std::uint8_t data[8];
         std::memset(data, 0, sizeof(data));
 
-        result = readVirtual(pGmmu,
-                             pPhysicalMemory,
-                             descriptor.instanceBlockAperture,
-                             descriptor.instanceBlockPhysAddr,
-                             virtAddr,
-                             data,
-                             decoded.accessBytes,
-                             pMmuTranslationFault);
+        result = m_l1Cache.read(this,
+                                pGmmu,
+                                pPhysicalMemory,
+                                descriptor.instanceBlockAperture,
+                                descriptor.instanceBlockPhysAddr,
+                                virtAddr,
+                                data,
+                                decoded.accessBytes,
+                                pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute ldg, result=%d", result);
@@ -1150,7 +1152,7 @@ GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
     GAM_ASSERT(pOffset != nullptr);
 
     const std::uint32_t rank   = (rawAddress >> 24) & 0xffU;
-    const std::uint32_t offset = rawAddress & 0x00ffffffU;
+    std::uint32_t       offset = rawAddress & 0x00ffffffU;
 
     // Cluster launch is not available. Only the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA)
     // rank 0 shared segment can be addressed.
@@ -1159,6 +1161,15 @@ GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to map shared address, non-local cluster rank, rank=%u result=%d", rank, result);
         return result;
+    }
+
+    // Compiler-generated shared addresses add the shared-memory window base. The window base starts at the first byte
+    // after the 1 KB that the compiler reserves at the start of the Cooperative Thread Array (CTA) shared allocation,
+    // so the CTA-local offset is the window address minus that reserved prefix. Addresses below the window base are
+    // already CTA-local offsets.
+    if (offset >= kSharedWindowBaseBytes)
+    {
+        offset -= kSharedWindowBaseBytes;
     }
 
     if (offset >= context.sharedLeaseBytes)
@@ -1270,7 +1281,14 @@ GAMresult Sm::arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* 
     {
         barrier.armed         = true;
         barrier.arrivedCount  = 0U;
-        barrier.requiredCount = context->warpCount;
+        barrier.requiredCount = 0U;
+        for (std::uint32_t warpIndex = 0; warpIndex < context->warpCount; ++warpIndex)
+        {
+            if (Sm::isWarpReady(context->pWarps[warpIndex]))
+            {
+                ++barrier.requiredCount;
+            }
+        }
     }
 
     if (pWarp->barrierBlocked)
@@ -1371,7 +1389,67 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
         }
     }
 
+    // A warp whose threads have all executed EXIT can no longer arrive at a barrier, so drop it from every armed
+    // barrier and release the waiters when the remaining arrivals are enough.
+    if (!Sm::isWarpReady(*pWarp))
+    {
+        for (std::uint32_t barrierIndex = 0; barrierIndex < pCtaContext->barrierCount; ++barrierIndex)
+        {
+            CtaBarrierState& barrier = pCtaContext->pBarriers[barrierIndex];
+            if (!barrier.armed)
+            {
+                continue;
+            }
+
+            if (barrier.requiredCount > 0U)
+            {
+                --barrier.requiredCount;
+            }
+
+            if (barrier.arrivedCount >= barrier.requiredCount)
+            {
+                for (std::uint32_t warpIndex = 0; warpIndex < pCtaContext->warpCount; ++warpIndex)
+                {
+                    pCtaContext->pWarps[warpIndex].barrierBlocked = false;
+                }
+
+                barrier.armed        = false;
+                barrier.arrivedCount = 0U;
+            }
+        }
+    }
+
     return result;
+}
+
+// =====================================================================================================================
+GAMresult Sm::L1Cache::read(const Sm*               pSm,
+                            gmmu::Gmmu*             pGmmu,
+                            memory::PhysicalMemory* pPhysicalMemory,
+                            memory::Aperture        instBlockAperture,
+                            std::uint64_t           instBlockPhysAddr,
+                            std::uint64_t           virtAddr,
+                            void*                   pDst,
+                            std::uint64_t           size,
+                            bool*                   pMmuTranslationFault) const
+{
+    return pSm->readVirtual(
+        pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pDst, size, pMmuTranslationFault);
+}
+
+// =====================================================================================================================
+GAMresult Sm::L1Cache::write(const Sm*               pSm,
+                             gmmu::Gmmu*             pGmmu,
+                             memory::PhysicalMemory* pPhysicalMemory,
+                             memory::Aperture        instBlockAperture,
+                             std::uint64_t           instBlockPhysAddr,
+                             std::uint64_t           virtAddr,
+                             const void*             pSrc,
+                             std::uint64_t           size,
+                             bool*                   pMmuTranslationFault) const
+{
+    return pSm->writeVirtual(
+        pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pSrc, size, pMmuTranslationFault);
 }
 
 // =====================================================================================================================
@@ -1421,10 +1499,6 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     const std::uint64_t carveoutBytes = static_cast<std::uint64_t>(carveoutKb) * 1024ULL;
     m_sharedMemoryCarveoutKb          = carveoutKb;
     m_sharedMemoryStorage.assign(static_cast<std::size_t>(carveoutBytes), 0U);
-
-    // Level-1 (L1) remaining capacity tracks the carveout split; loads and stores still pass through without hit
-    // state.
-    (void)m_l1Cache;
 
     std::vector<WarpExecutionState> warps((threadCount + kWarpThreadCount - 1U) / kWarpThreadCount);
     const std::uint32_t             warpCount = static_cast<std::uint32_t>(warps.size());
@@ -1481,7 +1555,7 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     }
 
     const std::uint64_t cycleLimit =
-        static_cast<std::uint64_t>(kMaxInstructionsPerThread) * static_cast<std::uint64_t>(warpCount) * 4ULL;
+        static_cast<std::uint64_t>(kMaxInstructionsPerThread) * static_cast<std::uint64_t>(warpCount);
     std::uint32_t nextWarpIndex = 0;
     bool          completed     = (warpCount == 0U);
 

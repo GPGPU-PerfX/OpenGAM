@@ -248,6 +248,30 @@ private:
     public:
         // Construct a pass-through Level-1 (L1) cache.
         L1Cache() = default;
+
+        // Read size bytes at virtAddr through the instance-block page directory into pDst. The read is not cached.
+        // pSm supplies the Streaming Multiprocessor (SM) translation path.
+        GAMresult read(const Sm*               pSm,
+                       gmmu::Gmmu*             pGmmu,
+                       memory::PhysicalMemory* pPhysicalMemory,
+                       memory::Aperture        instBlockAperture,
+                       std::uint64_t           instBlockPhysAddr,
+                       std::uint64_t           virtAddr,
+                       void*                   pDst,
+                       std::uint64_t           size,
+                       bool*                   pMmuTranslationFault) const;
+
+        // Write size bytes from pSrc to virtAddr through the instance-block page directory. The write is not cached.
+        // pSm supplies the Streaming Multiprocessor (SM) translation path.
+        GAMresult write(const Sm*               pSm,
+                        gmmu::Gmmu*             pGmmu,
+                        memory::PhysicalMemory* pPhysicalMemory,
+                        memory::Aperture        instBlockAperture,
+                        std::uint64_t           instBlockPhysAddr,
+                        std::uint64_t           virtAddr,
+                        const void*             pSrc,
+                        std::uint64_t           size,
+                        bool*                   pMmuTranslationFault) const;
     };
 
     // Return true when the warp has at least one thread that has not executed EXIT.
