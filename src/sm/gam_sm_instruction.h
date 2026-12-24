@@ -50,10 +50,10 @@ inline constexpr std::uint32_t kWarpThreadCount = 32U;
 // dumps establish its meaning. Other bits are described by the values the dumps contain, and the decoder does not
 // interpret them.
 //
-// Predicate field, lo[15:12] of every instruction word. The dumps give 0x7 when no predicate is printed, 0x0, 0x1, and
-// 0x2 for @P0, @P1, and @P2, and 0x8, 0x9, 0xa, and 0xb for @!P0, @!P1, @!P2, and @!P3. Each opcode constant below
-// includes 0x7 in lo[15:12], and the decoder compares the whole low 16 bits, so a predicated word of a supported
-// instruction is decoded as unsupported.
+// Predicate field, lo[15:12] of every instruction word. The decoder compares only lo[11:0] against the opcode bits
+// and stores lo[15:12] as the predicate field. Values: 0x7 unpredicated (always execute), 0x0 through 0x6 for @P0
+// through @P6, 0x8 through 0xe for @!P0 through @!P6, and 0xf for @!PT (always skip). Opcode constants below keep
+// 0x7 in lo[15:12] as the unpredicated encoding used by the encode helpers.
 //
 // Control bits in the high half. For every supported instruction, hi[40:32] is 0 in all dumps, and the decoder does
 // not interpret these bits. hi[45:41], hi[48:46], and hi[54:49] differ between dumps of the same instruction with the
@@ -71,13 +71,13 @@ inline constexpr std::uint32_t kWarpThreadCount = 32U;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeNop = 0x7918U;
 
-// EXIT.
-// lo[11:0] = 0x94d, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
+// EXIT
+// @P0 EXIT
+// lo[11:0] = 0x94d, opcode bits. lo[15:12] = predicate field: 0x7 unpredicated, 0x0 through 0x6 @P0 through @P6,
+// 0x8 through 0xe @!P0 through @!P6, 0xf @!PT.
 // lo[63:16] = 0 in every EXIT dump.
 // hi[22:0] = 0. hi[25:23] = 7 and hi[31:26] = 0 in every EXIT dump. hi[40:32] = 0.
-// hi[45:41] = 21 in dumps with optimization, and 15 in dumps compiled with optimization level 0.
-// hi[48:46] = 7. hi[54:49] = 7 in dumps with optimization, and 31 in dumps compiled with optimization level 0.
-// hi[63:55] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeExit = 0x794dU;
 
@@ -207,9 +207,7 @@ inline constexpr std::uint16_t kOpcodeStg = 0x7986U;
 // LDG.E Rd, desc[URd][Ra.64+offset]
 // LDG.E.64 Rd, desc[URd][Ra.64+offset]
 // 32-bit or 64-bit LDG.E destination register, desc[uniform register][address register.64 + immediate offset].
-// lo[11:0] = 0x981, opcode bits. lo[15:12] = 0x7, unpredicated predicate field. Predicated dumps have
-// lo[15:12] = 0x0 for @P0, 0x8 for @!P0, and 0x9 for @!P1, so their low 16 bits differ and the decoder does not
-// admit them.
+// lo[11:0] = 0x981, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
 // lo[23:16] = destination general-purpose register. The 64-bit form writes this register and the next one.
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
 // lo[37:32] = descriptor uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register,
@@ -252,8 +250,7 @@ inline constexpr std::uint16_t kOpcodeS2r = 0x7919U;
 // IMAD.U32 Rd, Ra, imm, Rc
 // 32-bit IMAD destination register, first source register, 32-bit immediate, addend register.
 // The unsigned form is printed as IMAD.U32. The signed form is printed as IMAD.
-// lo[11:0] = 0x824, opcode bits. lo[15:12] = 0x7, unpredicated predicate field. Predicated dumps change
-// lo[15:12], so their low 16 bits differ and the decoder does not admit them.
+// lo[11:0] = 0x824, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
 // lo[23:16] = destination general-purpose register. The index 255 is the zero register; writes to it are discarded.
 // lo[31:24] = first source general-purpose register (multiplicand).
 // lo[63:32] = 32-bit immediate second source (multiplier). Negative immediates are stored in two's complement.
@@ -308,6 +305,63 @@ inline constexpr std::uint16_t kOpcodeImadUniform = 0x7c24U;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeImadWideImmediate = 0x7825U;
 
+// BRA target
+// lo[11:0] = 0x947, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[33:32] = 0 for ordinary BRA. Other values select forms this decoder does not admit.
+// lo[23:16] = low 8 bits of the signed relative offset measured in 4-byte units.
+// lo[31:24] = 0 in every dump of this form; the decoder does not interpret lo[31:24].
+// lo[63:34] = upper signed bits of that same offset. SignExtend30(lo[63:34]) is shifted left by 8 and added to
+// lo[23:16] to form the offset in 4-byte units. The branch target is PC + 16 + offset_in_4byte_units * 4.
+// hi[22:0] and the remaining hi control bits vary between dumps and are ignored.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeBra = 0x7947U;
+
+// ISETP.GT.AND Pd, Pu, Ra, Rb, Pb
+// ISETP compare with a general-purpose register second source, then combine with source predicates.
+// lo[11:0] = 0x20c, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = 0 in every dump of this form.
+// lo[31:24] = first source general-purpose register.
+// lo[39:32] = second source general-purpose register. The index 255 is the zero register.
+// lo[63:40] = 0 in every dump of this form.
+// hi[7:0] = 0x70 in every admitted dump.
+// hi[15:12] selects the comparison: 0 F, 1 LT, 2 EQ, 3 LE, 4 GT, 5 NE, 6 GE, 7 T (only the low three bits are
+// required; dumps keep hi[15] clear).
+// hi[11:8] selects unsigned .U32 when bit 1 is clear and signed when bit 1 is set; bit 2 selects OR; bit 3 selects
+// XOR; bit 0 selects an .EX form this decoder does not admit. Admitted values are 0x0, 0x2, 0x4, 0x6, 0x8, and 0xa.
+// hi[19:17] = destination predicate P0 through P6. hi[22:20] = first source predicate; 7 is PT.
+// hi[23] = 1 selects PT as the second source predicate. hi[23] = 0 selects that predicate from hi[26:24] as P0, P2,
+// P4, P6, !P0, !P2, !P4, or !P6.
+// hi[31:24] is 0x03 when the second source predicate is PT in register-form dumps; when that predicate is not PT the
+// dumps clear hi[31:27] and place the selector in hi[26:24]. The decoder does not use hi[31:24] to choose the form.
+// Other hi control bits vary and are ignored.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeIsetpRegister = 0x720cU;
+
+// ISETP.NE.U32.AND Pd, Pu, Ra, imm, Pb
+// ISETP compare with a 32-bit immediate second source, then combine with source predicates.
+// lo[11:0] = 0x80c, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = 0 in every dump of this form.
+// lo[31:24] = first source general-purpose register.
+// lo[63:32] = 32-bit immediate second source.
+// hi fields match the register-form ISETP layout above. hi[31:24] is 0x03 when the second source predicate is PT.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeIsetpImmediate = 0x780cU;
+
+// ISETP.GE.AND Pd, Pu, Ra, URb, Pb
+// ISETP compare with a uniform-register second source, then combine with source predicates.
+// lo[11:0] = 0xc0c, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = 0 in every dump of this form.
+// lo[31:24] = first source general-purpose register.
+// lo[37:32] = second source uniform register, a 6-bit index from 0 to 63. The index 63 is the uniform zero register.
+// lo[39:38] is not interpreted (same treatment as IMAD and IADD3 uniform sources).
+// hi fields match the register-form ISETP layout above. hi[31:24] is 0x0b when the second source predicate is PT in
+// uniform-form dumps.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeIsetpUniform = 0x7c0cU;
+
+// Number of per-thread predicate registers P0 through P6.
+inline constexpr std::uint32_t kPredicateRegisterCount = 7U;
+
 // Special register index for the thread-index X component.
 inline constexpr std::uint32_t kSpecialRegisterThreadIndexX = 0x21U;
 
@@ -331,6 +385,18 @@ inline constexpr std::uint64_t kNopInstructionHi = 0x000fc00000000000ULL;
 
 // Evidence control word stored in bytes 8 through 15 of an EXIT instruction. See the EXIT bit layout above.
 inline constexpr std::uint64_t kExitInstructionHi = 0x000fea0003800000ULL;
+
+// Evidence control word stored in bytes 8 through 15 of an ordinary BRA. See the BRA bit layout above.
+inline constexpr std::uint64_t kBraInstructionHi = 0x000fec0003800000ULL;
+
+// Evidence control bits in hi[63:32] for register-form ISETP, before operand fields are placed in hi[31:0].
+inline constexpr std::uint64_t kIsetpRegisterInstructionHiControl = 0x000fe40000000000ULL;
+
+// Evidence control bits in hi[63:32] for immediate-form ISETP, before operand fields are placed in hi[31:0].
+inline constexpr std::uint64_t kIsetpImmediateInstructionHiControl = 0x000fe20000000000ULL;
+
+// Evidence control bits in hi[63:32] for uniform-form ISETP, before operand fields are placed in hi[31:0].
+inline constexpr std::uint64_t kIsetpUniformInstructionHiControl = 0x001fda0000000000ULL;
 
 // Evidence control word stored in bytes 8 through 15 of a MOV instruction. See the MOV bit layout above.
 inline constexpr std::uint64_t kMovInstructionHi = 0x003fde0000000f00ULL;
@@ -426,6 +492,32 @@ enum class ImadSecondSourceKind : std::uint32_t
     UniformRegister = 1,
 };
 
+/** Second-source kind for a decoded ISETP instruction. */
+enum class IsetpSecondSourceKind : std::uint32_t
+{
+    // Second source is a general-purpose register.
+    Register = 0,
+
+    // Second source is a 32-bit immediate in the instruction word.
+    Immediate = 1,
+
+    // Second source is a uniform register.
+    UniformRegister = 2,
+};
+
+/** Boolean combine used after an ISETP comparison. */
+enum class IsetpBooleanOp : std::uint32_t
+{
+    // Combine comparison result with the second source predicate using AND.
+    And = 0,
+
+    // Combine comparison result with the second source predicate using OR.
+    Or = 1,
+
+    // Combine comparison result with the second source predicate using XOR.
+    Xor = 2,
+};
+
 /** Decoded form of one supported instruction word. */
 enum class DecodedOpcode : std::uint32_t
 {
@@ -462,8 +554,14 @@ enum class DecodedOpcode : std::uint32_t
     // 64-bit integer multiply-add that writes a register pair.
     ImadWide = 10,
 
+    // Relative branch.
+    Bra = 11,
+
+    // Integer set predicate.
+    Isetp = 12,
+
     // Opcode outside the supported subset.
-    Unsupported = 11,
+    Unsupported = 13,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -510,6 +608,39 @@ struct DecodedInstruction
 
     // True when IMAD or IMAD.WIDE uses the unsigned form (hi[11:8] = 0).
     bool imadUnsigned;
+
+    // Predicate field from lo[15:12].
+    std::uint32_t predicateField;
+
+    // Signed relative branch offset in 4-byte units for BRA.
+    std::int32_t branchOffset4ByteUnits;
+
+    // Destination predicate index P0 through P6 for ISETP.
+    std::uint32_t destinationPredicate;
+
+    // First source predicate index for ISETP; 7 means PT.
+    std::uint32_t firstSourcePredicate;
+
+    // True when the ISETP second source predicate is PT.
+    bool isetpSecondPredicateIsPt;
+
+    // Even predicate index 0, 2, 4, or 6 when the ISETP second source predicate is not PT.
+    std::uint32_t isetpSecondPredicateIndex;
+
+    // True when the ISETP second source predicate is negated (!P0, !P2, !P4, or !P6).
+    bool isetpSecondPredicateNegated;
+
+    // ISETP comparison code 0 through 7 (F, LT, EQ, LE, GT, NE, GE, T).
+    std::uint32_t isetpCompareCode;
+
+    // ISETP boolean combine after the comparison.
+    IsetpBooleanOp isetpBooleanOp;
+
+    // True when ISETP uses the unsigned .U32 comparison.
+    bool isetpUnsigned;
+
+    // Second-source kind for ISETP.
+    IsetpSecondSourceKind isetpSecondSourceKind;
 };
 
 // Store one 16-byte instruction word from little-endian lo and hi halves.
@@ -560,29 +691,85 @@ inline std::int32_t signExtend24(std::uint32_t value)
     return static_cast<std::int32_t>(masked << 8) >> 8;
 }
 
+// Sign-extend a 30-bit value stored in the low 30 bits of value.
+inline std::int32_t signExtend30(std::uint32_t value)
+{
+    const std::uint32_t masked = value & 0x3fffffffU;
+
+    return static_cast<std::int32_t>(masked << 2) >> 2;
+}
+
+// Evaluate the instruction predicate field against per-thread predicate registers P0 through P6.
+inline bool evaluateInstructionPredicate(std::uint32_t predicateField, const bool* pPredicates)
+{
+    bool predicateTrue = false;
+
+    if (predicateField == 0x7U)
+    {
+        predicateTrue = true;
+    }
+    else if (predicateField == 0xfU)
+    {
+        predicateTrue = false;
+    }
+    else if (predicateField <= 0x6U)
+    {
+        predicateTrue = pPredicates[predicateField];
+    }
+    else if (predicateField <= 0xeU)
+    {
+        predicateTrue = !pPredicates[predicateField - 0x8U];
+    }
+
+    return predicateTrue;
+}
+
+// Write lo[15:12] of an already-encoded instruction word.
+inline void setInstructionPredicateField(std::uint8_t* pOut, std::uint32_t predicateField)
+{
+    pOut[1] = static_cast<std::uint8_t>((pOut[1] & 0x0fU) | ((predicateField & 0xfU) << 4));
+}
+
 // Decode one 16-byte instruction word.
 inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
 {
-    DecodedInstruction  decoded = {};
-    const std::uint64_t lo      = loadInstructionWordLo(pBytes);
-    const std::uint64_t hi      = loadInstructionWordHi(pBytes);
-    const std::uint16_t opcode  = static_cast<std::uint16_t>(lo & 0xffffU);
+    DecodedInstruction  decoded    = {};
+    const std::uint64_t lo         = loadInstructionWordLo(pBytes);
+    const std::uint64_t hi         = loadInstructionWordHi(pBytes);
+    const std::uint16_t opcodeBits = static_cast<std::uint16_t>(lo & 0x0fffU);
+    decoded.predicateField         = static_cast<std::uint32_t>((lo >> 12) & 0xfU);
 
-    if (opcode == kOpcodeNop)
+    if (opcodeBits == static_cast<std::uint16_t>(kOpcodeNop & 0x0fffU))
     {
         decoded.opcode = DecodedOpcode::Nop;
     }
-    else if (opcode == kOpcodeExit)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeExit & 0x0fffU))
     {
         decoded.opcode = DecodedOpcode::Exit;
     }
-    else if (opcode == kOpcodeMov)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBra & 0x0fffU))
+    {
+        const std::uint32_t mode = static_cast<std::uint32_t>((lo >> 32) & 0x3U);
+        if (mode != 0U)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            const std::int32_t  hipart = signExtend30(static_cast<std::uint32_t>(lo >> 34));
+            const std::uint32_t mid    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.opcode             = DecodedOpcode::Bra;
+            // Combine in unsigned form so a negative hipart does not left-shift a signed value.
+            decoded.branchOffset4ByteUnits = static_cast<std::int32_t>((static_cast<std::uint32_t>(hipart) << 8) + mid);
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeMov & 0x0fffU))
     {
         decoded.opcode              = DecodedOpcode::Mov;
         decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
         decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
     }
-    else if (opcode == kOpcodeLdc)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLdc & 0x0fffU))
     {
         decoded.opcode               = DecodedOpcode::Ldc;
         decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
@@ -602,7 +789,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode = DecodedOpcode::Unsupported;
         }
     }
-    else if (opcode == kOpcodeUldc)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUldc & 0x0fffU))
     {
         // Admit 32-bit and 64-bit ULDC. Other widths are rejected.
         const std::uint32_t sizeCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
@@ -629,7 +816,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode = DecodedOpcode::Unsupported;
         }
     }
-    else if (opcode == kOpcodeIadd3Register)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd3Register & 0x0fffU))
     {
         // Admit only forms whose third source is the zero register.
         if ((hi & 0xffULL) != 0xffULL)
@@ -645,7 +832,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.iadd3SecondSourceKind = Iadd3SecondSourceKind::Register;
         }
     }
-    else if (opcode == kOpcodeIadd3Immediate)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd3Immediate & 0x0fffU))
     {
         if ((hi & 0xffULL) != 0xffULL)
         {
@@ -660,7 +847,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.iadd3SecondSourceKind = Iadd3SecondSourceKind::Immediate;
         }
     }
-    else if (opcode == kOpcodeIadd3Uniform)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd3Uniform & 0x0fffU))
     {
         if ((hi & 0xffULL) != 0xffULL)
         {
@@ -675,7 +862,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.iadd3SecondSourceKind = Iadd3SecondSourceKind::UniformRegister;
         }
     }
-    else if (opcode == kOpcodeStg)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeStg & 0x0fffU))
     {
         // Admit 32-bit and 64-bit stores. Other store widths are rejected.
         const std::uint32_t sizeCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
@@ -702,7 +889,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode = DecodedOpcode::Unsupported;
         }
     }
-    else if (opcode == kOpcodeLdg)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLdg & 0x0fffU))
     {
         // Admit 32-bit and 64-bit loads. Cache-modifier variants keep the same width and are admitted.
         const std::uint32_t sizeCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
@@ -729,7 +916,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode = DecodedOpcode::Unsupported;
         }
     }
-    else if (opcode == kOpcodeS2r)
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeS2r & 0x0fffU))
     {
         const std::uint32_t specialRegisterIndex = static_cast<std::uint32_t>((hi >> 8) & 0xffU);
         if ((specialRegisterIndex == kSpecialRegisterThreadIndexX) ||
@@ -747,14 +934,16 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode = DecodedOpcode::Unsupported;
         }
     }
-    else if ((opcode == kOpcodeImadImmediate) || (opcode == kOpcodeImadUniform) || (opcode == kOpcodeImadWideImmediate))
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeImadImmediate & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeImadUniform & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeImadWideImmediate & 0x0fffU)))
     {
         const std::uint32_t signCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
         if ((signCode != 0x0U) && (signCode != 0x2U))
         {
             decoded.opcode = DecodedOpcode::Unsupported;
         }
-        else if (opcode == kOpcodeImadImmediate)
+        else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeImadImmediate & 0x0fffU))
         {
             decoded.opcode               = DecodedOpcode::Imad;
             decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
@@ -764,7 +953,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.imadSecondSourceKind = ImadSecondSourceKind::Immediate;
             decoded.imadUnsigned         = (signCode == 0x0U);
         }
-        else if (opcode == kOpcodeImadUniform)
+        else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeImadUniform & 0x0fffU))
         {
             decoded.opcode               = DecodedOpcode::Imad;
             decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
@@ -783,6 +972,69 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.secondSourceRegister = static_cast<std::uint32_t>(hi & 0xffULL);
             decoded.imadSecondSourceKind = ImadSecondSourceKind::Immediate;
             decoded.imadUnsigned         = (signCode == 0x0U);
+        }
+    }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeIsetpRegister & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeIsetpImmediate & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeIsetpUniform & 0x0fffU)))
+    {
+        const std::uint32_t modeCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
+        if ((modeCode != 0x0U) && (modeCode != 0x2U) && (modeCode != 0x4U) && (modeCode != 0x6U) &&
+            (modeCode != 0x8U) && (modeCode != 0xaU))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode               = DecodedOpcode::Isetp;
+            decoded.sourceRegister       = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.isetpCompareCode     = static_cast<std::uint32_t>((hi >> 12) & 0x7U);
+            decoded.destinationPredicate = static_cast<std::uint32_t>((hi >> 17) & 0x7U);
+            decoded.firstSourcePredicate = static_cast<std::uint32_t>((hi >> 20) & 0x7U);
+            decoded.isetpUnsigned        = ((modeCode & 0x2U) == 0U);
+
+            if ((modeCode & 0x8U) != 0U)
+            {
+                decoded.isetpBooleanOp = IsetpBooleanOp::Xor;
+            }
+            else if ((modeCode & 0x4U) != 0U)
+            {
+                decoded.isetpBooleanOp = IsetpBooleanOp::Or;
+            }
+            else
+            {
+                decoded.isetpBooleanOp = IsetpBooleanOp::And;
+            }
+
+            if (((hi >> 23) & 0x1ULL) != 0ULL)
+            {
+                decoded.isetpSecondPredicateIsPt    = true;
+                decoded.isetpSecondPredicateIndex   = 0U;
+                decoded.isetpSecondPredicateNegated = false;
+            }
+            else
+            {
+                const std::uint32_t pbCode          = static_cast<std::uint32_t>((hi >> 24) & 0x7U);
+                decoded.isetpSecondPredicateIsPt    = false;
+                decoded.isetpSecondPredicateIndex   = (pbCode & 0x3U) * 2U;
+                decoded.isetpSecondPredicateNegated = ((pbCode & 0x4U) != 0U);
+            }
+
+            if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIsetpRegister & 0x0fffU))
+            {
+                decoded.isetpSecondSourceKind = IsetpSecondSourceKind::Register;
+                decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            }
+            else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIsetpImmediate & 0x0fffU))
+            {
+                decoded.isetpSecondSourceKind = IsetpSecondSourceKind::Immediate;
+                decoded.immediate             = static_cast<std::uint32_t>(lo >> 32);
+            }
+            else
+            {
+                decoded.isetpSecondSourceKind = IsetpSecondSourceKind::UniformRegister;
+                decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
+            }
         }
     }
     else
@@ -1021,6 +1273,133 @@ inline void encodeImadWideImmediateInstruction(std::uint8_t* pOut,
     const std::uint64_t hiBase =
         isUnsigned ? kImadWideImmediateUnsignedInstructionHiBase : kImadWideImmediateSignedInstructionHiBase;
     const std::uint64_t hi = hiBase | (static_cast<std::uint64_t>(addendRegister) & 0xffULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode an ordinary BRA with a signed relative offset measured in 4-byte units.
+inline void encodeBraInstruction(std::uint8_t* pOut, std::int32_t offset4ByteUnits)
+{
+    const std::uint32_t mid    = static_cast<std::uint32_t>(offset4ByteUnits) & 0xffU;
+    const std::int32_t  hipart = offset4ByteUnits >> 8;
+    const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeBra) | (static_cast<std::uint64_t>(mid) << 16) |
+                             ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(hipart) & 0x3fffffffU) << 34));
+
+    storeInstructionWord(lo, kBraInstructionHi, pOut);
+}
+
+// Build the shared hi half for an ISETP encode helper.
+inline std::uint64_t buildIsetpInstructionHi(std::uint64_t controlBits,
+                                             std::uint32_t compareCode,
+                                             std::uint32_t modeCode,
+                                             std::uint32_t destinationPredicate,
+                                             std::uint32_t firstSourcePredicate,
+                                             bool          secondPredicateIsPt,
+                                             std::uint32_t secondPredicateCode)
+{
+    std::uint64_t hi = controlBits | 0x70ULL;
+    hi |= (static_cast<std::uint64_t>(modeCode & 0xfU) << 8);
+    hi |= (static_cast<std::uint64_t>(compareCode & 0x7U) << 12);
+    hi |= (static_cast<std::uint64_t>(destinationPredicate & 0x7U) << 17);
+    hi |= (static_cast<std::uint64_t>(firstSourcePredicate & 0x7U) << 20);
+
+    if (secondPredicateIsPt)
+    {
+        hi |= (1ULL << 23);
+    }
+    else
+    {
+        hi |= (static_cast<std::uint64_t>(secondPredicateCode & 0x7U) << 24);
+    }
+
+    return hi;
+}
+
+// Encode ISETP with a general-purpose register second source. firstSourcePredicate 7 is PT.
+// When secondPredicateIsPt is true, secondPredicateCode is ignored and Pb is PT. Otherwise
+// secondPredicateCode selects P0, P2, P4, P6, !P0, !P2, !P4, or !P6.
+inline void encodeIsetpRegisterInstruction(std::uint8_t* pOut,
+                                           std::uint32_t destinationPredicate,
+                                           std::uint32_t firstSourcePredicate,
+                                           std::uint32_t sourceRegister,
+                                           std::uint32_t secondSourceRegister,
+                                           std::uint32_t compareCode,
+                                           std::uint32_t modeCode,
+                                           bool          secondPredicateIsPt,
+                                           std::uint32_t secondPredicateCode)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpRegister) |
+                             ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceRegister) & 0xffU) << 32);
+    std::uint64_t hi = buildIsetpInstructionHi(kIsetpRegisterInstructionHiControl,
+                                               compareCode,
+                                               modeCode,
+                                               destinationPredicate,
+                                               firstSourcePredicate,
+                                               secondPredicateIsPt,
+                                               secondPredicateCode);
+    if (secondPredicateIsPt)
+    {
+        hi |= (0x03ULL << 24);
+    }
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode ISETP with a 32-bit immediate second source.
+inline void encodeIsetpImmediateInstruction(std::uint8_t* pOut,
+                                            std::uint32_t destinationPredicate,
+                                            std::uint32_t firstSourcePredicate,
+                                            std::uint32_t sourceRegister,
+                                            std::uint32_t immediate,
+                                            std::uint32_t compareCode,
+                                            std::uint32_t modeCode,
+                                            bool          secondPredicateIsPt,
+                                            std::uint32_t secondPredicateCode)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpImmediate) |
+                             ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(immediate) << 32);
+    std::uint64_t hi = buildIsetpInstructionHi(kIsetpImmediateInstructionHiControl,
+                                               compareCode,
+                                               modeCode,
+                                               destinationPredicate,
+                                               firstSourcePredicate,
+                                               secondPredicateIsPt,
+                                               secondPredicateCode);
+    if (secondPredicateIsPt)
+    {
+        hi |= (0x03ULL << 24);
+    }
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode ISETP with a uniform-register second source.
+inline void encodeIsetpUniformInstruction(std::uint8_t* pOut,
+                                          std::uint32_t destinationPredicate,
+                                          std::uint32_t firstSourcePredicate,
+                                          std::uint32_t sourceRegister,
+                                          std::uint32_t uniformRegister,
+                                          std::uint32_t compareCode,
+                                          std::uint32_t modeCode,
+                                          bool          secondPredicateIsPt,
+                                          std::uint32_t secondPredicateCode)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpUniform) |
+                             ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(uniformRegister) & 0xffU) << 32);
+    std::uint64_t hi = buildIsetpInstructionHi(kIsetpUniformInstructionHiControl,
+                                               compareCode,
+                                               modeCode,
+                                               destinationPredicate,
+                                               firstSourcePredicate,
+                                               secondPredicateIsPt,
+                                               secondPredicateCode);
+    if (secondPredicateIsPt)
+    {
+        hi |= (0x0bULL << 24);
+    }
 
     storeInstructionWord(lo, hi, pOut);
 }

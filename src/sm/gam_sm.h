@@ -160,6 +160,9 @@ private:
         // True while this thread has not executed EXIT.
         bool active;
 
+        // Per-thread predicate registers P0 through P6. They start false.
+        bool predicates[kPredicateRegisterCount];
+
         // Thread index X component within the Cooperative Thread Array (CTA).
         std::uint32_t threadX;
 

@@ -414,6 +414,19 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
 
     const DecodedInstruction decoded = decodeInstructionWord(instructionBytes);
+    if (decoded.opcode == DecodedOpcode::Unsupported)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute unsupported sm instruction, result=%d", result);
+        return result;
+    }
+
+    if (!evaluateInstructionPredicate(decoded.predicateField, pThreadState->predicates))
+    {
+        pThreadState->programCounter += kInstructionWordBytes;
+        return result;
+    }
+
     if (decoded.opcode == DecodedOpcode::Nop)
     {
         pThreadState->programCounter += kInstructionWordBytes;
@@ -421,6 +434,132 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     else if (decoded.opcode == DecodedOpcode::Exit)
     {
         *pExited = true;
+    }
+    else if (decoded.opcode == DecodedOpcode::Bra)
+    {
+        pThreadState->programCounter =
+            pThreadState->programCounter + kInstructionWordBytes +
+            static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits) * 4);
+    }
+    else if (decoded.opcode == DecodedOpcode::Isetp)
+    {
+        const std::uint32_t left  = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       right = 0U;
+
+        if (decoded.isetpSecondSourceKind == IsetpSecondSourceKind::Immediate)
+        {
+            right = decoded.immediate;
+        }
+        else if (decoded.isetpSecondSourceKind == IsetpSecondSourceKind::UniformRegister)
+        {
+            right = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+        else
+        {
+            right = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        }
+
+        bool compareResult = false;
+        if (decoded.isetpCompareCode == 0U)
+        {
+            compareResult = false;
+        }
+        else if (decoded.isetpCompareCode == 7U)
+        {
+            compareResult = true;
+        }
+        else if (decoded.isetpUnsigned)
+        {
+            if (decoded.isetpCompareCode == 1U)
+            {
+                compareResult = left < right;
+            }
+            else if (decoded.isetpCompareCode == 2U)
+            {
+                compareResult = left == right;
+            }
+            else if (decoded.isetpCompareCode == 3U)
+            {
+                compareResult = left <= right;
+            }
+            else if (decoded.isetpCompareCode == 4U)
+            {
+                compareResult = left > right;
+            }
+            else if (decoded.isetpCompareCode == 5U)
+            {
+                compareResult = left != right;
+            }
+            else if (decoded.isetpCompareCode == 6U)
+            {
+                compareResult = left >= right;
+            }
+        }
+        else
+        {
+            const std::int32_t signedLeft  = static_cast<std::int32_t>(left);
+            const std::int32_t signedRight = static_cast<std::int32_t>(right);
+
+            if (decoded.isetpCompareCode == 1U)
+            {
+                compareResult = signedLeft < signedRight;
+            }
+            else if (decoded.isetpCompareCode == 2U)
+            {
+                compareResult = signedLeft == signedRight;
+            }
+            else if (decoded.isetpCompareCode == 3U)
+            {
+                compareResult = signedLeft <= signedRight;
+            }
+            else if (decoded.isetpCompareCode == 4U)
+            {
+                compareResult = signedLeft > signedRight;
+            }
+            else if (decoded.isetpCompareCode == 5U)
+            {
+                compareResult = signedLeft != signedRight;
+            }
+            else if (decoded.isetpCompareCode == 6U)
+            {
+                compareResult = signedLeft >= signedRight;
+            }
+        }
+
+        bool pbVal = true;
+        if (!decoded.isetpSecondPredicateIsPt)
+        {
+            pbVal = pThreadState->predicates[decoded.isetpSecondPredicateIndex];
+            if (decoded.isetpSecondPredicateNegated)
+            {
+                pbVal = !pbVal;
+            }
+        }
+
+        bool combined = false;
+        if (decoded.isetpBooleanOp == IsetpBooleanOp::And)
+        {
+            combined = compareResult && pbVal;
+        }
+        else if (decoded.isetpBooleanOp == IsetpBooleanOp::Or)
+        {
+            combined = compareResult || pbVal;
+        }
+        else
+        {
+            combined = compareResult != pbVal;
+        }
+
+        const bool puVal =
+            (decoded.firstSourcePredicate == 7U) ? true : pThreadState->predicates[decoded.firstSourcePredicate];
+        const bool pdVal = puVal && combined;
+
+        if (decoded.destinationPredicate < kPredicateRegisterCount)
+        {
+            pThreadState->predicates[decoded.destinationPredicate] = pdVal;
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
     }
     else if (decoded.opcode == DecodedOpcode::Mov)
     {
