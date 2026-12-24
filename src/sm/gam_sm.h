@@ -53,6 +53,17 @@ struct CtaLaunchResult
 
     // General-purpose registers of the last thread that finished successfully.
     std::uint32_t lastThreadRegisters[kGeneralPurposeRegisterCount];
+
+    // Number of cycles accounted for the launch. Every issued warp instruction costs one cycle. A cycle in which no
+    // resident warp can issue ends the Cooperative Thread Array (CTA), because every resident warp has exited while no
+    // barrier or scoreboard wait is supported. The count accumulates over every CTA of the launch. It is an issue
+    // accounting value, not a calibrated hardware cycle count.
+    std::uint64_t cycleCount;
+
+    // Number of warp instructions issued for the launch. One issue executes one instruction for the active threads of
+    // one warp that share one program counter, and it counts once regardless of how many threads take part. The count
+    // accumulates over every Cooperative Thread Array (CTA) of the launch.
+    std::uint64_t issuedWarpInstructionCount;
 };
 
 class Sm
@@ -79,8 +90,9 @@ public:
     // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with a Memory
     // Management Unit (MMU) mapping or permission error. Instruction-fetch, constant-buffer, global-load, and
     // global-store translations do not write a fault-buffer entry. Threads of one warp share one uniform register
-    // file and advance one instruction at a time. The CTA coordinates supply the Cooperative Thread Array (CTA)
-    // index special registers.
+    // file. All warps of the CTA become resident together when the CTA starts. Each cycle, round-robin scheduling
+    // selects the next ready warp, and that warp issues one instruction for the active threads that share the lowest
+    // program counter. The CTA coordinates supply the Cooperative Thread Array (CTA) index special registers.
     GAMresult executeCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
@@ -185,17 +197,37 @@ private:
                                  bool*                               pExited,
                                  bool*                               pMmuTranslationFault) const;
 
-    // Execute one warp of threads that share pUniformRegisters and advance instruction by instruction.
-    GAMresult executeWarp(const compute::CtaLaunchDescriptor& descriptor,
-                          gmmu::Gmmu*                         pGmmu,
-                          memory::PhysicalMemory*             pPhysicalMemory,
-                          ThreadExecutionState*               pThreadStates,
-                          std::uint32_t                       warpThreadCount,
-                          std::uint32_t*                      pUniformRegisters,
-                          std::uint32_t                       ctaX,
-                          std::uint32_t                       ctaY,
-                          std::uint32_t                       ctaZ,
-                          bool*                               pMmuTranslationFault);
+    // Resident execution state of one warp of a Cooperative Thread Array (CTA). Threads of one warp share one uniform
+    // register file.
+    struct WarpExecutionState
+    {
+        // Execution state of the threads of this warp, indexed by lane.
+        ThreadExecutionState threadStates[kWarpThreadCount];
+
+        // Number of threads in this warp. The last warp of a CTA can have fewer than kWarpThreadCount threads.
+        std::uint32_t threadCount;
+
+        // Uniform registers shared by the threads of this warp.
+        std::uint32_t uniformRegisters[kUniformRegisterCount];
+    };
+
+    // Return true when the warp has at least one thread that has not executed EXIT.
+    static bool isWarpReady(const WarpExecutionState& warp);
+
+    // Return the lowest program counter among the threads of the warp that have not executed EXIT. The warp must be
+    // ready.
+    static std::uint64_t selectMinimumProgramCounter(const WarpExecutionState& warp);
+
+    // Issue one instruction for every active thread of the warp whose program counter equals programCounter.
+    GAMresult issueWarpInstruction(const compute::CtaLaunchDescriptor& descriptor,
+                                   gmmu::Gmmu*                         pGmmu,
+                                   memory::PhysicalMemory*             pPhysicalMemory,
+                                   WarpExecutionState*                 pWarp,
+                                   std::uint64_t                       programCounter,
+                                   std::uint32_t                       ctaX,
+                                   std::uint32_t                       ctaY,
+                                   std::uint32_t                       ctaZ,
+                                   bool*                               pMmuTranslationFault);
 
     // Stable index within the parent Texture Processing Cluster (TPC), assigned for the lifetime of this Streaming
     // Multiprocessor (SM).

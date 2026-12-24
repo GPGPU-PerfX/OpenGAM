@@ -13,6 +13,7 @@
 #include "gam_page_table.h"
 
 #include <cstring>
+#include <vector>
 
 namespace gam
 {
@@ -901,72 +902,94 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 }
 
 // =====================================================================================================================
-GAMresult Sm::executeWarp(const compute::CtaLaunchDescriptor& descriptor,
-                          gmmu::Gmmu*                         pGmmu,
-                          memory::PhysicalMemory*             pPhysicalMemory,
-                          ThreadExecutionState*               pThreadStates,
-                          std::uint32_t                       warpThreadCount,
-                          std::uint32_t*                      pUniformRegisters,
-                          std::uint32_t                       ctaX,
-                          std::uint32_t                       ctaY,
-                          std::uint32_t                       ctaZ,
-                          bool*                               pMmuTranslationFault)
+// Return true when the warp has at least one thread that has not executed EXIT.
+bool Sm::isWarpReady(const WarpExecutionState& warp)
 {
-    GAMresult result = GAM_SUCCESS;
+    bool ready = false;
 
-    GAM_ASSERT(pThreadStates != nullptr);
-    GAM_ASSERT(pUniformRegisters != nullptr);
-    GAM_ASSERT(warpThreadCount > 0U);
-    GAM_ASSERT(warpThreadCount <= kWarpThreadCount);
-
-    for (std::uint32_t step = 0; step < kMaxInstructionsPerThread; ++step)
+    for (std::uint32_t lane = 0; lane < warp.threadCount; ++lane)
     {
-        bool anyActive = false;
-
-        for (std::uint32_t lane = 0; lane < warpThreadCount; ++lane)
+        if (warp.threadStates[lane].active)
         {
-            ThreadExecutionState& threadState = pThreadStates[lane];
-            if (!threadState.active)
-            {
-                continue;
-            }
-
-            anyActive = true;
-
-            bool exited = false;
-            result      = executeInstruction(descriptor,
-                                        pGmmu,
-                                        pPhysicalMemory,
-                                        &threadState,
-                                        pUniformRegisters,
-                                        ctaX,
-                                        ctaY,
-                                        ctaZ,
-                                        &exited,
-                                        pMmuTranslationFault);
-            if (result != GAM_SUCCESS)
-            {
-                GAM_LOG_ERROR("failed to execute warp instruction, result=%d", result);
-                return result;
-            }
-
-            if (exited)
-            {
-                threadState.active = false;
-                std::memcpy(
-                    m_lastLaunchResult.lastThreadRegisters, threadState.registers, sizeof(threadState.registers));
-                ++m_lastLaunchResult.completedThreadCount;
-            }
-        }
-
-        if (!anyActive)
-        {
-            return result;
+            ready = true;
+            break;
         }
     }
 
-    result = GAM_ERROR_INVALID_VALUE;
-    GAM_LOG_ERROR("failed to execute sm warp, instruction step limit exceeded, result=%d", result);
+    return ready;
+}
+
+// =====================================================================================================================
+// Return the lowest program counter among the threads of the warp that have not executed EXIT. The warp must be ready.
+std::uint64_t Sm::selectMinimumProgramCounter(const WarpExecutionState& warp)
+{
+    std::uint64_t programCounter = 0;
+    bool          found          = false;
+
+    GAM_ASSERT(Sm::isWarpReady(warp));
+
+    for (std::uint32_t lane = 0; lane < warp.threadCount; ++lane)
+    {
+        const ThreadExecutionState& threadState = warp.threadStates[lane];
+        if (threadState.active && (!found || (threadState.programCounter < programCounter)))
+        {
+            programCounter = threadState.programCounter;
+            found          = true;
+        }
+    }
+
+    return programCounter;
+}
+
+// =====================================================================================================================
+// Issue one instruction for every active thread of the warp whose program counter equals programCounter.
+GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descriptor,
+                                   gmmu::Gmmu*                         pGmmu,
+                                   memory::PhysicalMemory*             pPhysicalMemory,
+                                   WarpExecutionState*                 pWarp,
+                                   std::uint64_t                       programCounter,
+                                   std::uint32_t                       ctaX,
+                                   std::uint32_t                       ctaY,
+                                   std::uint32_t                       ctaZ,
+                                   bool*                               pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pWarp != nullptr);
+
+    for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+    {
+        ThreadExecutionState& threadState = pWarp->threadStates[lane];
+        if (!threadState.active || (threadState.programCounter != programCounter))
+        {
+            continue;
+        }
+
+        bool exited = false;
+        result      = executeInstruction(descriptor,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    &threadState,
+                                    pWarp->uniformRegisters,
+                                    ctaX,
+                                    ctaY,
+                                    ctaZ,
+                                    &exited,
+                                    pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute warp instruction, result=%d", result);
+            return result;
+        }
+
+        if (exited)
+        {
+            threadState.active = false;
+            std::memcpy(m_lastLaunchResult.lastThreadRegisters, threadState.registers, sizeof(threadState.registers));
+            ++m_lastLaunchResult.completedThreadCount;
+        }
+    }
+
     return result;
 }
 
@@ -1003,6 +1026,8 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
         m_lastLaunchResult.completedCtaCount    = 0;
         m_lastLaunchResult.completedThreadCount = 0;
         std::memset(m_lastLaunchResult.lastThreadRegisters, 0, sizeof(m_lastLaunchResult.lastThreadRegisters));
+        m_lastLaunchResult.cycleCount                 = 0;
+        m_lastLaunchResult.issuedWarpInstructionCount = 0;
     }
 
     const std::uint32_t dim0 = descriptor.ctaThreadDimension0;
@@ -1011,17 +1036,20 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     const std::uint64_t threadCount =
         static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1) * static_cast<std::uint64_t>(dim2);
 
-    for (std::uint64_t warpBase = 0; warpBase < threadCount; warpBase += kWarpThreadCount)
+    // Make every warp of the Cooperative Thread Array (CTA) resident before the first instruction is issued.
+    std::vector<WarpExecutionState> warps((threadCount + kWarpThreadCount - 1U) / kWarpThreadCount);
+    const std::uint32_t             warpCount = static_cast<std::uint32_t>(warps.size());
+
+    for (std::uint32_t warpIndex = 0; warpIndex < warpCount; ++warpIndex)
     {
-        const std::uint32_t warpThreadCount = static_cast<std::uint32_t>(
+        WarpExecutionState& warp     = warps[warpIndex];
+        const std::uint64_t warpBase = static_cast<std::uint64_t>(warpIndex) * kWarpThreadCount;
+        warp.threadCount             = static_cast<std::uint32_t>(
             ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
+        std::memset(warp.threadStates, 0, sizeof(warp.threadStates));
+        std::memset(warp.uniformRegisters, 0, sizeof(warp.uniformRegisters));
 
-        std::uint32_t        uniformRegisters[kUniformRegisterCount];
-        ThreadExecutionState threadStates[kWarpThreadCount];
-        std::memset(uniformRegisters, 0, sizeof(uniformRegisters));
-        std::memset(threadStates, 0, sizeof(threadStates));
-
-        for (std::uint32_t lane = 0; lane < warpThreadCount; ++lane)
+        for (std::uint32_t lane = 0; lane < warp.threadCount; ++lane)
         {
             const std::uint64_t linear  = warpBase + lane;
             const std::uint32_t threadX = static_cast<std::uint32_t>(linear % static_cast<std::uint64_t>(dim0));
@@ -1030,28 +1058,64 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
             const std::uint32_t threadZ = static_cast<std::uint32_t>(
                 linear / (static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1)));
 
-            threadStates[lane].programCounter = descriptor.programAddress;
-            threadStates[lane].active         = true;
-            threadStates[lane].threadX        = threadX;
-            threadStates[lane].threadY        = threadY;
-            threadStates[lane].threadZ        = threadZ;
+            warp.threadStates[lane].programCounter = descriptor.programAddress;
+            warp.threadStates[lane].active         = true;
+            warp.threadStates[lane].threadX        = threadX;
+            warp.threadStates[lane].threadY        = threadY;
+            warp.threadStates[lane].threadZ        = threadZ;
+        }
+    }
+
+    // Each cycle lets every resident warp issue at most one warp instruction, and the per-warp instruction step limit
+    // bounds the number of cycles of this CTA.
+    const std::uint64_t cycleLimit =
+        static_cast<std::uint64_t>(kMaxInstructionsPerThread) * static_cast<std::uint64_t>(warpCount);
+    std::uint32_t nextWarpIndex = 0;
+    bool          completed     = (warpCount == 0U);
+
+    for (std::uint64_t cycle = 0; (cycle < cycleLimit) && !completed; ++cycle)
+    {
+        std::uint32_t issuedWarpIndex = warpCount;
+
+        for (std::uint32_t offset = 0; (offset < warpCount) && (issuedWarpIndex == warpCount); ++offset)
+        {
+            const std::uint32_t warpIndex = (nextWarpIndex + offset) % warpCount;
+            if (Sm::isWarpReady(warps[warpIndex]))
+            {
+                issuedWarpIndex = warpIndex;
+            }
         }
 
-        result = executeWarp(descriptor,
-                             pGmmu,
-                             pPhysicalMemory,
-                             threadStates,
-                             warpThreadCount,
-                             uniformRegisters,
-                             ctaX,
-                             ctaY,
-                             ctaZ,
-                             pMmuTranslationFault);
-        if (result != GAM_SUCCESS)
+        if (issuedWarpIndex == warpCount)
         {
-            GAM_LOG_ERROR("failed to execute cta warp, result=%d", result);
-            return result;
+            // Every resident warp has exited, so the CTA is complete. A cycle in which warps are resident but none is
+            // ready cannot occur while no barrier or scoreboard wait is supported.
+            completed = true;
         }
+        else
+        {
+            WarpExecutionState& warp           = warps[issuedWarpIndex];
+            const std::uint64_t programCounter = Sm::selectMinimumProgramCounter(warp);
+
+            result = issueWarpInstruction(
+                descriptor, pGmmu, pPhysicalMemory, &warp, programCounter, ctaX, ctaY, ctaZ, pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to execute cta warp, result=%d", result);
+                return result;
+            }
+
+            ++m_lastLaunchResult.issuedWarpInstructionCount;
+            ++m_lastLaunchResult.cycleCount;
+            nextWarpIndex = (issuedWarpIndex + 1U) % warpCount;
+        }
+    }
+
+    if (!completed)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute sm cta, instruction step limit exceeded, result=%d", result);
+        return result;
     }
 
     ++m_lastLaunchResult.completedCtaCount;

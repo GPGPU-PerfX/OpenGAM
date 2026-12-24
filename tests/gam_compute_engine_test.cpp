@@ -4067,3 +4067,350 @@ TEST_F(GamComputeEngineTest, DecodeBraAndIsetpRoundTrip)
         EXPECT_EQ(decoded.isetpSecondSourceKind, gam::sm::IsetpSecondSourceKind::UniformRegister);
     }
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, SingleWarpIssueAndCycleCountsMatchInstructionSequence)
+{
+    setupChannel(1);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 4U];
+    gam::sm::encodeNopInstruction(program);
+    gam::sm::encodeMovInstruction(program + gam::sm::kInstructionWordBytes, 2U, gam::sm::kZeroRegisterIndex);
+    gam::sm::encodeMovInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 5U, 2U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x71717171U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x71717171U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    // One thread executes NOP, MOV, MOV, and EXIT. Each instruction is one issued warp instruction and one cycle.
+    const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedThreadCount, 1U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 4U);
+    EXPECT_EQ(launch.cycleCount, 4U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, TwoWarpCtaIssuesBothWarpsAndCountsIssues)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // Every thread stores its own thread index at out[tid].
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeIadd3RegisterInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 10U, 7U, 7U);
+    gam::sm::encodeIadd3RegisterInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 10U, 10U, 10U);
+    gam::sm::encodeIadd3RegisterInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 2U, 2U, 10U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 4U, 2U, 0, 7U);
+    gam::sm::encodeNopInstruction(program + (gam::sm::kInstructionWordBytes * 7U));
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 64U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x72727272U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x72727272U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[64] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0U; i < 64U; ++i)
+    {
+        EXPECT_EQ(results[i], i) << "i=" << i;
+    }
+
+    // 64 threads form two warps. Each warp executes the same nine instructions without divergence, so the
+    // Cooperative Thread Array (CTA) issues 18 warp instructions in 18 cycles.
+    const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedThreadCount, 64U);
+    EXPECT_GE(launch.issuedWarpInstructionCount, 18U);
+    EXPECT_GE(launch.cycleCount, launch.issuedWarpInstructionCount);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 18U);
+    EXPECT_EQ(launch.cycleCount, 18U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, TwoWarpsWritingOneAddressInterleaveByRoundRobinIssue)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t poisoned = 0xffffffffU;
+    ASSERT_EQ(writePhys(resultPage, &poisoned, sizeof(poisoned)), GAM_SUCCESS);
+
+    // Warp 0 (tid < 32) stores 1 and then 2 to out[0]. Warp 1 stores 3 to out[0].
+    //   0 ULDC.64 UR4   1 LDC R2   2 S2R R7, tid.x   3 ISETP.LT P0, R7, 32   4 @P0 BRA 7
+    //   5 MOV R5, 3     6 STG [R2], R5              7 EXIT
+    //   8 MOV R5, 1     9 STG [R2], R5             10 MOV R5, 2            11 STG [R2], R5   12 EXIT
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 13U];
+    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeIsetpImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * 3U), 0U, 7U, 7U, 32U, 1U, 0x2U, true, 0U);
+    gam::sm::encodeBraInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 12);
+    gam::sm::setInstructionPredicateField(program + (gam::sm::kInstructionWordBytes * 4U), 0x0U);
+    gam::sm::encodeIadd3ImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * 5U), 5U, gam::sm::kZeroRegisterIndex, 3U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 4U, 2U, 0, 5U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 7U));
+    gam::sm::encodeIadd3ImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * 8U), 5U, gam::sm::kZeroRegisterIndex, 1U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 9U), 4U, 2U, 0, 5U);
+    gam::sm::encodeIadd3ImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * 10U), 5U, gam::sm::kZeroRegisterIndex, 2U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 11U), 4U, 2U, 0, 5U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 12U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 64U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x73737373U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x73737373U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    // Round-robin issue order of the stores: warp 0 stores 1, warp 1 stores 3, warp 0 stores 2. Running warp 0 to
+    // completion before warp 1 would leave 3 instead.
+    std::uint32_t result = 0U;
+    ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result, 2U);
+
+    // Warp 0 issues 10 warp instructions and warp 1 issues 8.
+    const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedThreadCount, 64U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 18U);
+    EXPECT_EQ(launch.cycleCount, 18U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, DivergentProgramCountersIssueSeparateWarpInstructions)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint32_t n          = 4U;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x220, &n, sizeof(n));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t poisoned[8];
+    for (std::uint32_t i = 0U; i < 8U; ++i)
+    {
+        poisoned[i] = 0xbeef0000U + i;
+    }
+    ASSERT_EQ(writePhys(resultPage, poisoned, sizeof(poisoned)), GAM_SUCCESS);
+
+    // Threads with tid >= n branch to EXIT at instruction 9. Threads with tid < n store tid at out[tid] and exit at
+    // instruction 8.
+    //   0 S2R R7, tid.x   1 ULDC.32 UR4, n   2 ISETP.GE P0, R7, UR4   3 @P0 BRA 9
+    //   4 ULDC.64 UR6     5 LDC R2           6 IMAD.WIDE R2, R7, 4, R2
+    //   7 STG [R2], R7    8 EXIT             9 EXIT
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
+    gam::sm::encodeS2rInstruction(program, 7U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
+    gam::sm::encodeIsetpUniformInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 0U, 7U, 7U, 4U, 6U, 0x2U, true, 0U);
+    gam::sm::encodeBraInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 20);
+    gam::sm::setInstructionPredicateField(program + (gam::sm::kInstructionWordBytes * 3U), 0x0U);
+    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 4U), 6U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 2U, 7U, 4U, 2U, false);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 6U, 2U, 0, 7U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 9U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 8U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x74747474U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x74747474U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[8] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0U; i < 8U; ++i)
+    {
+        if (i < n)
+        {
+            EXPECT_EQ(results[i], i) << "i=" << i;
+        }
+        else
+        {
+            EXPECT_EQ(results[i], 0xbeef0000U + i) << "i=" << i;
+        }
+    }
+
+    // Instructions 0 through 3 issue once for the whole warp. The branch splits the warp into two program-counter
+    // groups. The group at instruction 4 issues instructions 4 through 8, and then the group at instruction 9 issues
+    // its EXIT. Advancing every active thread once per step would take nine steps, while separate program-counter
+    // groups issue ten warp instructions.
+    const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedThreadCount, 8U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 10U);
+    EXPECT_EQ(launch.cycleCount, 10U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, PredKernelIssueAndCycleCountsMatchProgramCounterGroups)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t inputPage          = mapFreshPage(m_root, kInputVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint32_t inputs[8];
+    for (std::uint32_t i = 0U; i < 8U; ++i)
+    {
+        inputs[i] = 1000U + i;
+    }
+    ASSERT_EQ(writePhys(inputPage, inputs, sizeof(inputs)), GAM_SUCCESS);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t inputVirt  = kInputVirtBase;
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint32_t n          = 5U;
+    std::memcpy(constantBytes + 0x210, &inputVirt, sizeof(inputVirt));
+    std::memcpy(constantBytes + 0x218, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x220, &n, sizeof(n));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t poisoned[8];
+    for (std::uint32_t i = 0U; i < 8U; ++i)
+    {
+        poisoned[i] = 0xdead0000U + i;
+    }
+    ASSERT_EQ(writePhys(resultPage, poisoned, sizeof(poisoned)), GAM_SUCCESS);
+
+    // Same program as SchedulePredKernelCopiesWhenTidLessThanN. Threads with tid >= n take @P0 EXIT at instruction 3.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 12U];
+    gam::sm::encodeS2rInstruction(program, 7U, gam::sm::kSpecialRegisterThreadIndexX);
+    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
+    gam::sm::encodeIsetpUniformInstruction(
+        program + (gam::sm::kInstructionWordBytes * 2U), 0U, 7U, 7U, 4U, 6U, 0x2U, true, 0U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
+    gam::sm::setInstructionPredicateField(program + (gam::sm::kInstructionWordBytes * 3U), 0x0U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 4U, 0U, 0x218U, 8U);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 2U, 7U, 4U, 2U, false);
+    gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 3U, 4U, 2U, 0, 4U);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 9U), 4U, 7U, 4U, 4U, false);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 10U), 4U, 4U, 0, 3U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 11U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 8U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x75757575U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x75757575U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[8] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0U; i < 8U; ++i)
+    {
+        if (i < n)
+        {
+            EXPECT_EQ(results[i], 1000U + i) << "i=" << i;
+        }
+        else
+        {
+            EXPECT_EQ(results[i], 0xdead0000U + i) << "i=" << i;
+        }
+    }
+
+    // All threads stay at the same program counter through instruction 3. Threads with tid >= n execute the
+    // predicated EXIT there, and threads with tid < n skip it and continue at instruction 4. The predicated EXIT is
+    // one warp instruction for the whole program-counter group even though some threads skip it. The continuing
+    // threads then issue instructions 4 through 11, so the warp issues 12 warp instructions.
+    const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedThreadCount, 8U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 12U);
+    EXPECT_EQ(launch.cycleCount, 12U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, TwoWarpStepLimitWithoutExitFailsAndFaultsChannel)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0x00);
+
+    std::uint8_t nopBytes[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeNopInstruction(nopBytes);
+    for (std::uint32_t i = 0; i < gam::sm::kMaxInstructionsPerThread; ++i)
+    {
+        writeProgramBytes(static_cast<std::uint64_t>(i) * gam::sm::kInstructionWordBytes, nopBytes, sizeof(nopBytes));
+    }
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 64U, 1U, 1U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+
+    // Two warps may run for at most kMaxInstructionsPerThread cycles each before the cycle limit stops the
+    // Cooperative Thread Array (CTA). The marker grid runs on the same Streaming Multiprocessor (SM) afterwards, so
+    // the launch result of the failed CTA is not checked here.
+}
