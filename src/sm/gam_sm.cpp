@@ -966,7 +966,8 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
         }
 
         bool exited = false;
-        result      = executeInstruction(descriptor,
+
+        result = executeInstruction(descriptor,
                                     pGmmu,
                                     pPhysicalMemory,
                                     &threadState,
