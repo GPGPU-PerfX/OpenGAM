@@ -89,6 +89,12 @@ public:
 
     // Ring the doorbell of channelId on gpu, then wait until the GPU worker has drained progressable frontend work.
     static GAMresult ringDoorbell(GAMgpu gpu, std::uint32_t channelId);
+
+private:
+    // Wait until the command processor of gpu has no progressable frontend work, or until timeoutMs milliseconds
+    // have passed. Progressable frontend work is work a fetch unit can advance without only retrying an unsatisfied
+    // Host semaphore acquire.
+    static GAMresult waitForNoProgressableFrontendWork(GAMgpu gpu, int timeoutMs);
 };
 
 } // namespace helper

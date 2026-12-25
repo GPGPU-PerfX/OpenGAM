@@ -23,8 +23,6 @@ namespace tests
 namespace helper
 {
 
-static GAMresult waitFrontendQuiescedAfterCycle(GAMgpu gpu, int timeoutMs);
-
 static_assert(kTestRunlistEntryWordCount == gam::cp::kRunlistEntryWordCount, "helper entries must match the format");
 
 // =====================================================================================================================
@@ -189,7 +187,7 @@ GAMresult GamTestRunlist::submit(GAMgpu gpu, std::uint64_t runlistPhysAddr, std:
         return result;
     }
 
-    result = waitFrontendQuiescedAfterCycle(gpu, 5000);
+    result = waitForNoProgressableFrontendWork(gpu, 5000);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to submit test runlist, result=%d", result);
@@ -241,7 +239,7 @@ GAMresult GamTestRunlist::submitChannels(GAMgpu               gpu,
 }
 
 // =====================================================================================================================
-static GAMresult waitFrontendQuiescedAfterCycle(GAMgpu gpu, int timeoutMs)
+GAMresult GamTestRunlist::waitForNoProgressableFrontendWork(GAMgpu gpu, int timeoutMs)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -257,7 +255,7 @@ static GAMresult waitFrontendQuiescedAfterCycle(GAMgpu gpu, int timeoutMs)
         result                = gamGpuReadRegister(gpu, GAM_REG_MC_BOOT_0, &scratch);
         if (result != GAM_SUCCESS)
         {
-            GAM_LOG_ERROR("failed to wait for test frontend quiesce, result=%d", result);
+            GAM_LOG_ERROR("failed to wait until the test frontend has no progressable work, result=%d", result);
             return result;
         }
 
@@ -265,13 +263,13 @@ static GAMresult waitFrontendQuiescedAfterCycle(GAMgpu gpu, int timeoutMs)
         if (pGpu == nullptr)
         {
             result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to wait for test frontend quiesce, result=%d", result);
+            GAM_LOG_ERROR("failed to wait until the test frontend has no progressable work, result=%d", result);
             return result;
         }
 
-        // Quiesced when no fetch unit can advance without only retrying an unsatisfied Host semaphore acquire. A
-        // channel that remains pending behind an acquire with timeslice-group (TSG) switch disabled is not
-        // progressable and does not keep this wait alive.
+        // No progressable frontend work remains when no fetch unit can advance without only retrying an unsatisfied
+        // Host semaphore acquire. A channel that remains pending behind an acquire with timeslice-group (TSG) switch
+        // disabled is not progressable and does not keep this wait alive.
         if (!pGpu->getCmdProcessor()->hasProgressableFrontendWork())
         {
             ++stable;
@@ -288,7 +286,7 @@ static GAMresult waitFrontendQuiescedAfterCycle(GAMgpu gpu, int timeoutMs)
         if (std::chrono::steady_clock::now() >= deadline)
         {
             result = GAM_ERROR_UNKNOWN;
-            GAM_LOG_ERROR("failed to wait for test frontend quiesce, result=%d", result);
+            GAM_LOG_ERROR("failed to wait until the test frontend has no progressable work, result=%d", result);
             return result;
         }
 
@@ -308,7 +306,7 @@ GAMresult GamTestRunlist::ringDoorbell(GAMgpu gpu, std::uint32_t channelId)
         return result;
     }
 
-    result = waitFrontendQuiescedAfterCycle(gpu, 5000);
+    result = waitForNoProgressableFrontendWork(gpu, 5000);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to ring test runlist doorbell, result=%d", result);
