@@ -654,6 +654,8 @@ bool ComputeEngine::isComputeIdle() const
 // =====================================================================================================================
 ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
 {
+    GAMresult result = GAM_SUCCESS;
+
     ComputeStepResult stepResult = {};
     stepResult.result            = GAM_SUCCESS;
 
@@ -685,19 +687,20 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
 
         if (m_activeGrid.isGridNull)
         {
-            bool            mmuTranslationFault = false;
-            const GAMresult releaseResult       = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
-                                                                        m_activeGrid.instanceBlockPhysAddr,
-                                                                        m_activeGrid.decoded,
-                                                                        &mmuTranslationFault);
-            if (releaseResult != GAM_SUCCESS)
+            bool mmuTranslationFault = false;
+
+            result = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
+                                                 m_activeGrid.instanceBlockPhysAddr,
+                                                 m_activeGrid.decoded,
+                                                 &mmuTranslationFault);
+            if (result != GAM_SUCCESS)
             {
                 stepResult.failed              = true;
                 stepResult.mmuTranslationFault = mmuTranslationFault;
-                stepResult.result              = releaseResult;
+                stepResult.result              = result;
                 m_hasActiveGrid                = false;
                 m_activeGrid                   = {};
-                GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", releaseResult);
+                GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
                 return stepResult;
             }
 
@@ -707,14 +710,14 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             return stepResult;
         }
 
-        const GAMresult limitResult = m_pCtaDistributor->checkCtaResourceLimits(m_activeGrid.descriptor);
-        if (limitResult != GAM_SUCCESS)
+        result = m_pCtaDistributor->checkCtaResourceLimits(m_activeGrid.descriptor);
+        if (result != GAM_SUCCESS)
         {
             stepResult.failed = true;
-            stepResult.result = limitResult;
+            stepResult.result = result;
             m_hasActiveGrid   = false;
             m_activeGrid      = {};
-            GAM_LOG_ERROR("failed to activate queued grid, result=%d", limitResult);
+            GAM_LOG_ERROR("failed to activate queued grid, result=%d", result);
             return stepResult;
         }
 
@@ -728,19 +731,20 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             (dim2 == 0U))
         {
             m_pCtaDistributor->markLaunchCompleted();
-            bool            mmuTranslationFault = false;
-            const GAMresult releaseResult       = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
-                                                                        m_activeGrid.instanceBlockPhysAddr,
-                                                                        m_activeGrid.decoded,
-                                                                        &mmuTranslationFault);
-            if (releaseResult != GAM_SUCCESS)
+            bool mmuTranslationFault = false;
+
+            result = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
+                                                 m_activeGrid.instanceBlockPhysAddr,
+                                                 m_activeGrid.decoded,
+                                                 &mmuTranslationFault);
+            if (result != GAM_SUCCESS)
             {
                 stepResult.failed              = true;
                 stepResult.mmuTranslationFault = mmuTranslationFault;
-                stepResult.result              = releaseResult;
+                stepResult.result              = result;
                 m_hasActiveGrid                = false;
                 m_activeGrid                   = {};
-                GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", releaseResult);
+                GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
                 return stepResult;
             }
 
@@ -758,17 +762,17 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
         // At most one Cooperative Thread Array (CTA) admission per GPU step. Round-robin Streaming Multiprocessor (SM)
         // selection still spreads later Cooperative Thread Arrays (CTAs) across Streaming Multiprocessors (SMs) on
         // later steps, which keeps cross-SM interleaving without installing an entire wave before the first issue.
-        bool            admitted = false;
-        const GAMresult admitResult =
+        bool admitted = false;
+        result =
             m_pCtaDistributor->admitNextCta(m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &admitted);
-        if (admitResult != GAM_SUCCESS)
+        if (result != GAM_SUCCESS)
         {
             m_pCtaDistributor->cancelAllResidentCtas();
             stepResult.failed = true;
-            stepResult.result = admitResult;
+            stepResult.result = result;
             m_hasActiveGrid   = false;
             m_activeGrid      = {};
-            GAM_LOG_ERROR("failed to admit cta for active grid, result=%d", admitResult);
+            GAM_LOG_ERROR("failed to admit cta for active grid, result=%d", result);
             return stepResult;
         }
 
@@ -820,19 +824,20 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
     if (m_admissionComplete && (!m_pCtaDistributor->hasResidentCta()))
     {
         m_pCtaDistributor->markLaunchCompleted();
-        bool            mmuTranslationFault = false;
-        const GAMresult releaseResult       = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
-                                                                    m_activeGrid.instanceBlockPhysAddr,
-                                                                    m_activeGrid.decoded,
-                                                                    &mmuTranslationFault);
-        if (releaseResult != GAM_SUCCESS)
+        bool mmuTranslationFault = false;
+
+        result = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
+                                             m_activeGrid.instanceBlockPhysAddr,
+                                             m_activeGrid.decoded,
+                                             &mmuTranslationFault);
+        if (result != GAM_SUCCESS)
         {
             stepResult.failed              = true;
             stepResult.mmuTranslationFault = mmuTranslationFault;
-            stepResult.result              = releaseResult;
+            stepResult.result              = result;
             m_hasActiveGrid                = false;
             m_activeGrid                   = {};
-            GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", releaseResult);
+            GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
             return stepResult;
         }
 
