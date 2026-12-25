@@ -4554,6 +4554,32 @@ TEST_F(GamComputeEngineTest, SharedOutOfLeaseFaultsChannel)
 }
 
 // =====================================================================================================================
+TEST_F(GamComputeEngineTest, SharedWindowAddressAtLeaseEndFaultsChannel)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0x00);
+
+    // One thread builds the local shared-memory window at 0x400 and stores 4 bytes at that address. The lease is
+    // 0x400 bytes, so the first byte after the reserved 1 KB is already outside the lease and the store must fault.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 5U];
+    gam::sm::encodeS2urInstruction(program, 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeUmovImmediateInstruction(program + gam::sm::kInstructionWordBytes, 6U, 0x400U);
+    gam::sm::encodeUleaInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 5U, 6U, 0x18U);
+    gam::sm::encodeStsInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 255U, 255U, 0, 4U, true, 6U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 4U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeSharedAndBarrierFields(qmd, 0x400U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+}
+
+// =====================================================================================================================
 TEST_F(GamComputeEngineTest, TwoWarpBarSyncBroadcast)
 {
     setupChannel(1);
@@ -4646,8 +4672,9 @@ TEST_F(GamComputeEngineTest, SharedWindowSetupAndUprmtLocalRank)
     fillSemaphorePage(0x00);
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
     encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 4U, 1U, 1U);
-    // The lease is smaller than the 0x400 window base, so the window addresses only fit after the base is removed.
-    encodeSharedAndBarrierFields(qmd, 64U, 0U);
+    // The Cooperative Thread Array (CTA) shared allocation includes the reserved 1 KB at its start, and the window
+    // addresses start at 0x400. The lease holds that reserved prefix and the 64 bytes that this program uses.
+    encodeSharedAndBarrierFields(qmd, 0x440U, 0U);
     encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xa4a4a4a4U, 0U);

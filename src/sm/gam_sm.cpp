@@ -1152,7 +1152,7 @@ GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
     GAM_ASSERT(pOffset != nullptr);
 
     const std::uint32_t rank   = (rawAddress >> 24) & 0xffU;
-    std::uint32_t       offset = rawAddress & 0x00ffffffU;
+    const std::uint32_t offset = rawAddress & 0x00ffffffU;
 
     // Cluster launch is not available. Only the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA)
     // rank 0 shared segment can be addressed.
@@ -1163,15 +1163,9 @@ GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
         return result;
     }
 
-    // Compiler-generated shared addresses add the shared-memory window base. The window base starts at the first byte
-    // after the 1 KB that the compiler reserves at the start of the Cooperative Thread Array (CTA) shared allocation,
-    // so the CTA-local offset is the window address minus that reserved prefix. Addresses below the window base are
-    // already CTA-local offsets.
-    if (offset >= kSharedWindowBaseBytes)
-    {
-        offset -= kSharedWindowBaseBytes;
-    }
-
+    // The low 24 bits of the shared address are the byte offset within the Cooperative Thread Array (CTA) shared
+    // allocation. That allocation includes the reserved 1 KB at its start, so the low 24 bits are used directly as the
+    // lease offset.
     if (offset >= context.sharedLeaseBytes)
     {
         result = GAM_ERROR_INVALID_VALUE;
