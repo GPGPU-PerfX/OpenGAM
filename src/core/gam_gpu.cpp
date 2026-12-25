@@ -1049,10 +1049,9 @@ bool Gpu::stepLocked()
 {
     bool progressed = false;
 
-    const bool hadCompute = !m_pComputeEngine->isComputeIdle();
-
-    bool            cpMadeProgress = false;
-    const GAMresult cpResult       = m_pCmdProcessor->stepOnce(&cpMadeProgress);
+    const bool      computeNotIdleAtStepStart = !m_pComputeEngine->isComputeIdle();
+    bool            cpMadeProgress            = false;
+    const GAMresult cpResult                  = m_pCmdProcessor->stepOnce(&cpMadeProgress);
     if (cpResult != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to step command processor, result=%d", cpResult);
@@ -1071,7 +1070,7 @@ bool Gpu::stepLocked()
         GAM_LOG_ERROR("asynchronous compute grid failed, result=%d", computeResult.result);
         progressed = true;
     }
-    else if (computeResult.issued || computeResult.gridCompleted || hadCompute)
+    else if (computeResult.issued || computeResult.gridCompleted || computeNotIdleAtStepStart)
     {
         progressed = true;
     }
