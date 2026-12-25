@@ -343,7 +343,8 @@ TEST_F(GamCopyEngineTest, SetObjectRejectsUnknownClassAndSoftwareSubchannel)
     writePushbuffer(badClass);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(badClass.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
 
     setupChannel(2);
     const std::vector<std::uint32_t> softSub = {
@@ -353,7 +354,8 @@ TEST_F(GamCopyEngineTest, SetObjectRejectsUnknownClassAndSoftwareSubchannel)
     writePushbuffer(softSub);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(softSub.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(2)->isFaulted());
 }
 
 TEST_F(GamCopyEngineTest, PitchVirtualCopyWithoutSetObject)
@@ -493,7 +495,7 @@ TEST_F(GamCopyEngineTest, ReadOnlyDestinationStopsWithPartialWrite)
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_ERROR_NOT_PERMITTED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(m_channelId)->isFaulted());
 
     std::vector<std::uint8_t> gotFirst(kPageSize, 0);
@@ -535,7 +537,8 @@ TEST_F(GamCopyEngineTest, RejectsMultiLineRemapPeerAndZeroLength)
     writePushbuffer(words);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(words.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
 
     setupChannel(2);
     words =
@@ -543,7 +546,8 @@ TEST_F(GamCopyEngineTest, RejectsMultiLineRemapPeerAndZeroLength)
     writePushbuffer(words);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(words.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(2)->isFaulted());
 
     setupChannel(3);
     const std::vector<std::uint32_t> peerMode = {
@@ -553,7 +557,8 @@ TEST_F(GamCopyEngineTest, RejectsMultiLineRemapPeerAndZeroLength)
     writePushbuffer(peerMode);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(peerMode.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 3), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 3), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(3)->isFaulted());
 }
 
 TEST_F(GamCopyEngineTest, FaultedChannelRejectsFurtherDoorbell)
@@ -565,7 +570,7 @@ TEST_F(GamCopyEngineTest, FaultedChannelRejectsFurtherDoorbell)
     writePushbuffer(words);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(words.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
 
     // A later doorbell on the same faulted channel must not consume further GPFIFO entries.
@@ -630,8 +635,7 @@ TEST_F(GamCopyEngineTest, EngineMethodsOnSoftwareSubchannelsAreRejected)
         writePushbuffer(pbWords);
         writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
         setUserdPut(1);
-        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_ERROR_INVALID_VALUE)
-            << "subchannel=" << subchannel;
+        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS) << "subchannel=" << subchannel;
         EXPECT_TRUE(getChannel(m_channelId)->isFaulted()) << "subchannel=" << subchannel;
     }
 }
@@ -749,7 +753,7 @@ TEST_F(GamCopyEngineTest, LaunchDmaRejectsEveryBitOutsideAllowedMask)
         writePushbuffer(pbWords);
         writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
         setUserdPut(1);
-        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_ERROR_INVALID_VALUE) << "bit=" << bit;
+        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS) << "bit=" << bit;
         EXPECT_TRUE(getChannel(m_channelId)->isFaulted()) << "bit=" << bit;
     }
     EXPECT_EQ(channelId, 14U);

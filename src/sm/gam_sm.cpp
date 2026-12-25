@@ -7,6 +7,8 @@
 
 #include "gam_cta_launch.h"
 
+#include <new>
+
 #include "gam_assert.h"
 #include "gam_instance_block.h"
 #include "gam_log.h"
@@ -73,7 +75,21 @@ Sm::Sm(int index)
     : m_index(index)
     , m_lastLaunchResult()
     , m_sharedMemoryCarveoutKb(228U)
+    , m_hasResidentCta(false)
+    , m_pResidentDescriptor(nullptr)
+    , m_residentCtaX(0)
+    , m_residentCtaY(0)
+    , m_residentCtaZ(0)
+    , m_residentWarps()
+    , m_residentBarriers()
+    , m_residentNextWarpIndex(0)
 {
+}
+
+// =====================================================================================================================
+Sm::~Sm()
+{
+    cancelResidentCta();
 }
 
 // =====================================================================================================================
@@ -86,6 +102,9 @@ int Sm::index() const
 void Sm::reset()
 {
     m_lastLaunchResult = {};
+    cancelResidentCta();
+    m_sharedMemoryStorage.clear();
+    m_sharedMemoryCarveoutKb = 228U;
 }
 
 // =====================================================================================================================
@@ -1459,18 +1478,39 @@ void Sm::markLastLaunchCompleted()
 }
 
 // =====================================================================================================================
-GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
+bool Sm::hasResidentCta() const
+{
+    return m_hasResidentCta;
+}
+
+// =====================================================================================================================
+void Sm::cancelResidentCta()
+{
+    m_hasResidentCta = false;
+    delete m_pResidentDescriptor;
+    m_pResidentDescriptor = nullptr;
+    m_residentCtaX        = 0;
+    m_residentCtaY        = 0;
+    m_residentCtaZ        = 0;
+    m_residentWarps.clear();
+    m_residentBarriers.clear();
+    m_residentNextWarpIndex = 0;
+}
+
+// =====================================================================================================================
+GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
-                         std::uint32_t                       ctaZ,
-                         gmmu::Gmmu*                         pGmmu,
-                         memory::PhysicalMemory*             pPhysicalMemory,
-                         bool*                               pMmuTranslationFault)
+                         std::uint32_t                       ctaZ)
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(pGmmu != nullptr);
-    GAM_ASSERT(pPhysicalMemory != nullptr);
+    if (m_hasResidentCta)
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to install sm cta, result=%d", result);
+        return result;
+    }
 
     if (!m_lastLaunchResult.launched)
     {
@@ -1481,6 +1521,7 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
         std::memset(m_lastLaunchResult.lastThreadRegisters, 0, sizeof(m_lastLaunchResult.lastThreadRegisters));
         m_lastLaunchResult.cycleCount                 = 0;
         m_lastLaunchResult.issuedWarpInstructionCount = 0;
+        m_lastLaunchResult.idleCycleCount             = 0;
     }
 
     const std::uint32_t dim0 = descriptor.ctaThreadDimension0;
@@ -1493,6 +1534,13 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     const std::uint64_t carveoutBytes = static_cast<std::uint64_t>(carveoutKb) * 1024ULL;
     m_sharedMemoryCarveoutKb          = carveoutKb;
     m_sharedMemoryStorage.assign(static_cast<std::size_t>(carveoutBytes), 0U);
+
+    if (descriptor.sharedMemorySize > static_cast<std::uint32_t>(m_sharedMemoryStorage.size()))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to install sm cta, shared lease exceeds carveout, result=%d", result);
+        return result;
+    }
 
     std::vector<WarpExecutionState> warps((threadCount + kWarpThreadCount - 1U) / kWarpThreadCount);
     const std::uint32_t             warpCount = static_cast<std::uint32_t>(warps.size());
@@ -1532,91 +1580,133 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
         barriers[barrierIndex].roundInProgress = false;
     }
 
+    compute::CtaLaunchDescriptor* pDescriptor = new (std::nothrow) compute::CtaLaunchDescriptor(descriptor);
+    if (pDescriptor == nullptr)
+    {
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to install sm cta, result=%d", result);
+        return result;
+    }
+
+    m_pResidentDescriptor   = pDescriptor;
+    m_residentCtaX          = ctaX;
+    m_residentCtaY          = ctaY;
+    m_residentCtaZ          = ctaZ;
+    m_residentWarps         = std::move(warps);
+    m_residentBarriers      = std::move(barriers);
+    m_residentNextWarpIndex = 0;
+    m_hasResidentCta        = true;
+
+    return result;
+}
+
+// =====================================================================================================================
+Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
+                        memory::PhysicalMemory* pPhysicalMemory,
+                        bool*                   pMmuTranslationFault,
+                        GAMresult*              pResult)
+{
+    GAM_ASSERT(pGmmu != nullptr);
+    GAM_ASSERT(pPhysicalMemory != nullptr);
+    GAM_ASSERT(pResult != nullptr);
+
+    *pResult = GAM_SUCCESS;
+
+    if (!m_hasResidentCta)
+    {
+        return StepStatus::NoWork;
+    }
+
+    const std::uint32_t warpCount = static_cast<std::uint32_t>(m_residentWarps.size());
+    if (warpCount == 0U)
+    {
+        ++m_lastLaunchResult.completedCtaCount;
+        cancelResidentCta();
+        return StepStatus::CtaCompleted;
+    }
+
     CtaExecutionContext ctaContext       = {};
     ctaContext.pSharedMemory             = m_sharedMemoryStorage.empty() ? nullptr : m_sharedMemoryStorage.data();
     ctaContext.sharedMemoryCapacityBytes = static_cast<std::uint32_t>(m_sharedMemoryStorage.size());
-    ctaContext.sharedLeaseBytes          = descriptor.sharedMemorySize;
-    ctaContext.pBarriers                 = barriers.empty() ? nullptr : barriers.data();
-    ctaContext.barrierCount              = descriptor.barrierCount;
+    ctaContext.sharedLeaseBytes          = m_pResidentDescriptor->sharedMemorySize;
+    ctaContext.pBarriers                 = m_residentBarriers.empty() ? nullptr : m_residentBarriers.data();
+    ctaContext.barrierCount              = m_pResidentDescriptor->barrierCount;
     ctaContext.warpCount                 = warpCount;
-    ctaContext.pWarps                    = warps.data();
+    ctaContext.pWarps                    = m_residentWarps.data();
 
-    if (ctaContext.sharedLeaseBytes > ctaContext.sharedMemoryCapacityBytes)
+    std::uint32_t issuedWarpIndex = warpCount;
+    bool          anyReady        = false;
+
+    for (std::uint32_t offset = 0; offset < warpCount; ++offset)
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to execute sm cta, shared lease exceeds carveout, result=%d", result);
-        return result;
-    }
-
-    const std::uint64_t cycleLimit =
-        static_cast<std::uint64_t>(kMaxInstructionsPerThread) * static_cast<std::uint64_t>(warpCount);
-    std::uint32_t nextWarpIndex = 0;
-    bool          completed     = (warpCount == 0U);
-
-    for (std::uint64_t cycle = 0; (cycle < cycleLimit) && !completed; ++cycle)
-    {
-        std::uint32_t issuedWarpIndex = warpCount;
-        bool          anyReady        = false;
-
-        for (std::uint32_t offset = 0; offset < warpCount; ++offset)
+        const std::uint32_t warpIndex = (m_residentNextWarpIndex + offset) % warpCount;
+        if (Sm::isWarpReady(m_residentWarps[warpIndex]))
         {
-            const std::uint32_t warpIndex = (nextWarpIndex + offset) % warpCount;
-            if (Sm::isWarpReady(warps[warpIndex]))
-            {
-                anyReady = true;
-            }
-
-            if ((issuedWarpIndex == warpCount) && Sm::isWarpIssuable(warps[warpIndex]))
-            {
-                issuedWarpIndex = warpIndex;
-            }
+            anyReady = true;
         }
 
-        if (!anyReady)
+        if ((issuedWarpIndex == warpCount) && Sm::isWarpIssuable(m_residentWarps[warpIndex]))
         {
-            completed = true;
-        }
-        else if (issuedWarpIndex == warpCount)
-        {
-            // Resident warps remain, but every ready warp is waiting at a barrier. Count an idle cycle.
-            ++m_lastLaunchResult.cycleCount;
-        }
-        else
-        {
-            WarpExecutionState& warp           = warps[issuedWarpIndex];
-            const std::uint64_t programCounter = Sm::selectMinimumProgramCounter(warp);
-
-            result = issueWarpInstruction(descriptor,
-                                          pGmmu,
-                                          pPhysicalMemory,
-                                          &warp,
-                                          &ctaContext,
-                                          programCounter,
-                                          ctaX,
-                                          ctaY,
-                                          ctaZ,
-                                          pMmuTranslationFault);
-            if (result != GAM_SUCCESS)
-            {
-                GAM_LOG_ERROR("failed to execute cta warp, result=%d", result);
-                return result;
-            }
-
-            ++m_lastLaunchResult.issuedWarpInstructionCount;
-            ++m_lastLaunchResult.cycleCount;
-            nextWarpIndex = (issuedWarpIndex + 1U) % warpCount;
+            issuedWarpIndex = warpIndex;
         }
     }
 
-    if (!completed)
+    if (!anyReady)
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to execute sm cta, instruction step limit exceeded, result=%d", result);
-        return result;
+        ++m_lastLaunchResult.completedCtaCount;
+        cancelResidentCta();
+        return StepStatus::CtaCompleted;
     }
 
-    ++m_lastLaunchResult.completedCtaCount;
-    return result;
+    if (issuedWarpIndex == warpCount)
+    {
+        ++m_lastLaunchResult.cycleCount;
+        ++m_lastLaunchResult.idleCycleCount;
+        return StepStatus::Idle;
+    }
+
+    WarpExecutionState& warp           = m_residentWarps[issuedWarpIndex];
+    const std::uint64_t programCounter = Sm::selectMinimumProgramCounter(warp);
+
+    *pResult = issueWarpInstruction(*m_pResidentDescriptor,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    &warp,
+                                    &ctaContext,
+                                    programCounter,
+                                    m_residentCtaX,
+                                    m_residentCtaY,
+                                    m_residentCtaZ,
+                                    pMmuTranslationFault);
+    if (*pResult != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to step sm cta warp, result=%d", *pResult);
+        return StepStatus::Error;
+    }
+
+    ++m_lastLaunchResult.issuedWarpInstructionCount;
+    ++m_lastLaunchResult.cycleCount;
+    m_residentNextWarpIndex = (issuedWarpIndex + 1U) % warpCount;
+
+    // A warp that just exited may complete the Cooperative Thread Array (CTA) in this same step observation.
+    anyReady = false;
+    for (std::uint32_t warpIndex = 0; warpIndex < warpCount; ++warpIndex)
+    {
+        if (Sm::isWarpReady(m_residentWarps[warpIndex]))
+        {
+            anyReady = true;
+            break;
+        }
+    }
+
+    if (!anyReady)
+    {
+        ++m_lastLaunchResult.completedCtaCount;
+        cancelResidentCta();
+        return StepStatus::CtaCompleted;
+    }
+
+    return StepStatus::Issued;
 }
 
 } // namespace sm

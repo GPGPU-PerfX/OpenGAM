@@ -322,7 +322,7 @@ TEST_F(GamGpfifoTest, SemaphoreRelease64RequiresEightByteAlignment)
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
     setUserdPut(1);
 
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(2)->isFaulted());
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_ERROR_ILLEGAL_STATE);
 }
@@ -508,7 +508,7 @@ TEST_F(GamGpfifoTest, Acquire64RequiresEightByteAlignment)
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(acquirePb.size()));
     setUserdPut(1);
 
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(4)->isFaulted());
     EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_ILLEGAL_STATE);
 }
@@ -523,7 +523,7 @@ TEST_F(GamGpfifoTest, RejectsUnsupportedSemaphoreOperationsAndBareEngineMethods)
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 5), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(5)->isFaulted());
 
     setupChannel(6, 2);
@@ -534,7 +534,8 @@ TEST_F(GamGpfifoTest, RejectsUnsupportedSemaphoreOperationsAndBareEngineMethods)
     writePushbuffer(enginePb);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(enginePb.size()));
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 6), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 6), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(6)->isFaulted());
 }
 
 TEST_F(GamGpfifoTest, RejectsSetObjectWithUnknownClass)
@@ -546,7 +547,8 @@ TEST_F(GamGpfifoTest, RejectsSetObjectWithUnknownClass)
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, 1);
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 6), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 6), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(6)->isFaulted());
 }
 
 TEST_F(GamGpfifoTest, ControlNopAndEndSegment)
@@ -575,7 +577,7 @@ TEST_F(GamGpfifoTest, UnmappedPushbufferReturnsNotMappedAndFaults)
     const std::uint64_t unmappedPb = 0x0000000040000000ULL;
     writeGpfifoEntry(0, unmappedPb, 1);
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 9), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 9), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(9)->isFaulted());
     EXPECT_EQ(readInstGet(), 0U); // stopped on failing entry
 }
@@ -597,7 +599,7 @@ TEST_F(GamGpfifoTest, SemaphoreReleaseToReadOnlyPageReturnsNotPermittedAndStopsT
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
     setUserdPut(1);
 
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_ERROR_NOT_PERMITTED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 4), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(4)->isFaulted());
     EXPECT_EQ(readInstGet(), 0U); // stopped on the failing entry
 
@@ -645,7 +647,7 @@ TEST_F(GamGpfifoTest, UnbindClearsFault)
     writePushbuffer(pbWords);
     writeGpfifoEntry(0, kPushbufferVirtBase, 2);
     setUserdPut(1);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 10), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 10), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(10)->isFaulted());
 
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT, GamTestRunlist::makeSubmit(0, 0)), GAM_SUCCESS);
@@ -703,7 +705,7 @@ TEST_F(GamGpfifoTest, RejectsUnalignedUserd)
     ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 2), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(channelId)->isBound());
 
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, channelId), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, channelId), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(channelId)->isFaulted());
 }
 
@@ -727,6 +729,6 @@ TEST_F(GamGpfifoTest, PutOutOfRangeFaults)
 {
     setupChannel(15, 1); // 2 entries, valid indices 0 and 1
     setUserdPut(2);      // invalid
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 15), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 15), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(15)->isFaulted());
 }

@@ -7,7 +7,7 @@
 
 #include "gam_assert.h"
 #include "gam_log.h"
-#include "gam_sm.h"
+#include "gam_sm_instruction.h"
 
 #include <new>
 
@@ -86,7 +86,66 @@ CtaDistributor::~CtaDistributor()
 // =====================================================================================================================
 void CtaDistributor::reset()
 {
+    cancelAllResidentCtas();
     m_nextSmIndex = 0;
+}
+
+// =====================================================================================================================
+int CtaDistributor::smCount() const
+{
+    return m_smCount;
+}
+
+// =====================================================================================================================
+sm::Sm* CtaDistributor::getSm(int smIndex) const
+{
+    GAM_ASSERT(smIndex >= 0);
+    GAM_ASSERT(smIndex < m_smCount);
+    return m_pSms[smIndex];
+}
+
+// =====================================================================================================================
+bool CtaDistributor::hasResidentCta() const
+{
+    for (int i = 0; i < m_smCount; ++i)
+    {
+        if (m_pSms[i]->hasResidentCta())
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+void CtaDistributor::clearLaunchResults()
+{
+    for (int i = 0; i < m_smCount; ++i)
+    {
+        m_pSms[i]->clearLastLaunchResult();
+    }
+}
+
+// =====================================================================================================================
+void CtaDistributor::markLaunchCompleted()
+{
+    for (int i = 0; i < m_smCount; ++i)
+    {
+        if (m_pSms[i]->lastLaunchResult().launched)
+        {
+            m_pSms[i]->markLastLaunchCompleted();
+        }
+    }
+}
+
+// =====================================================================================================================
+void CtaDistributor::cancelAllResidentCtas()
+{
+    for (int i = 0; i < m_smCount; ++i)
+    {
+        m_pSms[i]->cancelResidentCta();
+    }
 }
 
 // =====================================================================================================================
@@ -135,75 +194,116 @@ GAMresult CtaDistributor::checkCtaResourceLimits(const CtaLaunchDescriptor& desc
 }
 
 // =====================================================================================================================
-GAMresult CtaDistributor::executeGrid(const CtaLaunchDescriptor& descriptor,
-                                      gmmu::Gmmu*                pGmmu,
-                                      memory::PhysicalMemory*    pPhysicalMemory,
-                                      bool*                      pMmuTranslationFault)
+GAMresult CtaDistributor::admitNextCta(const CtaLaunchDescriptor& descriptor,
+                                       std::uint32_t*             pNextCtaX,
+                                       std::uint32_t*             pNextCtaY,
+                                       std::uint32_t*             pNextCtaZ,
+                                       bool*                      pAdmitted)
 {
     GAMresult result = GAM_SUCCESS;
 
-    GAM_ASSERT(pGmmu != nullptr);
-    GAM_ASSERT(pPhysicalMemory != nullptr);
-    GAM_ASSERT(m_pSms != nullptr);
-    GAM_ASSERT(m_smCount >= 1);
+    GAM_ASSERT(pNextCtaX != nullptr);
+    GAM_ASSERT(pNextCtaY != nullptr);
+    GAM_ASSERT(pNextCtaZ != nullptr);
+    GAM_ASSERT(pAdmitted != nullptr);
 
-    if (pMmuTranslationFault != nullptr)
-    {
-        *pMmuTranslationFault = false;
-    }
-
-    for (int i = 0; i < m_smCount; ++i)
-    {
-        m_pSms[i]->clearLastLaunchResult();
-    }
-
-    result = checkCtaResourceLimits(descriptor);
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to execute cta grid, result=%d", result);
-        return result;
-    }
+    *pAdmitted = false;
 
     const std::uint32_t gridWidth  = descriptor.gridWidth;
     const std::uint32_t gridHeight = descriptor.gridHeight;
     const std::uint32_t gridDepth  = descriptor.gridDepth;
-    const std::uint32_t dim0       = descriptor.ctaThreadDimension0;
-    const std::uint32_t dim1       = descriptor.ctaThreadDimension1;
-    const std::uint32_t dim2       = descriptor.ctaThreadDimension2;
 
-    if ((gridWidth == 0U) || (gridHeight == 0U) || (gridDepth == 0U) || (dim0 == 0U) || (dim1 == 0U) || (dim2 == 0U))
+    if ((gridWidth == 0U) || (gridHeight == 0U) || (gridDepth == 0U) || (*pNextCtaZ >= gridDepth))
     {
         return result;
     }
 
-    for (std::uint32_t ctaZ = 0; ctaZ < gridDepth; ++ctaZ)
+    int freeSmIndex = -1;
+    for (int offset = 0; offset < m_smCount; ++offset)
     {
-        for (std::uint32_t ctaY = 0; ctaY < gridHeight; ++ctaY)
+        const int smIndex = (m_nextSmIndex + offset) % m_smCount;
+        if (!m_pSms[smIndex]->hasResidentCta())
         {
-            for (std::uint32_t ctaX = 0; ctaX < gridWidth; ++ctaX)
-            {
-                sm::Sm* pSm   = m_pSms[m_nextSmIndex];
-                m_nextSmIndex = (m_nextSmIndex + 1) % m_smCount;
-
-                result = pSm->executeCta(descriptor, ctaX, ctaY, ctaZ, pGmmu, pPhysicalMemory, pMmuTranslationFault);
-                if (result != GAM_SUCCESS)
-                {
-                    GAM_LOG_ERROR("failed to execute cta grid, result=%d", result);
-                    return result;
-                }
-            }
+            freeSmIndex = smIndex;
+            break;
         }
     }
 
-    for (int i = 0; i < m_smCount; ++i)
+    if (freeSmIndex < 0)
     {
-        if (m_pSms[i]->lastLaunchResult().launched)
+        return result;
+    }
+
+    const std::uint32_t ctaX = *pNextCtaX;
+    const std::uint32_t ctaY = *pNextCtaY;
+    const std::uint32_t ctaZ = *pNextCtaZ;
+
+    result = m_pSms[freeSmIndex]->installCta(descriptor, ctaX, ctaY, ctaZ);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to admit cta, result=%d", result);
+        return result;
+    }
+
+    m_nextSmIndex = (freeSmIndex + 1) % m_smCount;
+    *pAdmitted    = true;
+
+    ++(*pNextCtaX);
+    if (*pNextCtaX >= gridWidth)
+    {
+        *pNextCtaX = 0;
+        ++(*pNextCtaY);
+        if (*pNextCtaY >= gridHeight)
         {
-            m_pSms[i]->markLastLaunchCompleted();
+            *pNextCtaY = 0;
+            ++(*pNextCtaZ);
         }
     }
 
     return result;
+}
+
+// =====================================================================================================================
+CtaDistributor::StepResult CtaDistributor::stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory)
+{
+    StepResult stepResult = {};
+    stepResult.result     = GAM_SUCCESS;
+
+    GAM_ASSERT(pGmmu != nullptr);
+    GAM_ASSERT(pPhysicalMemory != nullptr);
+
+    for (int i = 0; i < m_smCount; ++i)
+    {
+        bool                     mmuTranslationFault = false;
+        GAMresult                smResult            = GAM_SUCCESS;
+        const sm::Sm::StepStatus status = m_pSms[i]->step(pGmmu, pPhysicalMemory, &mmuTranslationFault, &smResult);
+
+        if (status == sm::Sm::StepStatus::Issued)
+        {
+            stepResult.issued = true;
+        }
+        else if (status == sm::Sm::StepStatus::Idle)
+        {
+            stepResult.idle = true;
+        }
+        else if (status == sm::Sm::StepStatus::CtaCompleted)
+        {
+            stepResult.ctaCompleted = true;
+        }
+        else if (status == sm::Sm::StepStatus::Error)
+        {
+            stepResult.failed              = true;
+            stepResult.mmuTranslationFault = mmuTranslationFault;
+            stepResult.result              = smResult;
+            return stepResult;
+        }
+        else
+        {
+            // NoWork: Streaming Multiprocessor (SM) has no resident Cooperative Thread Array (CTA).
+        }
+    }
+
+    return stepResult;
 }
 
 } // namespace compute

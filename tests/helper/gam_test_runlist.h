@@ -73,7 +73,8 @@ public:
     // Return the GAM_REG_RUNLIST_PREEMPT value for type and id.
     static std::uint32_t makePreempt(std::uint32_t type, std::uint32_t id);
 
-    // Stage the device-memory runlist at runlistPhysAddr and submit length entries from offset 0 on gpu.
+    // Stage the device-memory runlist at runlistPhysAddr and submit length entries from offset 0 on gpu, then wait
+    // until the command processor has no progressable frontend work.
     static GAMresult submit(GAMgpu gpu, std::uint64_t runlistPhysAddr, std::uint32_t length);
 
     // Write a runlist at runlistPhysAddr on gpu that puts each channel pChannelIds[i] bound to the instance block
@@ -86,7 +87,7 @@ public:
                                     std::uint32_t        channelCount,
                                     const std::uint64_t* pUserdPhysAddrs = nullptr);
 
-    // Ring the doorbell of channelId on gpu.
+    // Ring the doorbell of channelId on gpu, then wait until the GPU worker has drained progressable frontend work.
     static GAMresult ringDoorbell(GAMgpu gpu, std::uint32_t channelId);
 };
 

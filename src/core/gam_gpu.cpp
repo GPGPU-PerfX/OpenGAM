@@ -47,7 +47,7 @@ Gpu::Gpu(int                ordinal,
     , m_pRegisterFile(nullptr)
     , m_computeWorkerStarted(false)
     , m_computeWorkerStop(false)
-    , m_computeWorkerServicingFetchUnits(false)
+    , m_cycleCount(0)
 {
     pthread_mutex_init(&m_mutex, nullptr);
 
@@ -236,6 +236,8 @@ void Gpu::resetLocked()
     {
         m_pGpcs[i]->reset();
     }
+
+    m_cycleCount = 0;
 }
 
 // =====================================================================================================================
@@ -993,8 +995,7 @@ GAMresult Gpu::startComputeWorker()
         return result;
     }
 
-    m_computeWorkerStop                = false;
-    m_computeWorkerServicingFetchUnits = false;
+    m_computeWorkerStop = false;
 
     const int createStatus = pthread_create(&m_computeWorkerThread, nullptr, &Gpu::computeWorkerThreadMain, this);
     if (createStatus != 0)
@@ -1038,31 +1039,56 @@ void* Gpu::computeWorkerThreadMain(void* pArg)
 }
 
 // =====================================================================================================================
-void Gpu::serviceFetchUnitsFromWorkerLocked()
+std::uint64_t Gpu::cycleCount() const
 {
-    if (m_computeWorkerServicingFetchUnits)
+    return m_cycleCount;
+}
+
+// =====================================================================================================================
+bool Gpu::stepLocked()
+{
+    bool progressed = false;
+
+    const bool hadCompute = !m_pComputeEngine->isComputeIdle();
+
+    bool            cpMadeProgress = false;
+    const GAMresult cpResult       = m_pCmdProcessor->stepOnce(&cpMadeProgress);
+    if (cpResult != GAM_SUCCESS)
     {
-        return;
+        GAM_LOG_ERROR("failed to step command processor, result=%d", cpResult);
+        progressed = true;
+    }
+    else if (cpMadeProgress)
+    {
+        progressed = true;
     }
 
-    m_computeWorkerServicingFetchUnits = true;
-    const GAMresult serviceResult      = m_pCmdProcessor->serviceFetchUnits();
-    m_computeWorkerServicingFetchUnits = false;
-    if (serviceResult != GAM_SUCCESS)
+    const compute::ComputeEngine::ComputeStepResult computeResult = m_pComputeEngine->stepCompute();
+    if (computeResult.failed)
     {
-        GAM_LOG_ERROR("failed to service fetch units from compute worker, result=%d", serviceResult);
+        m_pCmdProcessor->faultChannel(computeResult.channelId, computeResult.mmuTranslationFault);
+        m_pComputeEngine->dropQueuedGridsForChannel(computeResult.channelId);
+        GAM_LOG_ERROR("asynchronous compute grid failed, result=%d", computeResult.result);
+        progressed = true;
     }
+    else if (computeResult.issued || computeResult.gridCompleted || hadCompute)
+    {
+        progressed = true;
+    }
+
+    ++m_cycleCount;
+    return progressed;
 }
 
 // =====================================================================================================================
 bool Gpu::computeWorkerHasRunnableWorkLocked() const
 {
-    if (!m_pComputeEngine->isQueueEmpty())
+    if (!m_pComputeEngine->isComputeIdle())
     {
         return true;
     }
 
-    if (m_pCmdProcessor->hasChannelStoppedOnAcquire())
+    if (m_pCmdProcessor->hasFrontendWork())
     {
         return true;
     }
@@ -1074,23 +1100,19 @@ bool Gpu::computeWorkerHasRunnableWorkLocked() const
 void Gpu::waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs)
 {
 #if defined(__APPLE__)
-    // macOS pthread_cond_timedwait measures its absolute timeout against the system clock, so wait a relative interval
-    // instead. A signal still wakes the worker early.
-    timespec relativeTimeout = {};
-    relativeTimeout.tv_sec   = retryIntervalNs / (1000L * 1000L * 1000L);
-    relativeTimeout.tv_nsec  = retryIntervalNs % (1000L * 1000L * 1000L);
+    struct timespec relativeTimeout = {};
+    relativeTimeout.tv_sec          = retryIntervalNs / 1000000000L;
+    relativeTimeout.tv_nsec         = retryIntervalNs % 1000000000L;
     pthread_cond_timedwait_relative_np(&m_computeWorkerCond, &m_mutex, &relativeTimeout);
 #else
-    timespec absTimeout = {};
+    struct timespec absTimeout = {};
     clock_gettime(CLOCK_MONOTONIC, &absTimeout);
-    absTimeout.tv_sec += retryIntervalNs / (1000L * 1000L * 1000L);
-    absTimeout.tv_nsec += retryIntervalNs % (1000L * 1000L * 1000L);
-    if (absTimeout.tv_nsec >= 1000L * 1000L * 1000L)
+    absTimeout.tv_nsec += retryIntervalNs;
+    if (absTimeout.tv_nsec >= 1000000000L)
     {
-        absTimeout.tv_sec += 1;
-        absTimeout.tv_nsec -= 1000L * 1000L * 1000L;
+        absTimeout.tv_sec += absTimeout.tv_nsec / 1000000000L;
+        absTimeout.tv_nsec = absTimeout.tv_nsec % 1000000000L;
     }
-
     pthread_cond_timedwait(&m_computeWorkerCond, &m_mutex, &absTimeout);
 #endif
 }
@@ -1098,8 +1120,8 @@ void Gpu::waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs)
 // =====================================================================================================================
 void Gpu::computeWorkerLoop()
 {
-    // Model-only interval between Host semaphore acquire retries when the compute queue is empty. Not a hardware timing
-    // claim.
+    // Model-only interval between Host semaphore acquire retries when there is no other runnable work. Not a hardware
+    // timing claim.
     constexpr long kAcquireRetryIntervalNs = 1000L * 1000L; // 1 ms
 
     while (true)
@@ -1119,52 +1141,24 @@ void Gpu::computeWorkerLoop()
             return;
         }
 
-        bool servicedAfterWork = false;
-
-        if (!m_pComputeEngine->isQueueEmpty())
+        while ((!m_computeWorkerStop) && computeWorkerHasRunnableWorkLocked())
         {
-            compute::QueuedGrid grid    = {};
-            const bool          gotGrid = m_pComputeEngine->tryPopFrontQueuedGrid(&grid);
-            if (gotGrid)
+            const bool progressed = stepLocked();
+
+            if (m_pComputeEngine->isComputeIdle() && m_pCmdProcessor->hasChannelStoppedOnAcquire() &&
+                (!m_pCmdProcessor->hasProgressableFrontendWork()))
             {
-                const cp::Channel* pChannel = m_pCmdProcessor->getChannel(grid.channelId);
+                break;
+            }
 
-                const bool discard = ((pChannel == nullptr) || (!pChannel->isBound()) || pChannel->isFaulted() ||
-                                      (pChannel->getUnbindGeneration() != grid.unbindGeneration) ||
-                                      (grid.resetGeneration != m_pComputeEngine->getResetGeneration()));
-
-                if (!discard)
-                {
-                    compute::QueuedGridExecutionResult executionResult = {};
-                    m_pComputeEngine->executeQueuedGrid(&grid, &executionResult);
-
-                    if (executionResult.completed)
-                    {
-                        serviceFetchUnitsFromWorkerLocked();
-                        servicedAfterWork = true;
-                    }
-                    else
-                    {
-                        m_pCmdProcessor->faultChannel(executionResult.channelId, executionResult.mmuTranslationFault);
-
-                        m_pComputeEngine->dropQueuedGridsForChannel(executionResult.channelId);
-                        GAM_LOG_ERROR("asynchronous compute grid failed, result=%d", executionResult.result);
-                    }
-                }
+            if ((!progressed) && m_pComputeEngine->isComputeIdle())
+            {
+                break;
             }
         }
 
-        // Retry Host semaphore acquires whenever any channel is still waiting, including after a failed grid or when
-        // the compute queue is empty.
-        if (m_pCmdProcessor->hasChannelStoppedOnAcquire() && (!servicedAfterWork))
-        {
-            serviceFetchUnitsFromWorkerLocked();
-        }
-
-        const bool stillAcquireStalled = m_pCmdProcessor->hasChannelStoppedOnAcquire();
-        const bool queueEmpty          = m_pComputeEngine->isQueueEmpty();
-
-        if (stillAcquireStalled && queueEmpty && (!m_computeWorkerStop))
+        if (m_pCmdProcessor->hasChannelStoppedOnAcquire() && m_pComputeEngine->isComputeIdle() &&
+            (!m_computeWorkerStop))
         {
             waitComputeWorkerForAcquireRetryLocked(kAcquireRetryIntervalNs);
         }

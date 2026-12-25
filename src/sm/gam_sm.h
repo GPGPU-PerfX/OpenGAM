@@ -55,11 +55,15 @@ struct CtaLaunchResult
     // General-purpose registers of the last thread that finished successfully.
     std::uint32_t lastThreadRegisters[kGeneralPurposeRegisterCount];
 
-    // Number of cycles accounted for the launch. Every issued warp instruction costs one cycle. A cycle in which every
-    // ready resident warp is waiting at a barrier counts as an idle cycle and still increments this value. The
-    // Cooperative Thread Array (CTA) completes only when every resident warp has executed EXIT. The count accumulates
-    // over every CTA of the launch. It is an issue accounting value, not a calibrated hardware cycle count.
+    // Streaming Multiprocessor (SM) issue-accounting cycles for the launch. Every issued warp instruction costs one
+    // accounted cycle. A step in which every ready resident warp is waiting at a barrier counts as an idle cycle and
+    // still increments this value. The count accumulates over every Cooperative Thread Array (CTA) of the launch. It is
+    // not the GPU cycle count owned by the GPU.
     std::uint64_t cycleCount;
+
+    // Number of Streaming Multiprocessor (SM) steps that had resident warps but issued no instruction, including
+    // barrier waits. Accumulates over every Cooperative Thread Array (CTA) of the launch.
+    std::uint64_t idleCycleCount;
 
     // Number of warp instructions issued for the launch. One issue executes one instruction for the active threads of
     // one warp that share one program counter, and it counts once regardless of how many threads take part. The count
@@ -72,6 +76,9 @@ class Sm
 public:
     // Construct a Streaming Multiprocessor (SM) with a stable index within its parent Texture Processing Cluster (TPC).
     explicit Sm(int index);
+
+    // Destroy this Streaming Multiprocessor (SM) and any resident Cooperative Thread Array (CTA) state.
+    ~Sm();
 
     // Return the stable index assigned when the Streaming Multiprocessor (SM) was created.
     int index() const;
@@ -86,21 +93,48 @@ public:
     // Mark the most recent launch on this Streaming Multiprocessor (SM) as completed.
     void markLastLaunchCompleted();
 
-    // Execute one Cooperative Thread Array (CTA) at coordinates (ctaX, ctaY, ctaZ) from descriptor. Virtual
-    // translations use the page directory in the instance block carried by the descriptor. When
-    // pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with a Memory
-    // Management Unit (MMU) mapping or permission error. Instruction-fetch, constant-buffer, global-load, and
-    // global-store translations do not write a fault-buffer entry. Threads of one warp share one uniform register
-    // file. All warps of the CTA become resident together when the CTA starts. Each cycle, round-robin scheduling
-    // selects the next ready warp, and that warp issues one instruction for the active threads that share the lowest
-    // program counter. The CTA coordinates supply the Cooperative Thread Array (CTA) index special registers.
-    GAMresult executeCta(const compute::CtaLaunchDescriptor& descriptor,
+    // Result of one Streaming Multiprocessor (SM) step while a Cooperative Thread Array (CTA) is resident.
+    enum class StepStatus : std::uint32_t
+    {
+        // No Cooperative Thread Array (CTA) is resident.
+        NoWork = 0,
+
+        // One warp instruction was issued.
+        Issued,
+
+        // Resident warps remain, but none could issue (for example every ready warp is waiting at a barrier).
+        Idle,
+
+        // The resident Cooperative Thread Array (CTA) finished; every warp reached EXIT.
+        CtaCompleted,
+
+        // Issue failed. *pResult holds the error.
+        Error,
+    };
+
+    // Install one Cooperative Thread Array (CTA) at coordinates (ctaX, ctaY, ctaZ) from descriptor as the resident
+    // Cooperative Thread Array (CTA) on this Streaming Multiprocessor (SM). Fails when a Cooperative Thread Array
+    // (CTA) is already resident or when the shared-memory lease exceeds the carveout. All warps become ready together.
+    // Virtual translations use the page directory in the instance block carried by the descriptor.
+    GAMresult installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
-                         std::uint32_t                       ctaZ,
-                         gmmu::Gmmu*                         pGmmu,
-                         memory::PhysicalMemory*             pPhysicalMemory,
-                         bool*                               pMmuTranslationFault = nullptr);
+                         std::uint32_t                       ctaZ);
+
+    // Return true when a Cooperative Thread Array (CTA) is resident on this Streaming Multiprocessor (SM).
+    bool hasResidentCta() const;
+
+    // Advance the resident Cooperative Thread Array (CTA) by at most one warp issue. Round-robin scheduling selects
+    // the next ready warp, and that warp issues one instruction for the active threads that share the lowest program
+    // counter. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with
+    // a Memory Management Unit (MMU) mapping or permission error. On StepStatus::Error, *pResult holds the error.
+    StepStatus step(gmmu::Gmmu*             pGmmu,
+                    memory::PhysicalMemory* pPhysicalMemory,
+                    bool*                   pMmuTranslationFault,
+                    GAMresult*              pResult);
+
+    // Drop the resident Cooperative Thread Array (CTA) without marking it completed. Used when a grid fails.
+    void cancelResidentCta();
 
     // Return the result of the most recent launch attempted on this Streaming Multiprocessor (SM).
     const CtaLaunchResult& lastLaunchResult() const;
@@ -217,7 +251,7 @@ private:
         bool roundInProgress;
     };
 
-    // Per-CTA shared-memory and barrier state passed through warp issue for one executeCta call.
+    // Per-CTA shared-memory and barrier state passed through warp issue for one Streaming Multiprocessor (SM) step.
     struct CtaExecutionContext
     {
         // Shared-memory storage for this Streaming Multiprocessor (SM), sized to the effective carveout.
@@ -342,14 +376,35 @@ private:
     CtaLaunchResult m_lastLaunchResult;
 
     // Shared-memory storage for this Streaming Multiprocessor (SM). Sized to the effective carveout of the current
-    // launch for the duration of executeCta.
+    // resident Cooperative Thread Array (CTA).
     std::vector<std::uint8_t> m_sharedMemoryStorage;
 
     // Level-1 (L1) data cache pass-through object. Global loads and stores do not consult hit or miss state.
     L1DataCache m_l1DataCache;
 
-    // Current shared-memory carveout capacity in kilobytes after the most recent successful launch setup.
+    // Current shared-memory carveout capacity in kilobytes after the most recent successful install.
     std::uint32_t m_sharedMemoryCarveoutKb;
+
+    // True when m_resident* holds an installed Cooperative Thread Array (CTA).
+    bool m_hasResidentCta;
+
+    // Launch descriptor of the resident Cooperative Thread Array (CTA). Owned while m_hasResidentCta is true.
+    // Heap-allocated so this header does not include the compute launch descriptor definition.
+    compute::CtaLaunchDescriptor* m_pResidentDescriptor;
+
+    // Cooperative Thread Array (CTA) coordinates of the resident Cooperative Thread Array (CTA).
+    std::uint32_t m_residentCtaX;
+    std::uint32_t m_residentCtaY;
+    std::uint32_t m_residentCtaZ;
+
+    // Warp states of the resident Cooperative Thread Array (CTA).
+    std::vector<WarpExecutionState> m_residentWarps;
+
+    // Barrier slots of the resident Cooperative Thread Array (CTA).
+    std::vector<CtaBarrierState> m_residentBarriers;
+
+    // Round-robin warp cursor for the resident Cooperative Thread Array (CTA).
+    std::uint32_t m_residentNextWarpIndex;
 };
 
 } // namespace sm

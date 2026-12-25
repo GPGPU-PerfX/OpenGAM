@@ -10,11 +10,11 @@
  * A `gam::mmio::RunlistBank` holds the runlist submit registers, the doorbell register, the preemption register, and
  * the interrupt status latch. Writes to the submit base registers only stage values. A write to
  * `GAM_REG_RUNLIST_SUBMIT` submits the runlist to the command processor and completes in the same call, so the submit
- * status never reads pending. A write to `GAM_REG_RUNLIST_DOORBELL` marks a channel as pending and, when the channel is
- * bound, services its GPFIFO. A write to `GAM_REG_RUNLIST_PREEMPT` swaps out the target timeslice group or the whole
- * runlist at a method boundary and sets the matching completion bit in `GAM_REG_RUNLIST_INTR`. The bank holds a
- * non-owning pointer to the GPU's command processor, which must outlive the bank. The bank takes no locks; the owning
- * GPU serializes every call.
+ * status never reads pending. A write to `GAM_REG_RUNLIST_DOORBELL` marks a channel as pending and wakes the GPU
+ * worker; the worker advances GPFIFO methods through per-GPU steps. A write to `GAM_REG_RUNLIST_PREEMPT` swaps out the
+ * target timeslice group or the whole runlist at a method boundary and sets the matching completion bit in
+ * `GAM_REG_RUNLIST_INTR`. The bank holds a non-owning pointer to the GPU's command processor, which must outlive the
+ * bank. The bank takes no locks; the owning GPU serializes every call.
  */
 
 #ifndef OPENGAM_MMIO_GAM_RUNLIST_BANK_H
@@ -62,8 +62,8 @@ private:
     // the new bindings and the updated submit register in place.
     GAMresult submitRunlist(std::uint32_t value);
 
-    // Mark the channel named by the doorbell value as pending and service it when bound. On a doorbell-format failure
-    // no channel changes. A service failure leaves the channel pending and faulted.
+    // Mark the channel named by the doorbell value as pending and wake the GPU worker. On a doorbell-format failure no
+    // channel changes. An already-faulted bound channel returns GAM_ERROR_ILLEGAL_STATE.
     GAMresult ringDoorbell(std::uint32_t value);
 
     // Request a TSG or runlist preemption from the command processor and update the preempt, submit-info, and interrupt

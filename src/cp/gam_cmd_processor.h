@@ -148,6 +148,21 @@ public:
     // create, signal that condition so the GPU worker can retry.
     GAMresult serviceFetchUnits();
 
+    // Advance every fetch unit by at most one scheduling attempt. Used as the command-processor phase of one GPU step.
+    // When pMadeProgress is not null, set *pMadeProgress when any fetch unit completed a method, switched, or returned
+    // an error.
+    GAMresult stepOnce(bool* pMadeProgress = nullptr);
+
+    // Return true when the command processor still has work for the GPU worker: a progressable pending channel, a
+    // runnable fetch-unit current channel, or a channel stopped on an unsatisfied Host semaphore acquire.
+    bool hasFrontendWork() const;
+
+    // Return true when a fetch unit can advance on the next step without only retrying an unsatisfied Host
+    // semaphore acquire. A pending channel that cannot be selected because a fetch unit is held by an acquire with
+    // timeslice-group (TSG) switch disabled is not progressable. Channels whose TSG is off the runlist, preempted,
+    // or stopped by a Memory Management Unit (MMU) fault are not progressable.
+    bool hasProgressableFrontendWork() const;
+
     // Return true when any channel holds an active Host semaphore acquire wait snapshot.
     bool hasChannelStoppedOnAcquire() const;
 
@@ -304,6 +319,21 @@ private:
 
     // Return true when channelId can be served by fetchUnitIndex.
     bool isChannelRunnableOnFetchUnit(std::uint32_t channelId, std::uint32_t fetchUnitIndex) const;
+
+    // Return true when a channel can be selected for fetchUnitIndex. When skipAcquireWaiters is true, channels
+    // stopped on an unsatisfied Host semaphore acquire are ignored; those waits are retried on a timed path.
+    bool hasSelectableChannelOnFetchUnit(std::uint32_t fetchUnitIndex, bool skipAcquireWaiters) const;
+
+    // Return true when switchToNextPendingChannelInTsg would change the current channel.
+    bool canSwitchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex,
+                                            std::uint32_t currentChannelId,
+                                            bool          skipAcquireWaiters) const;
+
+    // Return true when rotateToNextRunnableTsg would select another timeslice group (TSG).
+    bool canRotateToNextRunnableTsg(std::uint32_t fetchUnitIndex) const;
+
+    // Return true when handleUnsatisfiedAcquireSwitch would change the fetch-unit current channel.
+    bool canSwitchFromUnsatisfiedAcquire(std::uint32_t fetchUnitIndex, std::uint32_t channelId) const;
 
     // Return true when tsgId has at least one runnable member for fetchUnitIndex.
     bool isTsgRunnableOnFetchUnit(std::uint32_t tsgId, std::uint32_t fetchUnitIndex) const;
