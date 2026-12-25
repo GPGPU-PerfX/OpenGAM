@@ -55,9 +55,9 @@ struct CtaLaunchResult
     // General-purpose registers of the last thread that finished successfully.
     std::uint32_t lastThreadRegisters[kGeneralPurposeRegisterCount];
 
-    // Streaming Multiprocessor (SM) issue-accounting cycles for the launch. Every issued warp instruction costs one
-    // accounted cycle. A step in which every ready resident warp is waiting at a barrier counts as an idle cycle and
-    // still increments this value. The count accumulates over every Cooperative Thread Array (CTA) of the launch. It is
+    // Streaming Multiprocessor (SM) steps for the launch. Every step in which a Cooperative Thread Array (CTA) is
+    // resident on this Streaming Multiprocessor (SM) increments this value once, whether the step issued one to four
+    // warp instructions or none. The count accumulates over every Cooperative Thread Array (CTA) of the launch. It is
     // not the GPU cycle count owned by the GPU.
     std::uint64_t cycleCount;
 
@@ -99,7 +99,7 @@ public:
         // No Cooperative Thread Array (CTA) is resident.
         NoWork = 0,
 
-        // One warp instruction was issued.
+        // At least one warp instruction was issued.
         Issued,
 
         // Resident warps remain, but none could issue (for example every ready warp is waiting at a barrier).
@@ -124,10 +124,14 @@ public:
     // Return true when a Cooperative Thread Array (CTA) is resident on this Streaming Multiprocessor (SM).
     bool hasResidentCta() const;
 
-    // Advance the resident Cooperative Thread Array (CTA) by at most one warp issue. Round-robin scheduling selects
-    // the next ready warp, and that warp issues one instruction for the active threads that share the lowest program
-    // counter. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails with
-    // a Memory Management Unit (MMU) mapping or permission error. On StepStatus::Error, *pResult holds the error.
+    // Advance the resident Cooperative Thread Array (CTA) by one Streaming Multiprocessor (SM) step. The Streaming
+    // Multiprocessor (SM) has four partitions, and each partition has its own warp scheduler. Warp w of the resident
+    // Cooperative Thread Array (CTA) belongs to partition w % 4. Each partition scheduler selects at most one warp
+    // from its own warps by round-robin, considering only warps that could issue at the start of the step, and that
+    // warp issues one instruction for the active threads that share the lowest program counter. The selected warps
+    // issue in partition order 0 to 3. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a
+    // page-directory walk fails with a Memory Management Unit (MMU) mapping or permission error. On
+    // StepStatus::Error, *pResult holds the error.
     StepStatus step(gmmu::Gmmu*             pGmmu,
                     memory::PhysicalMemory* pPhysicalMemory,
                     bool*                   pMmuTranslationFault,
@@ -235,6 +239,12 @@ private:
 
         // True when this warp has arrived at a BAR.SYNC and is waiting for the remaining warps.
         bool waitingAtBarrier;
+
+        // Partition of the Streaming Multiprocessor (SM) that this warp belongs to while the Cooperative Thread Array
+        // (CTA) is resident. Each partition has its own warp scheduler. The partition is the warp index within the
+        // Cooperative Thread Array (CTA) modulo the partition count, assigned when the Cooperative Thread Array (CTA)
+        // is installed.
+        std::uint32_t partitionIndex;
     };
 
     // One Cooperative Thread Array (CTA) barrier slot.
@@ -368,6 +378,17 @@ private:
     // Arrive at barrierIndex for the issuing warp. On the releasing arrival, clear waitingAtBarrier for every waiter.
     GAMresult arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* pWarp, std::uint32_t barrierIndex);
 
+    // Select the warp that the scheduler of partitionIndex issues in this Streaming Multiprocessor (SM) step. Starting
+    // from the partition cursor, walk the warps of that partition in increasing warp index and wrap around, and return
+    // the first warp whose issuableAtStepStart entry is nonzero. Return the resident warp count when no warp of the
+    // partition could issue at the start of the step.
+    std::uint32_t selectPartitionWarp(std::uint32_t                    partitionIndex,
+                                      const std::vector<std::uint8_t>& issuableAtStepStart) const;
+
+    // Number of partitions of one Streaming Multiprocessor (SM). Each partition has its own warp scheduler, and each
+    // scheduler issues at most one warp instruction per Streaming Multiprocessor (SM) step.
+    static constexpr std::uint32_t kSmPartitionCount = 4U;
+
     // Stable index within the parent Texture Processing Cluster (TPC), assigned for the lifetime of this Streaming
     // Multiprocessor (SM).
     int m_index;
@@ -403,8 +424,9 @@ private:
     // Barrier slots of the resident Cooperative Thread Array (CTA).
     std::vector<CtaBarrierState> m_residentBarriers;
 
-    // Round-robin warp cursor for the resident Cooperative Thread Array (CTA).
-    std::uint32_t m_residentNextWarpIndex;
+    // Round-robin warp cursor of each partition scheduler. Entry p is the warp index at which the scheduler of
+    // partition p starts looking for a warp to issue.
+    std::uint32_t m_partitionNextWarpIndex[kSmPartitionCount];
 };
 
 } // namespace sm
