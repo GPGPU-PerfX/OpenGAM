@@ -36,11 +36,6 @@ inline constexpr std::uint32_t kUniformZeroRegisterIndex = 63U;
 // Number of uniform register indices, including the uniform zero register index.
 inline constexpr std::uint32_t kUniformRegisterCount = 64U;
 
-// Byte offset of the shared-memory window base above the start of the Cooperative Thread Array (CTA) shared
-// allocation. The compiler builds local shared addresses from 0x400, which is the 1 KB reserved at the start of that
-// allocation, so a window address maps to the CTA-local offset address minus this base.
-inline constexpr std::uint32_t kSharedWindowBaseBytes = 0x400U;
-
 // Model-owned per-thread instruction step limit. Not a hardware field.
 inline constexpr std::uint32_t kMaxInstructionsPerThread = 256U;
 
