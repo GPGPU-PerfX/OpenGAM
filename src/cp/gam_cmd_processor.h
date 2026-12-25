@@ -14,11 +14,12 @@
  * timeslice timeout, ordered member channel IDs, and a remaining logical-step budget. The command processor also holds
  * a table of fetch units. A successful submit clears the fetch units to idle, reloads every listed TSG budget, and
  * clears every preempted mark. A preemption request marks the target TSG or every on-runlist TSG as preempted and
- * clears the matching fetch-unit current channel. After a successful bind, or after a doorbell write marks a channel
- * pending, `serviceFetchUnits` advances each fetch unit by logical steps until every unit has no progress or an
- * explicit step cap is reached. One logical step is one Host or engine method. An unsatisfied Host semaphore acquire
- * leaves the channel on that method, keeps it pending, and first switches to the next pending channel in the same TSG
- * and run queue. Host methods implemented here include SET_OBJECT (binds the copy-engine or compute class), NOP, WFI,
+ * clears the matching fetch-unit current channel. After a successful runlist submit, or after a doorbell write marks a
+ * channel pending, the GPU worker advances the fetch units through GPU steps. One command-processor step advances each
+ * fetch unit by at most one scheduling attempt. One logical step is one Host or engine method. An unsatisfied Host
+ * semaphore acquire leaves the channel on that method, keeps it pending, and first switches to the next pending channel
+ * in the same TSG and run queue. Host methods implemented here include SET_OBJECT (binds the copy-engine or compute
+ * class), NOP, WFI,
  * YIELD, semaphore address and payload, semaphore acquire and release, and memory-operation words A through D. Engine
  * methods on subchannels 0 through 4 are forwarded to the GPU compute engine when the subchannel is bound to the
  * compute class, and to the GPU copy engine when the subchannel is bound to the copy-engine class or is unbound. The
@@ -60,9 +61,6 @@ inline constexpr std::uint32_t kFetchUnitCount = 2;
 
 // Minimum logical-step budget when a TSG timeslice timeout shifted by its scale is zero.
 inline constexpr std::uint32_t kMinLogicalStepsPerTimeslice = 1;
-
-// Upper bound on logical-step attempts inside one serviceFetchUnits call.
-inline constexpr std::uint32_t kMaxServiceLogicalSteps = 1U << 20;
 
 /** One TSG slot filled by the last successful runlist submit. */
 struct TsgEntry
@@ -143,10 +141,20 @@ public:
     // unbound and the stop clears. A TSG listed again after preemption is no longer marked preempted.
     GAMresult submitRunlist(memory::Aperture runlistAperture, std::uint64_t runlistPhysAddr, std::uint32_t entryCount);
 
-    // Advance every fetch unit by logical steps until each unit has no progress or kMaxServiceLogicalSteps is reached.
-    // When a channel remains stopped on an unsatisfied Host semaphore acquire and a worker condition was supplied at
-    // create, signal that condition so the GPU worker can retry.
-    GAMresult serviceFetchUnits();
+    // Advance every fetch unit by at most one scheduling attempt. Used as the command-processor phase of one GPU step.
+    // When pMadeProgress is not null, set *pMadeProgress when any fetch unit completed a method, switched, or returned
+    // an error.
+    GAMresult stepOnce(bool* pMadeProgress = nullptr);
+
+    // Return true when the command processor still has work for the GPU worker: a progressable pending channel, a
+    // runnable fetch-unit current channel, or a channel stopped on an unsatisfied Host semaphore acquire.
+    bool hasFrontendWork() const;
+
+    // Return true when a fetch unit can advance on the next step without only retrying an unsatisfied Host
+    // semaphore acquire. A pending channel that cannot be selected because a fetch unit is held by an acquire with
+    // timeslice-group (TSG) switch disabled is not progressable. Channels whose TSG is off the runlist, preempted,
+    // or stopped by a Memory Management Unit (MMU) fault are not progressable.
+    bool hasProgressableFrontendWork() const;
 
     // Return true when any channel holds an active Host semaphore acquire wait snapshot.
     bool hasChannelStoppedOnAcquire() const;
@@ -257,7 +265,7 @@ private:
         YieldLeaveTsg,
     };
 
-    // Result of one fetch-unit scheduling attempt inside serviceFetchUnits.
+    // Result of one fetch-unit scheduling attempt inside stepOnce.
     enum class FetchUnitStepStatus : std::uint32_t
     {
         // One Host or engine method completed. This attempt counts as progress.
@@ -304,6 +312,21 @@ private:
 
     // Return true when channelId can be served by fetchUnitIndex.
     bool isChannelRunnableOnFetchUnit(std::uint32_t channelId, std::uint32_t fetchUnitIndex) const;
+
+    // Return true when a channel can be selected for fetchUnitIndex. When skipAcquireWaiters is true, channels
+    // stopped on an unsatisfied Host semaphore acquire are ignored; those waits are retried on a timed path.
+    bool hasSelectableChannelOnFetchUnit(std::uint32_t fetchUnitIndex, bool skipAcquireWaiters) const;
+
+    // Return true when switchToNextPendingChannelInTsg would change the current channel.
+    bool canSwitchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex,
+                                            std::uint32_t currentChannelId,
+                                            bool          skipAcquireWaiters) const;
+
+    // Return true when rotateToNextRunnableTsg would select another timeslice group (TSG).
+    bool canRotateToNextRunnableTsg(std::uint32_t fetchUnitIndex) const;
+
+    // Return true when handleUnsatisfiedAcquireSwitch would change the fetch-unit current channel.
+    bool canSwitchFromUnsatisfiedAcquire(std::uint32_t fetchUnitIndex, std::uint32_t channelId) const;
 
     // Return true when tsgId has at least one runnable member for fetchUnitIndex.
     bool isTsgRunnableOnFetchUnit(std::uint32_t tsgId, std::uint32_t fetchUnitIndex) const;

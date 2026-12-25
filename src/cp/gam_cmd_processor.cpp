@@ -320,29 +320,40 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
         m_tsgSubmitOrder[i] = tsgSubmitOrder[i];
     }
 
+    // Wake the GPU worker so preserved pending channels can advance through stepLocked. Submit itself does not drain
+    // the command processor.
+    pthread_cond_signal(m_pWorkerCond);
+
     return result;
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::serviceFetchUnits()
+GAMresult CmdProcessor::stepOnce(bool* pMadeProgress)
 {
-    GAMresult result   = GAM_SUCCESS;
-    bool      progress = true;
+    GAMresult result = GAM_SUCCESS;
 
-    for (std::uint32_t step = 0; progress && (step < kMaxServiceLogicalSteps); ++step)
+    if (pMadeProgress != nullptr)
     {
-        progress = false;
-        for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+        *pMadeProgress = false;
+    }
+
+    for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+    {
+        const FetchUnitStepStatus status = stepFetchUnit(fetchUnitIndex, &result);
+        if (status == FetchUnitStepStatus::Error)
         {
-            const FetchUnitStepStatus status = stepFetchUnit(fetchUnitIndex, &result);
-            if (status == FetchUnitStepStatus::Error)
+            if (pMadeProgress != nullptr)
             {
-                GAM_LOG_ERROR("failed to service fetch units, result=%d", result);
-                return result;
+                *pMadeProgress = true;
             }
-            else if ((status == FetchUnitStepStatus::CompletedMethod) || (status == FetchUnitStepStatus::Switched))
+            GAM_LOG_ERROR("failed to step command processor once, result=%d", result);
+            return result;
+        }
+        else if ((status == FetchUnitStepStatus::CompletedMethod) || (status == FetchUnitStepStatus::Switched))
+        {
+            if (pMadeProgress != nullptr)
             {
-                progress = true;
+                *pMadeProgress = true;
             }
         }
     }
@@ -353,6 +364,217 @@ GAMresult CmdProcessor::serviceFetchUnits()
     }
 
     return result;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::hasFrontendWork() const
+{
+    if (hasChannelStoppedOnAcquire())
+    {
+        return true;
+    }
+
+    return hasProgressableFrontendWork();
+}
+
+// =====================================================================================================================
+bool CmdProcessor::hasSelectableChannelOnFetchUnit(std::uint32_t fetchUnitIndex, bool skipAcquireWaiters) const
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+
+    if (m_tsgSubmitOrderCount == 0U)
+    {
+        return false;
+    }
+
+    for (std::uint32_t offset = 0; offset < m_tsgSubmitOrderCount; ++offset)
+    {
+        const std::uint32_t tsgId = m_tsgSubmitOrder[offset];
+        if ((!m_tsgs[tsgId].onRunlist) || m_tsgs[tsgId].preempted || m_tsgs[tsgId].mmuFaulted)
+        {
+            continue;
+        }
+
+        for (std::uint32_t i = 0; i < m_tsgs[tsgId].memberCount; ++i)
+        {
+            const std::uint32_t channelId = m_tsgs[tsgId].memberChannelIds[i];
+            if (!isChannelRunnableOnFetchUnit(channelId, fetchUnitIndex))
+            {
+                continue;
+            }
+
+            if (skipAcquireWaiters && m_channels[channelId].getSemaphoreAcquireWaitState().active)
+            {
+                continue;
+            }
+
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::canSwitchToNextPendingChannelInTsg(std::uint32_t fetchUnitIndex,
+                                                      std::uint32_t currentChannelId,
+                                                      bool          skipAcquireWaiters) const
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+    GAM_ASSERT(currentChannelId < kMaxChannelCount);
+
+    const FetchUnit&    fetchUnit = m_fetchUnits[fetchUnitIndex];
+    const std::uint32_t tsgId     = fetchUnit.currentTsgId;
+    const TsgEntry&     tsg       = m_tsgs[tsgId];
+    if (tsg.memberCount <= 1U)
+    {
+        return false;
+    }
+
+    std::uint32_t currentMemberIndex = 0;
+    bool          foundCurrent       = false;
+    for (std::uint32_t i = 0; i < tsg.memberCount; ++i)
+    {
+        if (tsg.memberChannelIds[i] == currentChannelId)
+        {
+            currentMemberIndex = i;
+            foundCurrent       = true;
+            break;
+        }
+    }
+    if (!foundCurrent)
+    {
+        return false;
+    }
+
+    for (std::uint32_t memberOffset = 1; memberOffset < tsg.memberCount; ++memberOffset)
+    {
+        const std::uint32_t memberIndex = (currentMemberIndex + memberOffset) % tsg.memberCount;
+        const std::uint32_t channelId   = tsg.memberChannelIds[memberIndex];
+        if (!isChannelRunnableOnFetchUnit(channelId, fetchUnitIndex))
+        {
+            continue;
+        }
+
+        if (skipAcquireWaiters && m_channels[channelId].getSemaphoreAcquireWaitState().active)
+        {
+            continue;
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::canRotateToNextRunnableTsg(std::uint32_t fetchUnitIndex) const
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+
+    const FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+    if (m_tsgSubmitOrderCount == 0U)
+    {
+        return false;
+    }
+
+    const std::uint32_t startOrderIndex = fetchUnit.hasCurrentChannel ? fetchUnit.tsgRotateIndex : 0U;
+    for (std::uint32_t offset = 1; offset < m_tsgSubmitOrderCount; ++offset)
+    {
+        const std::uint32_t orderIndex = (startOrderIndex + offset) % m_tsgSubmitOrderCount;
+        const std::uint32_t tsgId      = m_tsgSubmitOrder[orderIndex];
+        if (isTsgRunnableOnFetchUnit(tsgId, fetchUnitIndex))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+bool CmdProcessor::canSwitchFromUnsatisfiedAcquire(std::uint32_t fetchUnitIndex, std::uint32_t channelId) const
+{
+    GAM_ASSERT(fetchUnitIndex < kFetchUnitCount);
+    GAM_ASSERT(channelId < kMaxChannelCount);
+
+    if (canSwitchToNextPendingChannelInTsg(fetchUnitIndex, channelId, true))
+    {
+        return true;
+    }
+
+    const FetchUnit&    fetchUnit          = m_fetchUnits[fetchUnitIndex];
+    const std::uint32_t tsgId              = fetchUnit.currentTsgId;
+    const TsgEntry&     tsg                = m_tsgs[tsgId];
+    bool                haveWaitingPending = false;
+    for (std::uint32_t i = 0; i < tsg.memberCount; ++i)
+    {
+        const std::uint32_t memberId = tsg.memberChannelIds[i];
+        if (!isChannelRunnableOnFetchUnit(memberId, fetchUnitIndex))
+        {
+            continue;
+        }
+
+        const SemaphoreAcquireWaitState& wait = m_channels[memberId].getSemaphoreAcquireWaitState();
+        if (!wait.active)
+        {
+            return false;
+        }
+        if (!wait.acquireSwitchTsg)
+        {
+            return false;
+        }
+
+        haveWaitingPending = true;
+    }
+
+    if (!haveWaitingPending)
+    {
+        return false;
+    }
+
+    return canRotateToNextRunnableTsg(fetchUnitIndex);
+}
+
+// =====================================================================================================================
+bool CmdProcessor::hasProgressableFrontendWork() const
+{
+    for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+    {
+        const FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+        if (!fetchUnit.hasCurrentChannel)
+        {
+            if (hasSelectableChannelOnFetchUnit(fetchUnitIndex, true))
+            {
+                return true;
+            }
+            continue;
+        }
+
+        const std::uint32_t tsgId = fetchUnit.currentTsgId;
+        if ((!m_tsgs[tsgId].onRunlist) || m_tsgs[tsgId].preempted || m_tsgs[tsgId].mmuFaulted ||
+            (!isChannelRunnableOnFetchUnit(fetchUnit.currentChannelId, fetchUnitIndex)))
+        {
+            if (hasSelectableChannelOnFetchUnit(fetchUnitIndex, true))
+            {
+                return true;
+            }
+            continue;
+        }
+
+        if (fetchUnit.stoppedOnAcquire || m_channels[fetchUnit.currentChannelId].getSemaphoreAcquireWaitState().active)
+        {
+            if (canSwitchFromUnsatisfiedAcquire(fetchUnitIndex, fetchUnit.currentChannelId))
+            {
+                return true;
+            }
+            continue;
+        }
+
+        return true;
+    }
+
+    return false;
 }
 
 // =====================================================================================================================
@@ -443,6 +665,7 @@ void CmdProcessor::notifyChannelPending(std::uint32_t channelId)
 {
     GAM_ASSERT(channelId < kMaxChannelCount);
     m_channels[channelId].setPending();
+    pthread_cond_signal(m_pWorkerCond);
 }
 
 // =====================================================================================================================
@@ -792,19 +1015,23 @@ CmdProcessor::FetchUnitStepStatus CmdProcessor::stepFetchUnit(std::uint32_t fetc
     GAM_ASSERT(pResult != nullptr);
 
     FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
-    if (!fetchUnit.hasCurrentChannel)
+    if (fetchUnit.hasCurrentChannel)
     {
-        if (!selectRunnableChannelOnFetchUnit(fetchUnitIndex))
+        const std::uint32_t currentTsgId = fetchUnit.currentTsgId;
+        const bool          tsgRunnable =
+            m_tsgs[currentTsgId].onRunlist && (!m_tsgs[currentTsgId].preempted) && (!m_tsgs[currentTsgId].mmuFaulted);
+        if ((!tsgRunnable) || (!isChannelRunnableOnFetchUnit(fetchUnit.currentChannelId, fetchUnitIndex)))
         {
-            return FetchUnitStepStatus::Stalled;
+            if (!selectRunnableChannelOnFetchUnit(fetchUnitIndex))
+            {
+                fetchUnit = {};
+                return FetchUnitStepStatus::Stalled;
+            }
         }
     }
-    else if (!isChannelRunnableOnFetchUnit(fetchUnit.currentChannelId, fetchUnitIndex))
+    else if (!selectRunnableChannelOnFetchUnit(fetchUnitIndex))
     {
-        if (!selectRunnableChannelOnFetchUnit(fetchUnitIndex))
-        {
-            return FetchUnitStepStatus::Stalled;
-        }
+        return FetchUnitStepStatus::Stalled;
     }
 
     const std::uint32_t   channelId        = fetchUnit.currentChannelId;

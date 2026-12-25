@@ -12,10 +12,10 @@
  * (device store and system-memory bus port), one GMMU, one copy engine, one command processor with its channels, BAR1
  * and BAR2 windows, and one register file. Inbound BAR1 and BAR2 accesses go through those windows after software
  * commits a bind in the function-register bank. Channels are bound by runlists submitted through the register file's
- * RUNLIST bank. A doorbell write drives the command processor, which decodes push-buffer methods and runs copy-engine
- * methods by logical steps through the command-processor fetch units in the same call. One worker thread owned by this
- * GPU executes queued compute grids after the scheduling method returns. Boundary methods may be called concurrently
- * from multiple threads. The caller must guarantee that no call is in flight on this GPU during reset or destruction.
+ * RUNLIST bank. A doorbell write marks a channel pending and wakes the GPU worker. One worker thread owned by this GPU
+ * advances the command processor and the compute engine one GPU step at a time, including push-buffer methods,
+ * copy-engine methods, and Cooperative Thread Array (CTA) issue. Boundary methods may be called concurrently from
+ * multiple threads. The caller must guarantee that no call is in flight on this GPU during reset or destruction.
  */
 
 #ifndef OPENGAM_CORE_GAM_GPU_H
@@ -207,6 +207,9 @@ public:
     // Return the mutable register file owned by this GPU, or null if none has been created.
     mmio::RegisterFile* getRegisterFile();
 
+    // Return the GPU cycle count. Each internal GPU step increments this value by one. Not part of the public C ABI.
+    std::uint64_t cycleCount() const;
+
     // Write the value of attribute into *pValue. Takes m_mutex once.
     GAMresult getAttribute(GAMgpuAttribute attribute, std::uint64_t* pValue) const;
 
@@ -289,16 +292,18 @@ private:
     // pthread entry for the compute worker thread.
     static void* computeWorkerThreadMain(void* pArg);
 
-    // Compute worker loop. Takes and releases m_mutex around waits, each grid, and acquire retries.
+    // Compute worker loop. Takes and releases m_mutex around waits, GPU steps, and acquire retries.
     void computeWorkerLoop();
 
     // Wait on m_computeWorkerCond for up to retryIntervalNs, or until signaled. Caller holds m_mutex.
     void waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs);
 
-    // Service fetch units from the worker when not already inside a nested service. Caller holds m_mutex.
-    void serviceFetchUnitsFromWorkerLocked();
+    // Advance one GPU step: command-processor once, compute once, then increment the GPU cycle count. Return true when
+    // the step made command-processor progress or had compute work. Caller holds m_mutex.
+    bool stepLocked();
 
-    // True when the compute queue has work or a channel is stopped on acquire. Caller holds m_mutex.
+    // True when the command processor, compute queue, or active grid still has work, or a channel is stopped on
+    // acquire. Caller holds m_mutex.
     bool computeWorkerHasRunnableWorkLocked() const;
 
     // Request the compute worker to stop, wake it, and join without holding m_mutex.
@@ -319,8 +324,8 @@ private:
     // True when the compute worker should exit.
     bool m_computeWorkerStop;
 
-    // True while the compute worker is inside serviceFetchUnits. Prevents a nested service call.
-    bool m_computeWorkerServicingFetchUnits;
+    // GPU cycle count. Incremented once per stepLocked.
+    std::uint64_t m_cycleCount;
 
     // Non-owning process PCI fabric used for bus routing, or null in tests that construct a Gpu directly.
     fabric::PciFabric* m_pPciFabric;

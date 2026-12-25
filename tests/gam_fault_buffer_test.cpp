@@ -218,7 +218,7 @@ protected:
 
         const std::uint32_t put = 1;
         ASSERT_EQ(writePhys(m_userd + GAM_USERD_GPFIFO_PUT, &put, sizeof(put)), GAM_SUCCESS);
-        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, channelId), GAM_ERROR_NOT_MAPPED);
+        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, channelId), GAM_SUCCESS);
     }
 
     void readFaultEntry(std::uint32_t index, std::uint32_t words[8])
@@ -467,7 +467,7 @@ TEST_F(GamFaultBufferTest, MmuFaultStopsEntireTsg)
     ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &put2, sizeof(put2)), GAM_SUCCESS);
     ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
 
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
     EXPECT_TRUE(getCmdProcessor()->isTsgOnRunlist(3));
 
@@ -527,7 +527,7 @@ TEST_F(GamFaultBufferTest, MmuFaultStopSurvivesResubmitOfSameTsg)
     ASSERT_EQ(writePhys(gpfifo1, badEntry, sizeof(badEntry)), GAM_SUCCESS);
     const std::uint32_t put1 = 1;
     ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put1, sizeof(put1)), GAM_SUCCESS);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
 
     const std::uint32_t nopEntry[2] = {0U, 0U};
@@ -597,7 +597,7 @@ TEST_F(GamFaultBufferTest, MmuFaultStopClearsWhenTsgUnbound)
     ASSERT_EQ(writePhys(gpfifo1, badEntry, sizeof(badEntry)), GAM_SUCCESS);
     const std::uint32_t put1 = 1;
     ASSERT_EQ(writePhys(userd1 + GAM_USERD_GPFIFO_PUT, &put1, sizeof(put1)), GAM_SUCCESS);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
 
     const std::uint32_t stoppedNop[2] = {0U, 0U};
@@ -616,8 +616,8 @@ TEST_F(GamFaultBufferTest, MmuFaultStopClearsWhenTsgUnbound)
     EXPECT_FALSE(getChannel(1)->isBound());
     EXPECT_FALSE(getChannel(1)->isFaulted());
 
-    // Replace the faulting GPFIFO entry before listing the TSG again. Submit runs serviceFetchUnits, and channel 1 may
-    // still be pending from the earlier doorbell across unbind/bind.
+    // Replace the faulting GPFIFO entry before listing the TSG again. Channel 1 may still be pending from the earlier
+    // doorbell across unbind/bind; submit wakes the GPU worker so preserved pending work can advance.
     const std::uint32_t nopEntry[2] = {0U, 0U};
     ASSERT_EQ(writePhys(gpfifo1, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
     ASSERT_EQ(writePhys(gpfifo2, nopEntry, sizeof(nopEntry)), GAM_SUCCESS);
@@ -730,7 +730,7 @@ TEST_F(GamFaultBufferTest, SystemMemoryHostStateFailureFaultsChannelOnly)
 
     // Inject a system-memory failure on the next host instance-block read during loadChannelHostState.
     systemMemory.setInjectedResult(GAM_ERROR_NOT_MAPPED);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MMU_FAULT_BUFFER_PUT_PTR, readRegister(GAM_REG_MMU_FAULT_BUFFER_PUT(0))),
               putBefore);

@@ -700,14 +700,16 @@ TEST_F(GamComputeEngineTest, SetObjectRejectsUnknownClassAndSoftwareSubchannel)
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
                   0x1U,
               }),
-              GAM_ERROR_INVALID_VALUE);
+              GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
 
     setupChannel(2);
     EXPECT_EQ(submitAndRingExpect({
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 5),
                   GAM_COMPUTE_ENGINE_CLASS_ID,
               }),
-              GAM_ERROR_INVALID_VALUE);
+              GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(2)->isFaulted());
 }
 
 TEST_F(GamComputeEngineTest, UnbindClearsComputeState)
@@ -784,7 +786,7 @@ TEST_F(GamComputeEngineTest, ValidationRejectsBadFields)
         encodeValidGridCtaQmd(qmd, kProgramVirtBase);
         mutate(qmd);
         writeQmdAtVirt(kQmdVirtBase, qmd);
-        EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE) << label;
+        EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS) << label;
         EXPECT_TRUE(getChannel(m_channelId)->isFaulted()) << label;
         setupChannel(m_channelId + 1U);
     };
@@ -902,7 +904,7 @@ TEST_F(GamComputeEngineTest, UnmappedQmdFaultsChannelAndLeavesSiblingPending)
     ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_PUT, &put2, sizeof(put2)), GAM_SUCCESS);
     ASSERT_EQ(writePhys(userd2 + GAM_USERD_GPFIFO_GET, &zero, sizeof(zero)), GAM_SUCCESS);
 
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_ERROR_NOT_MAPPED);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
 
     ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
@@ -916,7 +918,7 @@ TEST_F(GamComputeEngineTest, ScheduleWithoutSendPcasAFails)
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
     encodeValidGridCtaQmd(qmd, kProgramVirtBase);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, false)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, false)), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
 }
 
@@ -989,7 +991,7 @@ TEST_F(GamComputeEngineTest, Inline256AfterInline384ClearsInlineAddress)
     writePushbuffer(rejected);
     writeGpfifoEntry(1, kPushbufferVirtBase, static_cast<std::uint32_t>(rejected.size()));
     setUserdPut(2);
-    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
     EXPECT_FALSE(getChannel(1)->getComputeEngineMethodState().inlineAddressUpperValid);
     EXPECT_FALSE(getChannel(1)->getComputeEngineMethodState().inlineAddressValid);
@@ -1004,7 +1006,7 @@ TEST_F(GamComputeEngineTest, Inline256Rejected)
     words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
     words.push_back(
         GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_256));
-    EXPECT_EQ(submitAndRingExpect(words), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(submitAndRingExpect(words), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
 }
 
@@ -1017,7 +1019,8 @@ TEST_F(GamComputeEngineTest, UnknownComputeMethodRejected)
                   makeNonIncrHeader(0x00000200U, 1, 0),
                   0U,
               }),
-              GAM_ERROR_INVALID_VALUE);
+              GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
 }
 
 TEST_F(GamComputeEngineTest, SendPcasBRejected)
@@ -1029,7 +1032,8 @@ TEST_F(GamComputeEngineTest, SendPcasBRejected)
                   makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_PCAS_B, 1, 0),
                   0U,
               }),
-              GAM_ERROR_INVALID_VALUE);
+              GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
 }
 
 TEST_F(GamComputeEngineTest, Pcas2NopWithoutAddressSucceeds)
@@ -1322,7 +1326,7 @@ TEST_F(GamComputeEngineTest, TwoWordReleaseRejectedWithoutWrite)
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_TWO_WORDS, false, false, kSemaphoreVirtBase, 0x99999999U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
     EXPECT_EQ(readSemaphoreDword(0), 0x10101010U);
 }
@@ -1337,7 +1341,7 @@ TEST_F(GamComputeEngineTest, ReductionReleaseRejectedWithoutWrite)
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, true, kSemaphoreVirtBase, 0xAAAAAAAAU, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
     EXPECT_EQ(readSemaphoreDword(0), 0x20202020U);
 }
@@ -1359,7 +1363,7 @@ TEST_F(GamComputeEngineTest, OneWordPayload64bRejectedWithoutWrite)
                       0xBBBBBBBBU,
                       0xCCCCCCCCU);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(1)->isFaulted());
     EXPECT_EQ(readSemaphoreDword(0), 0x30303030U);
 }
@@ -4846,7 +4850,8 @@ TEST_F(GamComputeEngineTest, SharedMemorySizeOverLimitFaultsChannel)
     encodeValidGridCtaQmd(qmd, kProgramVirtBase);
     encodeSharedAndBarrierFields(qmd, (227U * 1024U) + 1U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(m_channelId)->isFaulted());
 }
 
 // =====================================================================================================================
@@ -4865,7 +4870,8 @@ TEST_F(GamComputeEngineTest, SharedCarveoutDemandExceedsMaxFaultsChannel)
     encodeValidGridCtaQmd(qmd, kProgramVirtBase);
     encodeSharedAndBarrierFields(qmd, 64U * 1024U, 0U, 3U, 3U, 3U, true);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_ERROR_INVALID_VALUE);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(m_channelId)->isFaulted());
 }
 
 // =====================================================================================================================

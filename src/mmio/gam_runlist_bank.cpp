@@ -172,13 +172,6 @@ GAMresult RunlistBank::submitRunlist(std::uint32_t value)
     submit               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_OFFSET, submit, offset);
     m_submit             = submit;
 
-    result = m_pCmdProcessor->serviceFetchUnits();
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
-        return result;
-    }
-
     return result;
 }
 
@@ -208,13 +201,8 @@ GAMresult RunlistBank::ringDoorbell(std::uint32_t value)
         return result;
     }
 
-    result = m_pCmdProcessor->serviceFetchUnits();
-    if (result != GAM_SUCCESS)
-    {
-        GAM_LOG_ERROR("failed to ring runlist doorbell, result=%d", result);
-        return result;
-    }
-
+    // Doorbell only marks the channel pending and wakes the GPU worker. Command-processor and compute progress run
+    // through Gpu::stepLocked on the worker thread.
     return result;
 }
 

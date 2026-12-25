@@ -511,6 +511,13 @@ ComputeEngine::ComputeEngine(gmmu::Gmmu*             pGmmu,
     , m_pPhysicalMemory(pPhysicalMemory)
     , m_pCtaDistributor(pCtaDistributor)
     , m_pWorkerCond(pWorkerCond)
+    , m_hasActiveGrid(false)
+    , m_activeGrid()
+    , m_nextCtaX(0)
+    , m_nextCtaY(0)
+    , m_nextCtaZ(0)
+    , m_allCtasAdmitted(false)
+    , m_stepsWithoutIssue(0)
     , m_resetGeneration(0)
 {
     GAM_ASSERT(pGmmu != nullptr);
@@ -570,6 +577,13 @@ ComputeEngine::~ComputeEngine()
 void ComputeEngine::reset()
 {
     dropAllQueuedGrids();
+    m_hasActiveGrid     = false;
+    m_activeGrid        = {};
+    m_nextCtaX          = 0;
+    m_nextCtaY          = 0;
+    m_nextCtaZ          = 0;
+    m_allCtasAdmitted   = false;
+    m_stepsWithoutIssue = 0;
     ++m_resetGeneration;
     m_pCtaDistributor->reset();
 }
@@ -600,67 +614,240 @@ void ComputeEngine::dropQueuedGridsForChannel(std::uint32_t channelId)
             ++it;
         }
     }
+
+    if (m_hasActiveGrid && (m_activeGrid.channelId == channelId))
+    {
+        m_pCtaDistributor->cancelAllResidentCtas();
+        m_hasActiveGrid     = false;
+        m_activeGrid        = {};
+        m_allCtasAdmitted   = false;
+        m_stepsWithoutIssue = 0;
+    }
 }
 
 // =====================================================================================================================
 void ComputeEngine::dropAllQueuedGrids()
 {
     m_queue.clear();
-}
-
-// =====================================================================================================================
-bool ComputeEngine::tryPopFrontQueuedGrid(QueuedGrid* pGrid)
-{
-    GAM_ASSERT(pGrid != nullptr);
-
-    if (m_queue.empty())
+    if (m_hasActiveGrid)
     {
-        return false;
+        m_pCtaDistributor->cancelAllResidentCtas();
+        m_hasActiveGrid     = false;
+        m_activeGrid        = {};
+        m_allCtasAdmitted   = false;
+        m_stepsWithoutIssue = 0;
     }
-
-    *pGrid = m_queue.front();
-    m_queue.pop_front();
-    return true;
 }
 
 // =====================================================================================================================
-void ComputeEngine::executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResult* pResult)
+bool ComputeEngine::hasActiveGrid() const
 {
-    GAMresult result              = GAM_SUCCESS;
-    bool      mmuTranslationFault = false;
+    return m_hasActiveGrid;
+}
 
-    GAM_ASSERT(pGrid != nullptr);
-    GAM_ASSERT(pResult != nullptr);
+// =====================================================================================================================
+bool ComputeEngine::isComputeIdle() const
+{
+    return m_queue.empty() && (!m_hasActiveGrid);
+}
+
+// =====================================================================================================================
+ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
+{
+    GAMresult result = GAM_SUCCESS;
+
+    ComputeStepResult stepResult = {};
+    stepResult.result            = GAM_SUCCESS;
+
     GAM_ASSERT(m_pCtaDistributor != nullptr);
 
-    pResult->channelId           = pGrid->channelId;
-    pResult->completed           = false;
-    pResult->mmuTranslationFault = false;
-    pResult->result              = GAM_SUCCESS;
-
-    if (!pGrid->isGridNull)
+    if (!m_hasActiveGrid)
     {
-        result = m_pCtaDistributor->executeGrid(pGrid->descriptor, m_pGmmu, m_pPhysicalMemory, &mmuTranslationFault);
+        if (m_queue.empty())
+        {
+            return stepResult;
+        }
+
+        m_activeGrid = m_queue.front();
+        m_queue.pop_front();
+        m_hasActiveGrid      = true;
+        m_nextCtaX           = 0;
+        m_nextCtaY           = 0;
+        m_nextCtaZ           = 0;
+        m_allCtasAdmitted    = m_activeGrid.isGridNull;
+        m_stepsWithoutIssue  = 0;
+        stepResult.channelId = m_activeGrid.channelId;
+
+        // A null grid only releases completion semaphores. It must not clear Streaming Multiprocessor (SM) launch
+        // results from earlier grids.
+        if (!m_activeGrid.isGridNull)
+        {
+            m_pCtaDistributor->clearLaunchResults();
+        }
+
+        if (m_activeGrid.isGridNull)
+        {
+            bool mmuTranslationFault = false;
+
+            result = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
+                                                 m_activeGrid.instanceBlockPhysAddr,
+                                                 m_activeGrid.decoded,
+                                                 &mmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                stepResult.failed              = true;
+                stepResult.mmuTranslationFault = mmuTranslationFault;
+                stepResult.result              = result;
+                m_hasActiveGrid                = false;
+                m_activeGrid                   = {};
+                GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
+                return stepResult;
+            }
+
+            stepResult.gridCompleted = true;
+            m_hasActiveGrid          = false;
+            m_activeGrid             = {};
+            return stepResult;
+        }
+
+        result = m_pCtaDistributor->checkCtaResourceLimits(m_activeGrid.descriptor);
         if (result != GAM_SUCCESS)
         {
-            pResult->result              = result;
-            pResult->mmuTranslationFault = mmuTranslationFault;
-            GAM_LOG_ERROR("failed to execute queued grid, result=%d", result);
-            return;
+            stepResult.failed = true;
+            stepResult.result = result;
+            m_hasActiveGrid   = false;
+            m_activeGrid      = {};
+            GAM_LOG_ERROR("failed to activate queued grid, result=%d", result);
+            return stepResult;
+        }
+
+        const std::uint32_t gridWidth  = m_activeGrid.descriptor.gridWidth;
+        const std::uint32_t gridHeight = m_activeGrid.descriptor.gridHeight;
+        const std::uint32_t gridDepth  = m_activeGrid.descriptor.gridDepth;
+        const std::uint32_t dim0       = m_activeGrid.descriptor.ctaThreadDimension0;
+        const std::uint32_t dim1       = m_activeGrid.descriptor.ctaThreadDimension1;
+        const std::uint32_t dim2       = m_activeGrid.descriptor.ctaThreadDimension2;
+        if ((gridWidth == 0U) || (gridHeight == 0U) || (gridDepth == 0U) || (dim0 == 0U) || (dim1 == 0U) ||
+            (dim2 == 0U))
+        {
+            m_pCtaDistributor->markLaunchCompleted();
+            bool mmuTranslationFault = false;
+
+            result = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
+                                                 m_activeGrid.instanceBlockPhysAddr,
+                                                 m_activeGrid.decoded,
+                                                 &mmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                stepResult.failed              = true;
+                stepResult.mmuTranslationFault = mmuTranslationFault;
+                stepResult.result              = result;
+                m_hasActiveGrid                = false;
+                m_activeGrid                   = {};
+                GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
+                return stepResult;
+            }
+
+            stepResult.gridCompleted = true;
+            m_hasActiveGrid          = false;
+            m_activeGrid             = {};
+            return stepResult;
         }
     }
 
-    result = releaseCompletionSemaphores(
-        pGrid->instanceBlockAperture, pGrid->instanceBlockPhysAddr, pGrid->decoded, &mmuTranslationFault);
-    if (result != GAM_SUCCESS)
+    stepResult.channelId = m_activeGrid.channelId;
+
+    if (!m_allCtasAdmitted)
     {
-        pResult->result              = result;
-        pResult->mmuTranslationFault = mmuTranslationFault;
-        GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
-        return;
+        // At most one Cooperative Thread Array (CTA) admission per GPU step. Round-robin Streaming Multiprocessor (SM)
+        // selection still spreads later Cooperative Thread Arrays (CTAs) across Streaming Multiprocessors (SMs) on
+        // later steps, which keeps cross-SM interleaving without installing an entire wave before the first issue.
+        bool admitted = false;
+        result =
+            m_pCtaDistributor->admitNextCta(m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &admitted);
+        if (result != GAM_SUCCESS)
+        {
+            m_pCtaDistributor->cancelAllResidentCtas();
+            stepResult.failed = true;
+            stepResult.result = result;
+            m_hasActiveGrid   = false;
+            m_activeGrid      = {};
+            GAM_LOG_ERROR("failed to admit cta for active grid, result=%d", result);
+            return stepResult;
+        }
+
+        if (m_nextCtaZ >= m_activeGrid.descriptor.gridDepth)
+        {
+            m_allCtasAdmitted = true;
+        }
+
+        (void)admitted;
     }
 
-    pResult->completed = true;
+    const CtaDistributor::StepResult smStep = m_pCtaDistributor->stepAll(m_pGmmu, m_pPhysicalMemory);
+    if (smStep.failed)
+    {
+        m_pCtaDistributor->cancelAllResidentCtas();
+        stepResult.failed              = true;
+        stepResult.mmuTranslationFault = smStep.mmuTranslationFault;
+        stepResult.result              = smStep.result;
+        m_hasActiveGrid                = false;
+        m_activeGrid                   = {};
+        GAM_LOG_ERROR("failed to step active grid, result=%d", smStep.result);
+        return stepResult;
+    }
+
+    stepResult.issued = smStep.issued;
+
+    if (smStep.issued)
+    {
+        m_stepsWithoutIssue = 0;
+    }
+    else if (m_pCtaDistributor->hasResidentCta())
+    {
+        ++m_stepsWithoutIssue;
+        // No-progress watchdog: resident Cooperative Thread Arrays (CTAs) exist but no Streaming Multiprocessor (SM)
+        // issued. Bound generously relative to the former per-CTA issue budget.
+        constexpr std::uint64_t kMaxStepsWithoutIssue = 1ULL << 20;
+        if (m_stepsWithoutIssue > kMaxStepsWithoutIssue)
+        {
+            m_pCtaDistributor->cancelAllResidentCtas();
+            stepResult.failed = true;
+            stepResult.result = GAM_ERROR_INVALID_VALUE;
+            m_hasActiveGrid   = false;
+            m_activeGrid      = {};
+            GAM_LOG_ERROR("failed to step active grid, no issue progress, result=%d", stepResult.result);
+            return stepResult;
+        }
+    }
+
+    if (m_allCtasAdmitted && (!m_pCtaDistributor->hasResidentCta()))
+    {
+        m_pCtaDistributor->markLaunchCompleted();
+        bool mmuTranslationFault = false;
+
+        result = releaseCompletionSemaphores(m_activeGrid.instanceBlockAperture,
+                                             m_activeGrid.instanceBlockPhysAddr,
+                                             m_activeGrid.decoded,
+                                             &mmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            stepResult.failed              = true;
+            stepResult.mmuTranslationFault = mmuTranslationFault;
+            stepResult.result              = result;
+            m_hasActiveGrid                = false;
+            m_activeGrid                   = {};
+            GAM_LOG_ERROR("failed to release completion semaphores for queued grid, result=%d", result);
+            return stepResult;
+        }
+
+        stepResult.gridCompleted = true;
+        m_hasActiveGrid          = false;
+        m_activeGrid             = {};
+        m_stepsWithoutIssue      = 0;
+    }
+
+    return stepResult;
 }
 
 // =====================================================================================================================

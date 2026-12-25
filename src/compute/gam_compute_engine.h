@@ -179,12 +179,38 @@ public:
     // Remove every queued grid. Does not write completion semaphores.
     void dropAllQueuedGrids();
 
-    // Pop the front queued grid into *pGrid when the queue is not empty. Return true when a grid was taken.
-    bool tryPopFrontQueuedGrid(QueuedGrid* pGrid);
+    // Return true when a grid is active on the Streaming Multiprocessors (SMs) or still has Cooperative Thread Arrays
+    // (CTAs) to admit.
+    bool hasActiveGrid() const;
 
-    // Execute one previously queued grid under the per-GPU lock. On success release completion semaphores. On failure
-    // leave *pResult filled for the caller to fault the channel.
-    void executeQueuedGrid(QueuedGrid* pGrid, QueuedGridExecutionResult* pResult);
+    // Return true when the worker queue is empty and no grid is active.
+    bool isComputeIdle() const;
+
+    // One compute-phase outcome under the per-GPU lock.
+    struct ComputeStepResult
+    {
+        // True when at least one warp instruction was issued on any Streaming Multiprocessor (SM).
+        bool issued;
+
+        // True when the active grid completed and completion semaphores were released.
+        bool gridCompleted;
+
+        // True when the active grid failed; channelId / result / mmuTranslationFault describe the fault.
+        bool failed;
+
+        // Channel that owned the failed or completed grid.
+        std::uint32_t channelId;
+
+        // True when a page-directory walk failed with an MMU mapping or permission error.
+        bool mmuTranslationFault;
+
+        // Failure status when failed is true.
+        GAMresult result;
+    };
+
+    // Advance compute by at most one admission plus one Streaming Multiprocessor (SM) issue round. When no grid is
+    // active, pop the next queued grid and activate it. On grid completion release completion semaphores.
+    ComputeStepResult stepCompute();
 
 private:
     // Construct a compute engine bound to pGmmu, pPhysicalMemory, an owned Cooperative Thread Array (CTA)
@@ -276,6 +302,23 @@ private:
 
     // Grids waiting for the GPU worker thread, in enqueue order.
     std::deque<QueuedGrid> m_queue;
+
+    // True when m_activeGrid holds a grid that is admitting or executing Cooperative Thread Arrays (CTAs).
+    bool m_hasActiveGrid;
+
+    // Active grid being stepped on the Streaming Multiprocessors (SMs).
+    QueuedGrid m_activeGrid;
+
+    // Next Cooperative Thread Array (CTA) coordinates to admit for the active grid.
+    std::uint32_t m_nextCtaX;
+    std::uint32_t m_nextCtaY;
+    std::uint32_t m_nextCtaZ;
+
+    // True when every Cooperative Thread Array (CTA) of the active grid has been admitted.
+    bool m_allCtasAdmitted;
+
+    // Consecutive compute phases with resident work and no warp issue. Used as a no-progress watchdog.
+    std::uint64_t m_stepsWithoutIssue;
 
     // Reset generation. Queued grids carry the value sampled at enqueue time.
     std::uint64_t m_resetGeneration;

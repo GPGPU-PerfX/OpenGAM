@@ -5,11 +5,18 @@
 
 #include "gam_test_runlist.h"
 
+#include "gam_channel.h"
+#include "gam_cmd_processor.h"
 #include "gam_field.h"
+#include "gam_global_manager.h"
+#include "gam_gpu.h"
 #include "gam_log.h"
 #include "gam_runlist.h"
 
 #include <opengam_registers.h>
+
+#include <chrono>
+#include <thread>
 
 namespace tests
 {
@@ -180,6 +187,13 @@ GAMresult GamTestRunlist::submit(GAMgpu gpu, std::uint64_t runlistPhysAddr, std:
         return result;
     }
 
+    result = waitForNoProgressableFrontendWork(gpu, 5000);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to submit test runlist, result=%d", result);
+        return result;
+    }
+
     return result;
 }
 
@@ -225,11 +239,74 @@ GAMresult GamTestRunlist::submitChannels(GAMgpu               gpu,
 }
 
 // =====================================================================================================================
+GAMresult GamTestRunlist::waitForNoProgressableFrontendWork(GAMgpu gpu, int timeoutMs)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    // Give the GPU worker time to observe the wake before the first poll.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    int        stable   = 0;
+
+    while (true)
+    {
+        std::uint32_t scratch = 0;
+        result                = gamGpuReadRegister(gpu, GAM_REG_MC_BOOT_0, &scratch);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to wait until the test frontend has no progressable work, result=%d", result);
+            return result;
+        }
+
+        const gam::core::Gpu* pGpu = gam::core::GlobalManager::getInstance().findGpuByHandle(gpu);
+        if (pGpu == nullptr)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to wait until the test frontend has no progressable work, result=%d", result);
+            return result;
+        }
+
+        // No progressable frontend work remains when no fetch unit can advance without only retrying an unsatisfied
+        // Host semaphore acquire. A channel that remains pending behind an acquire with timeslice-group (TSG) switch
+        // disabled is not progressable and does not keep this wait alive.
+        if (!pGpu->getCmdProcessor()->hasProgressableFrontendWork())
+        {
+            ++stable;
+            if (stable >= 2)
+            {
+                return GAM_SUCCESS;
+            }
+        }
+        else
+        {
+            stable = 0;
+        }
+
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            result = GAM_ERROR_UNKNOWN;
+            GAM_LOG_ERROR("failed to wait until the test frontend has no progressable work, result=%d", result);
+            return result;
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+// =====================================================================================================================
 GAMresult GamTestRunlist::ringDoorbell(GAMgpu gpu, std::uint32_t channelId)
 {
     GAMresult result = GAM_SUCCESS;
 
     result = gamGpuWriteRegister(gpu, GAM_REG_RUNLIST_DOORBELL, makeDoorbell(channelId, 0));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to ring test runlist doorbell, result=%d", result);
+        return result;
+    }
+
+    result = waitForNoProgressableFrontendWork(gpu, 5000);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to ring test runlist doorbell, result=%d", result);

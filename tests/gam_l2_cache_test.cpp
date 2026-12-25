@@ -390,7 +390,16 @@ protected:
         writePushbuffer(words);
         writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(words.size()));
         setUserdPut(1);
-        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), expected);
+        // Doorbell wakes the GPU worker; method failures fault the channel instead of returning through the doorbell.
+        EXPECT_EQ(GamTestRunlist::ringDoorbell(m_gpu, m_channelId), GAM_SUCCESS);
+        if (expected != GAM_SUCCESS)
+        {
+            EXPECT_TRUE(getChannel(m_channelId)->isFaulted());
+        }
+        else
+        {
+            EXPECT_FALSE(getChannel(m_channelId)->isFaulted());
+        }
     }
 
     std::vector<std::uint32_t> makeMemOp(std::uint32_t wordA,

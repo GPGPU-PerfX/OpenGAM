@@ -20,6 +20,7 @@
 #include "gam_cta_launch.h"
 #include "gam_gmmu.h"
 #include "gam_physical_memory.h"
+#include "gam_sm.h"
 
 #include <opengam.h>
 
@@ -27,12 +28,6 @@
 
 namespace gam
 {
-
-namespace sm
-{
-class Sm;
-} // namespace sm
-
 namespace compute
 {
 
@@ -49,11 +44,11 @@ inline constexpr std::uint32_t kWarpSize = 32U;
 class CtaDistributor
 {
 public:
-    // Create a distributor for the non-owning Streaming Multiprocessor (SM) pointers in ppSms[0 .. smCount-1] and write
-    // the object to *ppDistributor. The pointers are copied; the caller retains ownership of the SM objects.
+    // Create a Cooperative Thread Array (CTA) distributor over ppSms[0 .. smCount-1] and write the object to
+    // *ppDistributor.
     static GAMresult create(CtaDistributor** ppDistributor, sm::Sm** ppSms, int smCount);
 
-    // Destroy the owned Streaming Multiprocessor (SM) pointer array. The SM objects themselves are not destroyed.
+    // Destroy this distributor. The Streaming Multiprocessors (SMs) are not owned and are not destroyed.
     ~CtaDistributor();
 
     // Not copyable.
@@ -62,35 +57,76 @@ public:
     // Not assignable.
     CtaDistributor& operator=(const CtaDistributor&) = delete;
 
-    // Reset the cross-grid round-robin cursor to zero.
+    // Reset the round-robin Streaming Multiprocessor (SM) cursor.
     void reset();
 
-    // Clear every Streaming Multiprocessor (SM) last-launch result, enforce per-CTA resource limits, assign each
-    // Cooperative Thread Array (CTA) in (x, y, z) order with x fastest to the next SM by the cross-grid cursor, and
-    // execute it. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk fails
-    // with a Memory Management Unit (MMU) mapping or permission error.
-    GAMresult executeGrid(const CtaLaunchDescriptor& descriptor,
-                          gmmu::Gmmu*                pGmmu,
-                          memory::PhysicalMemory*    pPhysicalMemory,
-                          bool*                      pMmuTranslationFault = nullptr);
+    // Return the number of Streaming Multiprocessors (SMs) owned by this distributor view.
+    int smCount() const;
 
-private:
-    // Construct a distributor that owns the SM pointer array pSms of length smCount. The cursor starts at zero.
-    CtaDistributor(sm::Sm** pSms, int smCount);
+    // Return the Streaming Multiprocessor (SM) at flat index smIndex.
+    sm::Sm* getSm(int smIndex) const;
 
-    // Return GAM_ERROR_INVALID_VALUE when one Cooperative Thread Array (CTA) from descriptor exceeds the thread-count
-    // or register-file limits. A zero grid or CTA dimension is accepted and executes no CTA.
+    // Return true when any Streaming Multiprocessor (SM) still has a resident Cooperative Thread Array (CTA).
+    bool hasResidentCta() const;
+
+    // Clear launch results on every Streaming Multiprocessor (SM) before a new grid becomes active.
+    void clearLaunchResults();
+
+    // Mark every Streaming Multiprocessor (SM) that launched work for the active grid as completed.
+    void markLaunchCompleted();
+
+    // Cancel every resident Cooperative Thread Array (CTA) on every Streaming Multiprocessor (SM).
+    void cancelAllResidentCtas();
+
+    // Validate Cooperative Thread Array (CTA) thread and register limits for descriptor.
     GAMresult checkCtaResourceLimits(const CtaLaunchDescriptor& descriptor) const;
 
-    // Non-owning Streaming Multiprocessor (SM) pointers in Graphics Processing Cluster (GPC), Texture Processing
-    // Cluster (TPC), SM order. Owned array.
+    // Install at most one pending Cooperative Thread Array (CTA) onto the next free Streaming Multiprocessor (SM) in
+    // round-robin order. On success set *pAdmitted true when a Cooperative Thread Array (CTA) was installed.
+    // Coordinates are advanced through *pNextCtaX / *pNextCtaY / *pNextCtaZ.
+    GAMresult admitNextCta(const CtaLaunchDescriptor& descriptor,
+                           std::uint32_t*             pNextCtaX,
+                           std::uint32_t*             pNextCtaY,
+                           std::uint32_t*             pNextCtaZ,
+                           bool*                      pAdmitted);
+
+    // Result of one compute-phase step across every Streaming Multiprocessor (SM).
+    struct StepResult
+    {
+        // True when at least one Streaming Multiprocessor (SM) issued a warp instruction.
+        bool issued;
+
+        // True when at least one Streaming Multiprocessor (SM) was idle with a resident Cooperative Thread Array (CTA).
+        bool idle;
+
+        // True when at least one resident Cooperative Thread Array (CTA) completed in this step.
+        bool ctaCompleted;
+
+        // True when a Streaming Multiprocessor (SM) step failed.
+        bool failed;
+
+        // Channel fault hint from a failed Streaming Multiprocessor (SM) step.
+        bool mmuTranslationFault;
+
+        // Failure status when failed is true.
+        GAMresult result;
+    };
+
+    // Advance every Streaming Multiprocessor (SM) by at most one warp issue.
+    StepResult stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
+
+private:
+    // Construct a distributor over pSms[0 .. smCount-1].
+    CtaDistributor(sm::Sm** pSms, int smCount);
+
+    // Non-owning Streaming Multiprocessor (SM) list in Graphics Processing Cluster (GPC), Texture Processing Cluster
+    // (TPC), SM order.
     sm::Sm** m_pSms;
 
-    // Number of Streaming Multiprocessors (SMs) in m_pSms.
+    // Number of entries in m_pSms.
     int m_smCount;
 
-    // Next Streaming Multiprocessor (SM) index for cross-grid round-robin assignment. Advanced after each CTA and
-    // reset to zero by reset().
+    // Next Streaming Multiprocessor (SM) index for Cooperative Thread Array (CTA) admission.
     int m_nextSmIndex;
 };
 
