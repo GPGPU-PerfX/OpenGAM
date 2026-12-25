@@ -72,6 +72,7 @@ void Sm::writeUniformRegister(std::uint32_t* pUniformRegisters, std::uint32_t in
 Sm::Sm(int index)
     : m_index(index)
     , m_lastLaunchResult()
+    , m_sharedMemoryCarveoutKb(228U)
 {
 }
 
@@ -384,16 +385,20 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                  memory::PhysicalMemory*             pPhysicalMemory,
                                  ThreadExecutionState*               pThreadState,
                                  std::uint32_t*                      pUniformRegisters,
+                                 CtaExecutionContext*                pCtaContext,
                                  std::uint32_t                       ctaX,
                                  std::uint32_t                       ctaY,
                                  std::uint32_t                       ctaZ,
+                                 WarpExecutionState*                 pWarp,
                                  bool*                               pExited,
-                                 bool*                               pMmuTranslationFault) const
+                                 bool*                               pMmuTranslationFault)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pThreadState != nullptr);
     GAM_ASSERT(pUniformRegisters != nullptr);
+    GAM_ASSERT(pCtaContext != nullptr);
+    GAM_ASSERT(pWarp != nullptr);
     GAM_ASSERT(pExited != nullptr);
 
     *pExited = false;
@@ -709,14 +714,15 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             std::memcpy(data + 4, &dataHigh, sizeof(dataHigh));
         }
 
-        result = writeVirtual(pGmmu,
-                              pPhysicalMemory,
-                              descriptor.instanceBlockAperture,
-                              descriptor.instanceBlockPhysAddr,
-                              virtAddr,
-                              data,
-                              decoded.accessBytes,
-                              pMmuTranslationFault);
+        result = m_l1DataCache.write(this,
+                                     pGmmu,
+                                     pPhysicalMemory,
+                                     descriptor.instanceBlockAperture,
+                                     descriptor.instanceBlockPhysAddr,
+                                     virtAddr,
+                                     data,
+                                     decoded.accessBytes,
+                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute stg, result=%d", result);
@@ -755,14 +761,15 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         std::uint8_t data[8];
         std::memset(data, 0, sizeof(data));
 
-        result = readVirtual(pGmmu,
-                             pPhysicalMemory,
-                             descriptor.instanceBlockAperture,
-                             descriptor.instanceBlockPhysAddr,
-                             virtAddr,
-                             data,
-                             decoded.accessBytes,
-                             pMmuTranslationFault);
+        result = m_l1DataCache.read(this,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    descriptor.instanceBlockAperture,
+                                    descriptor.instanceBlockPhysAddr,
+                                    virtAddr,
+                                    data,
+                                    decoded.accessBytes,
+                                    pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
             GAM_LOG_ERROR("failed to execute ldg, result=%d", result);
@@ -891,6 +898,216 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
         pThreadState->programCounter += kInstructionWordBytes;
     }
+    else if (decoded.opcode == DecodedOpcode::S2ur)
+    {
+        std::uint32_t value = 0;
+
+        if (decoded.specialRegisterIndex == kSpecialRegisterCgaCtaId)
+        {
+            // Cluster launch is not available; the local Cooperative Group Array (CGA) Cooperative Thread Array
+            // (CTA) id is 0.
+            value = 0U;
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterSharedWindowHigh)
+        {
+            // Shared-window high is unused for the admitted 32-bit shared addressing forms.
+            value = 0U;
+        }
+        else
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute s2ur, unsupported special register, result=%d", result);
+            return result;
+        }
+
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, value);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Umov)
+    {
+        std::uint32_t value = 0;
+
+        if (decoded.umovSourceKind == UmovSourceKind::Immediate)
+        {
+            value = decoded.immediate;
+        }
+        else
+        {
+            value = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, value);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Ulea)
+    {
+        const std::uint32_t a           = Sm::readUniformRegister(pUniformRegisters, decoded.sourceRegister);
+        const std::uint32_t b           = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        const std::uint32_t resultValue = (a << decoded.shiftCount) + b;
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, resultValue);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Lea)
+    {
+        const std::uint32_t a = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       b = 0;
+
+        if (decoded.leaSecondSourceKind == LeaSecondSourceKind::Immediate)
+        {
+            b = decoded.immediate;
+        }
+        else
+        {
+            b = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, (a << decoded.shiftCount) + b);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Uprmt)
+    {
+        const std::uint32_t a           = Sm::readUniformRegister(pUniformRegisters, decoded.sourceRegister);
+        const std::uint32_t b           = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        std::uint32_t       resultValue = 0;
+
+        for (std::uint32_t byteIndex = 0; byteIndex < 4U; ++byteIndex)
+        {
+            const std::uint32_t select     = (decoded.permuteSelector >> (4U * byteIndex)) & 0xfU;
+            std::uint32_t       sourceByte = 0;
+
+            if (select <= 3U)
+            {
+                sourceByte = (a >> (8U * select)) & 0xffU;
+            }
+            else
+            {
+                sourceByte = (b >> (8U * (select - 4U))) & 0xffU;
+            }
+
+            resultValue |= sourceByte << (8U * byteIndex);
+        }
+
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, resultValue);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Sts)
+    {
+        const std::uint32_t addressRegisterValue = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       rawAddress =
+            static_cast<std::uint32_t>(static_cast<std::int32_t>(addressRegisterValue) + decoded.memoryImmediateOffset);
+        if (decoded.memoryHasUniformBase)
+        {
+            rawAddress += Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+
+        std::uint32_t offset = 0U;
+        result               = mapSharedAddress(*pCtaContext, rawAddress, &offset);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute sts, result=%d", result);
+            return result;
+        }
+
+        std::uint8_t data[8];
+        std::memset(data, 0, sizeof(data));
+        const std::uint32_t dataLow = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        std::memcpy(data, &dataLow, sizeof(dataLow));
+        if (decoded.accessBytes == 8U)
+        {
+            const std::uint32_t dataHigh = Sm::readRegister(pThreadState->registers,
+                                                            (decoded.secondSourceRegister == kZeroRegisterIndex)
+                                                                ? kZeroRegisterIndex
+                                                                : (decoded.secondSourceRegister + 1U));
+            std::memcpy(data + 4, &dataHigh, sizeof(dataHigh));
+        }
+
+        result = writeShared(*pCtaContext, offset, data, decoded.accessBytes);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute sts store, result=%d", result);
+            return result;
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Lds)
+    {
+        const std::uint32_t addressRegisterValue = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       rawAddress =
+            static_cast<std::uint32_t>(static_cast<std::int32_t>(addressRegisterValue) + decoded.memoryImmediateOffset);
+        if (decoded.memoryHasUniformBase)
+        {
+            rawAddress += Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+
+        std::uint32_t offset = 0U;
+        result               = mapSharedAddress(*pCtaContext, rawAddress, &offset);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute lds, result=%d", result);
+            return result;
+        }
+
+        std::uint8_t data[8];
+        std::memset(data, 0, sizeof(data));
+        result = readShared(*pCtaContext, offset, data, decoded.accessBytes);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute lds load, result=%d", result);
+            return result;
+        }
+
+        std::uint32_t dataLow = 0;
+        std::memcpy(&dataLow, data, sizeof(dataLow));
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, dataLow);
+        if (decoded.accessBytes == 8U)
+        {
+            std::uint32_t dataHigh = 0;
+            std::memcpy(&dataHigh, data + 4, sizeof(dataHigh));
+            if (decoded.destinationRegister != kZeroRegisterIndex)
+            {
+                Sm::writeRegister(pThreadState->registers, decoded.destinationRegister + 1U, dataHigh);
+            }
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::BarSync)
+    {
+        // Arrive once per warp for this barrier issue. Sibling lanes that already advanced past this
+        // BAR.SYNC in the same issue must still count as part of the issue; otherwise a later lane can
+        // start another synchronization round on the barrier after the first lane releases it.
+        const std::uint64_t barProgramCounter       = pThreadState->programCounter;
+        const std::uint64_t afterBarProgramCounter  = barProgramCounter + kInstructionWordBytes;
+        bool                isLowestActiveLaneAtBar = true;
+
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (!other.active || (&other >= pThreadState))
+            {
+                continue;
+            }
+
+            if ((other.programCounter == barProgramCounter) || (other.programCounter == afterBarProgramCounter))
+            {
+                isLowestActiveLaneAtBar = false;
+                break;
+            }
+        }
+
+        if (isLowestActiveLaneAtBar)
+        {
+            result = arriveAtBarrier(pCtaContext, pWarp, decoded.barrierIndex);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to execute bar.sync, result=%d", result);
+                return result;
+            }
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
     else
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -917,6 +1134,184 @@ bool Sm::isWarpReady(const WarpExecutionState& warp)
     }
 
     return ready;
+}
+
+// =====================================================================================================================
+bool Sm::isWarpIssuable(const WarpExecutionState& warp)
+{
+    return Sm::isWarpReady(warp) && !warp.waitingAtBarrier;
+}
+
+// =====================================================================================================================
+GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
+                               std::uint32_t              rawAddress,
+                               std::uint32_t*             pOffset) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pOffset != nullptr);
+
+    const std::uint32_t rank   = (rawAddress >> 24) & 0xffU;
+    std::uint32_t       offset = rawAddress & 0x00ffffffU;
+
+    // Cluster launch is not available. Only the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA)
+    // rank 0 shared segment can be addressed.
+    if (rank != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to map shared address, non-local cluster rank, rank=%u result=%d", rank, result);
+        return result;
+    }
+
+    // Compiler-generated shared addresses add the shared-memory window base. The window base starts at the first byte
+    // after the 1 KB that the compiler reserves at the start of the Cooperative Thread Array (CTA) shared allocation,
+    // so the CTA-local offset is the window address minus that reserved prefix. Addresses below the window base are
+    // already CTA-local offsets.
+    if (offset >= kSharedWindowBaseBytes)
+    {
+        offset -= kSharedWindowBaseBytes;
+    }
+
+    if (offset >= context.sharedLeaseBytes)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to map shared address, offset out of lease, offset=%u lease=%u result=%d",
+                      offset,
+                      context.sharedLeaseBytes,
+                      result);
+        return result;
+    }
+
+    *pOffset = offset;
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Sm::readShared(const CtaExecutionContext& context,
+                         std::uint32_t              offset,
+                         void*                      pData,
+                         std::uint32_t              accessBytes) const
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pData != nullptr);
+    GAM_ASSERT(context.pSharedMemory != nullptr);
+
+    if ((accessBytes != 4U) && (accessBytes != 8U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read shared memory, unsupported width, result=%d", result);
+        return result;
+    }
+
+    if ((offset + accessBytes) > context.sharedLeaseBytes)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read shared memory, out of lease, result=%d", result);
+        return result;
+    }
+
+    if ((offset % accessBytes) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read shared memory, misaligned offset, result=%d", result);
+        return result;
+    }
+
+    std::memcpy(pData, context.pSharedMemory + offset, accessBytes);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Sm::writeShared(const CtaExecutionContext& context,
+                          std::uint32_t              offset,
+                          const void*                pData,
+                          std::uint32_t              accessBytes)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pData != nullptr);
+    GAM_ASSERT(context.pSharedMemory != nullptr);
+
+    if ((accessBytes != 4U) && (accessBytes != 8U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write shared memory, unsupported width, result=%d", result);
+        return result;
+    }
+
+    if ((offset + accessBytes) > context.sharedLeaseBytes)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write shared memory, out of lease, result=%d", result);
+        return result;
+    }
+
+    if ((offset % accessBytes) != 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to write shared memory, misaligned offset, result=%d", result);
+        return result;
+    }
+
+    std::memcpy(context.pSharedMemory + offset, pData, accessBytes);
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult Sm::arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* pWarp, std::uint32_t barrierIndex)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(context != nullptr);
+    GAM_ASSERT(pWarp != nullptr);
+
+    if (barrierIndex >= context->barrierCount)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to arrive at barrier, index out of range, barrierIndex=%u barrierCount=%u result=%d",
+                      barrierIndex,
+                      context->barrierCount,
+                      result);
+        return result;
+    }
+
+    CtaBarrierState& barrier = context->pBarriers[barrierIndex];
+    if (!barrier.roundInProgress)
+    {
+        barrier.roundInProgress = true;
+        barrier.arrivedCount    = 0U;
+        barrier.requiredCount   = 0U;
+        for (std::uint32_t warpIndex = 0; warpIndex < context->warpCount; ++warpIndex)
+        {
+            if (Sm::isWarpReady(context->pWarps[warpIndex]))
+            {
+                ++barrier.requiredCount;
+            }
+        }
+    }
+
+    if (pWarp->waitingAtBarrier)
+    {
+        // The warp already arrived and is waiting for release.
+        return result;
+    }
+
+    pWarp->waitingAtBarrier = true;
+    ++barrier.arrivedCount;
+
+    if (barrier.arrivedCount >= barrier.requiredCount)
+    {
+        for (std::uint32_t warpIndex = 0; warpIndex < context->warpCount; ++warpIndex)
+        {
+            context->pWarps[warpIndex].waitingAtBarrier = false;
+        }
+
+        barrier.roundInProgress = false;
+        barrier.arrivedCount    = 0U;
+    }
+
+    return result;
 }
 
 // =====================================================================================================================
@@ -947,6 +1342,7 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
                                    gmmu::Gmmu*                         pGmmu,
                                    memory::PhysicalMemory*             pPhysicalMemory,
                                    WarpExecutionState*                 pWarp,
+                                   CtaExecutionContext*                pCtaContext,
                                    std::uint64_t                       programCounter,
                                    std::uint32_t                       ctaX,
                                    std::uint32_t                       ctaY,
@@ -972,9 +1368,11 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
                                     pPhysicalMemory,
                                     &threadState,
                                     pWarp->uniformRegisters,
+                                    pCtaContext,
                                     ctaX,
                                     ctaY,
                                     ctaZ,
+                                    pWarp,
                                     &exited,
                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
@@ -991,7 +1389,67 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
         }
     }
 
+    // A warp whose threads have all executed EXIT can no longer arrive at a barrier, so drop it from every barrier
+    // whose synchronization round is in progress and release the waiters when the remaining arrivals are enough.
+    if (!Sm::isWarpReady(*pWarp))
+    {
+        for (std::uint32_t barrierIndex = 0; barrierIndex < pCtaContext->barrierCount; ++barrierIndex)
+        {
+            CtaBarrierState& barrier = pCtaContext->pBarriers[barrierIndex];
+            if (!barrier.roundInProgress)
+            {
+                continue;
+            }
+
+            if (barrier.requiredCount > 0U)
+            {
+                --barrier.requiredCount;
+            }
+
+            if (barrier.arrivedCount >= barrier.requiredCount)
+            {
+                for (std::uint32_t warpIndex = 0; warpIndex < pCtaContext->warpCount; ++warpIndex)
+                {
+                    pCtaContext->pWarps[warpIndex].waitingAtBarrier = false;
+                }
+
+                barrier.roundInProgress = false;
+                barrier.arrivedCount    = 0U;
+            }
+        }
+    }
+
     return result;
+}
+
+// =====================================================================================================================
+GAMresult Sm::L1DataCache::read(const Sm*               pSm,
+                                gmmu::Gmmu*             pGmmu,
+                                memory::PhysicalMemory* pPhysicalMemory,
+                                memory::Aperture        instBlockAperture,
+                                std::uint64_t           instBlockPhysAddr,
+                                std::uint64_t           virtAddr,
+                                void*                   pDst,
+                                std::uint64_t           size,
+                                bool*                   pMmuTranslationFault) const
+{
+    return pSm->readVirtual(
+        pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pDst, size, pMmuTranslationFault);
+}
+
+// =====================================================================================================================
+GAMresult Sm::L1DataCache::write(const Sm*               pSm,
+                                 gmmu::Gmmu*             pGmmu,
+                                 memory::PhysicalMemory* pPhysicalMemory,
+                                 memory::Aperture        instBlockAperture,
+                                 std::uint64_t           instBlockPhysAddr,
+                                 std::uint64_t           virtAddr,
+                                 const void*             pSrc,
+                                 std::uint64_t           size,
+                                 bool*                   pMmuTranslationFault) const
+{
+    return pSm->writeVirtual(
+        pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pSrc, size, pMmuTranslationFault);
 }
 
 // =====================================================================================================================
@@ -1037,7 +1495,11 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     const std::uint64_t threadCount =
         static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1) * static_cast<std::uint64_t>(dim2);
 
-    // Make every warp of the Cooperative Thread Array (CTA) resident before the first instruction is issued.
+    const std::uint32_t carveoutKb    = descriptor.effectiveSharedMemoryCarveoutKb;
+    const std::uint64_t carveoutBytes = static_cast<std::uint64_t>(carveoutKb) * 1024ULL;
+    m_sharedMemoryCarveoutKb          = carveoutKb;
+    m_sharedMemoryStorage.assign(static_cast<std::size_t>(carveoutBytes), 0U);
+
     std::vector<WarpExecutionState> warps((threadCount + kWarpThreadCount - 1U) / kWarpThreadCount);
     const std::uint32_t             warpCount = static_cast<std::uint32_t>(warps.size());
 
@@ -1047,6 +1509,7 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
         const std::uint64_t warpBase = static_cast<std::uint64_t>(warpIndex) * kWarpThreadCount;
         warp.threadCount             = static_cast<std::uint32_t>(
             ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
+        warp.waitingAtBarrier = false;
         std::memset(warp.threadStates, 0, sizeof(warp.threadStates));
         std::memset(warp.uniformRegisters, 0, sizeof(warp.uniformRegisters));
 
@@ -1067,8 +1530,30 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
         }
     }
 
-    // Each cycle lets every resident warp issue at most one warp instruction, and the per-warp instruction step limit
-    // bounds the number of cycles of this CTA.
+    std::vector<CtaBarrierState> barriers(descriptor.barrierCount);
+    for (std::uint32_t barrierIndex = 0; barrierIndex < descriptor.barrierCount; ++barrierIndex)
+    {
+        barriers[barrierIndex].arrivedCount    = 0U;
+        barriers[barrierIndex].requiredCount   = 0U;
+        barriers[barrierIndex].roundInProgress = false;
+    }
+
+    CtaExecutionContext ctaContext       = {};
+    ctaContext.pSharedMemory             = m_sharedMemoryStorage.empty() ? nullptr : m_sharedMemoryStorage.data();
+    ctaContext.sharedMemoryCapacityBytes = static_cast<std::uint32_t>(m_sharedMemoryStorage.size());
+    ctaContext.sharedLeaseBytes          = descriptor.sharedMemorySize;
+    ctaContext.pBarriers                 = barriers.empty() ? nullptr : barriers.data();
+    ctaContext.barrierCount              = descriptor.barrierCount;
+    ctaContext.warpCount                 = warpCount;
+    ctaContext.pWarps                    = warps.data();
+
+    if (ctaContext.sharedLeaseBytes > ctaContext.sharedMemoryCapacityBytes)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute sm cta, shared lease exceeds carveout, result=%d", result);
+        return result;
+    }
+
     const std::uint64_t cycleLimit =
         static_cast<std::uint64_t>(kMaxInstructionsPerThread) * static_cast<std::uint64_t>(warpCount);
     std::uint32_t nextWarpIndex = 0;
@@ -1077,29 +1562,46 @@ GAMresult Sm::executeCta(const compute::CtaLaunchDescriptor& descriptor,
     for (std::uint64_t cycle = 0; (cycle < cycleLimit) && !completed; ++cycle)
     {
         std::uint32_t issuedWarpIndex = warpCount;
+        bool          anyReady        = false;
 
-        for (std::uint32_t offset = 0; (offset < warpCount) && (issuedWarpIndex == warpCount); ++offset)
+        for (std::uint32_t offset = 0; offset < warpCount; ++offset)
         {
             const std::uint32_t warpIndex = (nextWarpIndex + offset) % warpCount;
             if (Sm::isWarpReady(warps[warpIndex]))
+            {
+                anyReady = true;
+            }
+
+            if ((issuedWarpIndex == warpCount) && Sm::isWarpIssuable(warps[warpIndex]))
             {
                 issuedWarpIndex = warpIndex;
             }
         }
 
-        if (issuedWarpIndex == warpCount)
+        if (!anyReady)
         {
-            // Every resident warp has exited, so the CTA is complete. A cycle in which warps are resident but none is
-            // ready cannot occur while no barrier or scoreboard wait is supported.
             completed = true;
+        }
+        else if (issuedWarpIndex == warpCount)
+        {
+            // Resident warps remain, but every ready warp is waiting at a barrier. Count an idle cycle.
+            ++m_lastLaunchResult.cycleCount;
         }
         else
         {
             WarpExecutionState& warp           = warps[issuedWarpIndex];
             const std::uint64_t programCounter = Sm::selectMinimumProgramCounter(warp);
 
-            result = issueWarpInstruction(
-                descriptor, pGmmu, pPhysicalMemory, &warp, programCounter, ctaX, ctaY, ctaZ, pMmuTranslationFault);
+            result = issueWarpInstruction(descriptor,
+                                          pGmmu,
+                                          pPhysicalMemory,
+                                          &warp,
+                                          &ctaContext,
+                                          programCounter,
+                                          ctaX,
+                                          ctaY,
+                                          ctaZ,
+                                          pMmuTranslationFault);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to execute cta warp, result=%d", result);

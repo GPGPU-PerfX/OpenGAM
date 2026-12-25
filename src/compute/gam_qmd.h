@@ -30,6 +30,12 @@
 /** Maximum shader local-memory size accepted by validation, in bytes. */
 #define GAM_QMD_MAX_SHADER_LOCAL_MEMORY_SIZE (512U * 1024U)
 
+/** Maximum user Cooperative Thread Array (CTA) shared-memory size accepted by validation, in bytes. */
+#define GAM_QMD_MAX_SHARED_MEMORY_SIZE (227U * 1024U)
+
+/** Maximum Streaming Multiprocessor (SM) shared-memory carveout capacity, in kilobytes. */
+#define GAM_QMD_MAX_SHARED_MEMORY_CARVEOUT_KB 228U
+
 /** Number of constant-buffer slots in one QMD. */
 #define GAM_QMD_CONSTANT_BUFFER_COUNT 8U
 
@@ -113,6 +119,18 @@
 
 /** DWORD 18: shared-memory size. */
 #define GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE 25 : 8
+
+/** DWORD 19: minimum Streaming Multiprocessor (SM) shared-memory carveout encoding. */
+#define GAM_QMD_DWORD_19_MIN_SM_CONFIG_SHARED_MEM_SIZE 5 : 0
+
+/** DWORD 19: maximum Streaming Multiprocessor (SM) shared-memory carveout encoding. */
+#define GAM_QMD_DWORD_19_MAX_SM_CONFIG_SHARED_MEM_SIZE 11 : 6
+
+/** DWORD 19: target Streaming Multiprocessor (SM) shared-memory carveout encoding. */
+#define GAM_QMD_DWORD_19_TARGET_SM_CONFIG_SHARED_MEM_SIZE 17 : 12
+
+/** DWORD 19: shared-memory allocation enable. */
+#define GAM_QMD_DWORD_19_SHARED_ALLOCATION_ENABLE 18 : 18
 
 /** First dword index of release-semaphore 0 address lower. */
 #define GAM_QMD_RELEASE_SEMAPHORE_BASE_DWORD 20U
@@ -240,6 +258,18 @@ struct DecodedQmd
 
     // Shared-memory size from DWORD 18.
     std::uint32_t sharedMemorySize;
+
+    // Minimum Streaming Multiprocessor (SM) shared-memory carveout encoding from DWORD 19.
+    std::uint32_t minSmConfigSharedMemSize;
+
+    // Maximum Streaming Multiprocessor (SM) shared-memory carveout encoding from DWORD 19.
+    std::uint32_t maxSmConfigSharedMemSize;
+
+    // Target Streaming Multiprocessor (SM) shared-memory carveout encoding from DWORD 19.
+    std::uint32_t targetSmConfigSharedMemSize;
+
+    // Shared-memory allocation enable from DWORD 19.
+    bool sharedAllocationEnable;
 
     // Grid width from DWORD 32.
     std::uint32_t gridWidth;

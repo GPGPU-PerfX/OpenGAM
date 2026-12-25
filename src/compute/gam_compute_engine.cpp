@@ -42,19 +42,23 @@ void ComputeEngine::decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded
         decoded.constantBufferValid[i] = ((pDwords[13] >> (4U * i)) & 0x1U) != 0U;
     }
 
-    decoded.shaderLocalMemoryLowSize  = GAM_FIELD_GET(GAM_QMD_DWORD_16_SHADER_LOCAL_MEMORY_LOW_SIZE, pDwords[16]);
-    decoded.shaderLocalMemoryHighSize = GAM_FIELD_GET(GAM_QMD_DWORD_17_SHADER_LOCAL_MEMORY_HIGH_SIZE, pDwords[17]);
-    decoded.qmdMinorVersion           = GAM_FIELD_GET(GAM_QMD_DWORD_18_MINOR_VERSION, pDwords[18]);
-    decoded.qmdMajorVersion           = GAM_FIELD_GET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18]);
-    decoded.sharedMemorySize          = GAM_FIELD_GET(GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE, pDwords[18]);
-    decoded.gridWidth                 = GAM_FIELD_GET(GAM_QMD_DWORD_32_GRID_WIDTH, pDwords[32]);
-    decoded.gridHeight                = GAM_FIELD_GET(GAM_QMD_DWORD_33_GRID_HEIGHT, pDwords[33]);
-    decoded.gridDepth                 = GAM_FIELD_GET(GAM_QMD_DWORD_34_GRID_DEPTH, pDwords[34]);
-    decoded.ctaThreadDimension0       = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, pDwords[36]);
-    decoded.ctaThreadDimension1       = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36]);
-    decoded.ctaThreadDimension2       = GAM_FIELD_GET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, pDwords[37]);
-    decoded.registerCount             = GAM_FIELD_GET(GAM_QMD_DWORD_37_REGISTER_COUNT, pDwords[37]);
-    decoded.barrierCount              = GAM_FIELD_GET(GAM_QMD_DWORD_37_BARRIER_COUNT, pDwords[37]);
+    decoded.shaderLocalMemoryLowSize    = GAM_FIELD_GET(GAM_QMD_DWORD_16_SHADER_LOCAL_MEMORY_LOW_SIZE, pDwords[16]);
+    decoded.shaderLocalMemoryHighSize   = GAM_FIELD_GET(GAM_QMD_DWORD_17_SHADER_LOCAL_MEMORY_HIGH_SIZE, pDwords[17]);
+    decoded.qmdMinorVersion             = GAM_FIELD_GET(GAM_QMD_DWORD_18_MINOR_VERSION, pDwords[18]);
+    decoded.qmdMajorVersion             = GAM_FIELD_GET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18]);
+    decoded.sharedMemorySize            = GAM_FIELD_GET(GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE, pDwords[18]);
+    decoded.minSmConfigSharedMemSize    = GAM_FIELD_GET(GAM_QMD_DWORD_19_MIN_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19]);
+    decoded.maxSmConfigSharedMemSize    = GAM_FIELD_GET(GAM_QMD_DWORD_19_MAX_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19]);
+    decoded.targetSmConfigSharedMemSize = GAM_FIELD_GET(GAM_QMD_DWORD_19_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19]);
+    decoded.sharedAllocationEnable      = GAM_FIELD_GET(GAM_QMD_DWORD_19_SHARED_ALLOCATION_ENABLE, pDwords[19]) != 0U;
+    decoded.gridWidth                   = GAM_FIELD_GET(GAM_QMD_DWORD_32_GRID_WIDTH, pDwords[32]);
+    decoded.gridHeight                  = GAM_FIELD_GET(GAM_QMD_DWORD_33_GRID_HEIGHT, pDwords[33]);
+    decoded.gridDepth                   = GAM_FIELD_GET(GAM_QMD_DWORD_34_GRID_DEPTH, pDwords[34]);
+    decoded.ctaThreadDimension0         = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, pDwords[36]);
+    decoded.ctaThreadDimension1         = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36]);
+    decoded.ctaThreadDimension2         = GAM_FIELD_GET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, pDwords[37]);
+    decoded.registerCount               = GAM_FIELD_GET(GAM_QMD_DWORD_37_REGISTER_COUNT, pDwords[37]);
+    decoded.barrierCount                = GAM_FIELD_GET(GAM_QMD_DWORD_37_BARRIER_COUNT, pDwords[37]);
 
     const std::uint64_t programLower = GAM_FIELD_GET(GAM_QMD_DWORD_38_PROGRAM_ADDRESS_LOWER, pDwords[38]);
     const std::uint64_t programUpper = GAM_FIELD_GET(GAM_QMD_DWORD_39_PROGRAM_ADDRESS_UPPER, pDwords[39]);
@@ -170,6 +174,193 @@ GAMresult ComputeEngine::validateReleaseSemaphore(const DecodedReleaseSemaphore&
 }
 
 // =====================================================================================================================
+bool ComputeEngine::isSupportedSharedMemoryCarveoutKb(std::uint32_t kb)
+{
+    bool supported = false;
+
+    if ((kb == 0U) || (kb == 8U) || (kb == 16U) || (kb == 32U) || (kb == 64U) || (kb == 100U) || (kb == 132U) ||
+        (kb == 164U) || (kb == 196U) || (kb == 228U))
+    {
+        supported = true;
+    }
+
+    return supported;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::decodeSharedMemoryCarveoutEncoding(std::uint32_t encoding, std::uint32_t* pKilobytes)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pKilobytes != nullptr);
+
+    if (encoding == 0U)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to decode shared memory carveout encoding 0, meaning is not established, result=%d",
+                      result);
+        return result;
+    }
+
+    const std::uint32_t kb = (encoding - 1U) * 4U;
+    if (!ComputeEngine::isSupportedSharedMemoryCarveoutKb(kb))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR(
+            "failed to decode shared memory carveout encoding, unsupported level, encoding=%u kb=%u "
+            "result=%d",
+            encoding,
+            kb,
+            result);
+        return result;
+    }
+
+    *pKilobytes = kb;
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::chooseDemandSharedMemoryCarveoutKb(std::uint32_t sizeBytes, std::uint32_t* pKilobytes)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pKilobytes != nullptr);
+
+    static const std::uint32_t kLevelsKb[] = {0U, 8U, 16U, 32U, 64U, 100U, 132U, 164U, 196U, 228U};
+    std::uint32_t              chosenKb    = 0U;
+    bool                       found       = false;
+
+    for (std::uint32_t i = 0; i < (sizeof(kLevelsKb) / sizeof(kLevelsKb[0])); ++i)
+    {
+        const std::uint64_t levelBytes = static_cast<std::uint64_t>(kLevelsKb[i]) * 1024ULL;
+        if (levelBytes >= static_cast<std::uint64_t>(sizeBytes))
+        {
+            chosenKb = kLevelsKb[i];
+            found    = true;
+            break;
+        }
+    }
+
+    if (!found)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to choose demand shared memory carveout, size exceeds maximum, sizeBytes=%u result=%d",
+                      sizeBytes,
+                      result);
+        return result;
+    }
+
+    *pKilobytes = chosenKb;
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::chooseEffectiveSharedMemoryCarveoutKb(const DecodedQmd& decoded, std::uint32_t* pKilobytes)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pKilobytes != nullptr);
+
+    std::uint32_t demandKb = 0U;
+    result                 = ComputeEngine::chooseDemandSharedMemoryCarveoutKb(decoded.sharedMemorySize, &demandKb);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to choose effective shared memory carveout demand level, result=%d", result);
+        return result;
+    }
+
+    if ((decoded.minSmConfigSharedMemSize == 0U) && (decoded.maxSmConfigSharedMemSize == 0U) &&
+        (decoded.targetSmConfigSharedMemSize == 0U))
+    {
+        *pKilobytes = demandKb;
+        return result;
+    }
+    else if ((decoded.minSmConfigSharedMemSize == 0U) || (decoded.maxSmConfigSharedMemSize == 0U) ||
+             (decoded.targetSmConfigSharedMemSize == 0U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR(
+            "failed to choose effective shared memory carveout, encoding 0 mixed with non-zero fields is "
+            "not established, result=%d",
+            result);
+        return result;
+    }
+
+    std::uint32_t minKb    = 0U;
+    std::uint32_t maxKb    = 0U;
+    std::uint32_t targetKb = 0U;
+
+    result = ComputeEngine::decodeSharedMemoryCarveoutEncoding(decoded.minSmConfigSharedMemSize, &minKb);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to decode min shared memory carveout, result=%d", result);
+        return result;
+    }
+
+    result = ComputeEngine::decodeSharedMemoryCarveoutEncoding(decoded.maxSmConfigSharedMemSize, &maxKb);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to decode max shared memory carveout, result=%d", result);
+        return result;
+    }
+
+    result = ComputeEngine::decodeSharedMemoryCarveoutEncoding(decoded.targetSmConfigSharedMemSize, &targetKb);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to decode target shared memory carveout, result=%d", result);
+        return result;
+    }
+
+    if (minKb > maxKb)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to choose effective shared memory carveout, min exceeds max, result=%d", result);
+        return result;
+    }
+
+    std::uint32_t effectiveKb = targetKb;
+    if (effectiveKb < minKb)
+    {
+        effectiveKb = minKb;
+    }
+    else if (effectiveKb > maxKb)
+    {
+        effectiveKb = maxKb;
+    }
+
+    if (effectiveKb < demandKb)
+    {
+        effectiveKb = demandKb;
+    }
+
+    if ((effectiveKb > maxKb) || (effectiveKb > GAM_QMD_MAX_SHARED_MEMORY_CARVEOUT_KB))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR(
+            "failed to choose effective shared memory carveout, demand exceeds max, demandKb=%u maxKb=%u "
+            "result=%d",
+            demandKb,
+            maxKb,
+            result);
+        return result;
+    }
+
+    if (!ComputeEngine::isSupportedSharedMemoryCarveoutKb(effectiveKb))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR(
+            "failed to choose effective shared memory carveout, unsupported effective level, kb=%u "
+            "result=%d",
+            effectiveKb,
+            result);
+        return result;
+    }
+
+    *pKilobytes = effectiveKb;
+    return result;
+}
+
+// =====================================================================================================================
 GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
 {
     GAMresult result = GAM_SUCCESS;
@@ -276,6 +467,35 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
         {
             GAM_LOG_ERROR("failed to validate release semaphore slot, result=%d", result);
             return result;
+        }
+    }
+
+    if (decoded.sharedMemorySize > GAM_QMD_MAX_SHARED_MEMORY_SIZE)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate shared memory size limit, result=%d", result);
+        return result;
+    }
+
+    if (decoded.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    {
+        std::uint32_t effectiveKb = 0U;
+        result                    = ComputeEngine::chooseEffectiveSharedMemoryCarveoutKb(decoded, &effectiveKb);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to validate shared memory carveout, result=%d", result);
+            return result;
+        }
+
+        if (decoded.sharedAllocationEnable || (decoded.sharedMemorySize != 0U))
+        {
+            const std::uint64_t carveoutBytes = static_cast<std::uint64_t>(effectiveKb) * 1024ULL;
+            if (static_cast<std::uint64_t>(decoded.sharedMemorySize) > carveoutBytes)
+            {
+                result = GAM_ERROR_INVALID_VALUE;
+                GAM_LOG_ERROR("failed to validate shared memory size against carveout, result=%d", result);
+                return result;
+            }
         }
     }
 
@@ -653,15 +873,27 @@ void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
         descriptor.constantBuffers[i]     = decoded.constantBuffers[i];
     }
 
-    descriptor.gridWidth                 = decoded.gridWidth;
-    descriptor.gridHeight                = decoded.gridHeight;
-    descriptor.gridDepth                 = decoded.gridDepth;
-    descriptor.ctaThreadDimension0       = decoded.ctaThreadDimension0;
-    descriptor.ctaThreadDimension1       = decoded.ctaThreadDimension1;
-    descriptor.ctaThreadDimension2       = decoded.ctaThreadDimension2;
-    descriptor.registerCount             = decoded.registerCount;
-    descriptor.barrierCount              = decoded.barrierCount;
-    descriptor.sharedMemorySize          = decoded.sharedMemorySize;
+    descriptor.gridWidth                       = decoded.gridWidth;
+    descriptor.gridHeight                      = decoded.gridHeight;
+    descriptor.gridDepth                       = decoded.gridDepth;
+    descriptor.ctaThreadDimension0             = decoded.ctaThreadDimension0;
+    descriptor.ctaThreadDimension1             = decoded.ctaThreadDimension1;
+    descriptor.ctaThreadDimension2             = decoded.ctaThreadDimension2;
+    descriptor.registerCount                   = decoded.registerCount;
+    descriptor.barrierCount                    = decoded.barrierCount;
+    descriptor.sharedMemorySize                = decoded.sharedMemorySize;
+    descriptor.minSmConfigSharedMemSize        = decoded.minSmConfigSharedMemSize;
+    descriptor.maxSmConfigSharedMemSize        = decoded.maxSmConfigSharedMemSize;
+    descriptor.targetSmConfigSharedMemSize     = decoded.targetSmConfigSharedMemSize;
+    descriptor.sharedAllocationEnable          = decoded.sharedAllocationEnable;
+    descriptor.effectiveSharedMemoryCarveoutKb = 0U;
+    if (decoded.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    {
+        std::uint32_t   effectiveKb    = 0U;
+        const GAMresult carveoutResult = ComputeEngine::chooseEffectiveSharedMemoryCarveoutKb(decoded, &effectiveKb);
+        GAM_ASSERT(carveoutResult == GAM_SUCCESS);
+        descriptor.effectiveSharedMemoryCarveoutKb = effectiveKb;
+    }
     descriptor.shaderLocalMemoryLowSize  = decoded.shaderLocalMemoryLowSize;
     descriptor.shaderLocalMemoryHighSize = decoded.shaderLocalMemoryHighSize;
     descriptor.instanceBlockAperture     = instBlockAperture;
