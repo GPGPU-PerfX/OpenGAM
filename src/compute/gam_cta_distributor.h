@@ -112,7 +112,7 @@ public:
         GAMresult result;
     };
 
-    // Advance every Streaming Multiprocessor (SM) by one Streaming Multiprocessor (SM) step.
+    // Advance every Streaming Multiprocessor (SM) by one SM step.
     StepResult stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
 private:
