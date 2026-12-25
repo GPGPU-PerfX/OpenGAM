@@ -328,38 +328,6 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
 }
 
 // =====================================================================================================================
-GAMresult CmdProcessor::serviceFetchUnits()
-{
-    GAMresult result   = GAM_SUCCESS;
-    bool      progress = true;
-
-    for (std::uint32_t step = 0; progress && (step < kMaxServiceLogicalSteps); ++step)
-    {
-        progress = false;
-        for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
-        {
-            const FetchUnitStepStatus status = stepFetchUnit(fetchUnitIndex, &result);
-            if (status == FetchUnitStepStatus::Error)
-            {
-                GAM_LOG_ERROR("failed to service fetch units, result=%d", result);
-                return result;
-            }
-            else if ((status == FetchUnitStepStatus::CompletedMethod) || (status == FetchUnitStepStatus::Switched))
-            {
-                progress = true;
-            }
-        }
-    }
-
-    if ((result == GAM_SUCCESS) && hasChannelStoppedOnAcquire())
-    {
-        pthread_cond_signal(m_pWorkerCond);
-    }
-
-    return result;
-}
-
-// =====================================================================================================================
 GAMresult CmdProcessor::stepOnce(bool* pMadeProgress)
 {
     GAMresult result = GAM_SUCCESS;
