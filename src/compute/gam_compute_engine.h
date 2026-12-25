@@ -315,7 +315,7 @@ private:
     std::uint32_t m_nextCtaZ;
 
     // True when every Cooperative Thread Array (CTA) of the active grid has been admitted.
-    bool m_admissionComplete;
+    bool m_allCtasAdmitted;
 
     // Consecutive compute phases with resident work and no warp issue. Used as a no-progress watchdog.
     std::uint64_t m_stepsWithoutIssue;

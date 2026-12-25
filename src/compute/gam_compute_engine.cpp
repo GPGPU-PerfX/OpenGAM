@@ -516,7 +516,7 @@ ComputeEngine::ComputeEngine(gmmu::Gmmu*             pGmmu,
     , m_nextCtaX(0)
     , m_nextCtaY(0)
     , m_nextCtaZ(0)
-    , m_admissionComplete(false)
+    , m_allCtasAdmitted(false)
     , m_stepsWithoutIssue(0)
     , m_resetGeneration(0)
 {
@@ -582,7 +582,7 @@ void ComputeEngine::reset()
     m_nextCtaX          = 0;
     m_nextCtaY          = 0;
     m_nextCtaZ          = 0;
-    m_admissionComplete = false;
+    m_allCtasAdmitted   = false;
     m_stepsWithoutIssue = 0;
     ++m_resetGeneration;
     m_pCtaDistributor->reset();
@@ -620,7 +620,7 @@ void ComputeEngine::dropQueuedGridsForChannel(std::uint32_t channelId)
         m_pCtaDistributor->cancelAllResidentCtas();
         m_hasActiveGrid     = false;
         m_activeGrid        = {};
-        m_admissionComplete = false;
+        m_allCtasAdmitted   = false;
         m_stepsWithoutIssue = 0;
     }
 }
@@ -634,7 +634,7 @@ void ComputeEngine::dropAllQueuedGrids()
         m_pCtaDistributor->cancelAllResidentCtas();
         m_hasActiveGrid     = false;
         m_activeGrid        = {};
-        m_admissionComplete = false;
+        m_allCtasAdmitted   = false;
         m_stepsWithoutIssue = 0;
     }
 }
@@ -674,7 +674,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
         m_nextCtaX           = 0;
         m_nextCtaY           = 0;
         m_nextCtaZ           = 0;
-        m_admissionComplete  = m_activeGrid.isGridNull;
+        m_allCtasAdmitted    = m_activeGrid.isGridNull;
         m_stepsWithoutIssue  = 0;
         stepResult.channelId = m_activeGrid.channelId;
 
@@ -757,7 +757,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
 
     stepResult.channelId = m_activeGrid.channelId;
 
-    if (!m_admissionComplete)
+    if (!m_allCtasAdmitted)
     {
         // At most one Cooperative Thread Array (CTA) admission per GPU step. Round-robin Streaming Multiprocessor (SM)
         // selection still spreads later Cooperative Thread Arrays (CTAs) across Streaming Multiprocessors (SMs) on
@@ -778,7 +778,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
 
         if (m_nextCtaZ >= m_activeGrid.descriptor.gridDepth)
         {
-            m_admissionComplete = true;
+            m_allCtasAdmitted = true;
         }
 
         (void)admitted;
@@ -821,7 +821,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
         }
     }
 
-    if (m_admissionComplete && (!m_pCtaDistributor->hasResidentCta()))
+    if (m_allCtasAdmitted && (!m_pCtaDistributor->hasResidentCta()))
     {
         m_pCtaDistributor->markLaunchCompleted();
         bool mmuTranslationFault = false;
