@@ -11,6 +11,7 @@
 
 #include "gam_channel.h"
 #include "gam_cmd_processor.h"
+#include "gam_copy_engine_methods.h"
 #include "gam_global_manager.h"
 #include "gam_gpfifo.h"
 #include "gam_gpu.h"
@@ -97,6 +98,41 @@ std::uint32_t makeSemaExecuteRelease()
     data = GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE, data, GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_32BIT);
     data =
         GAM_FIELD_SET(GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP, data, GAM_HOST_SEMA_EXECUTE_RELEASE_TIMESTAMP_DISABLED);
+    return data;
+}
+
+std::uint32_t makeIncrHeaderOnSubchannel(std::uint32_t methodByteAddr, std::uint32_t count, std::uint32_t subchannel)
+{
+    std::uint32_t header = 0;
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_INCREMENTING);
+    return header;
+}
+
+std::uint32_t makeNonIncrHeaderOnSubchannel(std::uint32_t methodByteAddr, std::uint32_t count, std::uint32_t subchannel)
+{
+    std::uint32_t header = 0;
+
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_ADDRESS, header, methodByteAddr >> 2);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_SUBCHANNEL, header, subchannel);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_METHOD_COUNT, header, count);
+    header = GAM_FIELD_SET(GAM_PUSHBUFFER_SECONDARY_OP, header, GAM_PUSHBUFFER_SECONDARY_OP_NON_INCREMENTING);
+    return header;
+}
+
+std::uint32_t makeLaunchDmaSemaphoreReleaseOnly()
+{
+    std::uint32_t data = 0;
+
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE, data, GAM_CE_LAUNCH_DMA_DATA_TRANSFER_TYPE_NONE);
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE, data, GAM_CE_LAUNCH_DMA_SEMAPHORE_TYPE_RELEASE_ONE_WORD);
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SRC_MEMORY_LAYOUT, data, GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH);
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DST_MEMORY_LAYOUT, data, GAM_CE_LAUNCH_DMA_MEMORY_LAYOUT_PITCH);
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_SRC_TYPE, data, GAM_CE_LAUNCH_DMA_TYPE_VIRTUAL);
+    data = GAM_FIELD_SET(GAM_CE_LAUNCH_DMA_DST_TYPE, data, GAM_CE_LAUNCH_DMA_TYPE_VIRTUAL);
     return data;
 }
 
@@ -798,4 +834,99 @@ TEST_F(GamTsgSchedulingTest, ReleaseFromOtherTsgWakesAcquireInSameService)
     EXPECT_FALSE(getChannel(1)->isPending());
     EXPECT_TRUE(getChannel(2)->getSemaphoreAcquireWaitState().active);
     EXPECT_FALSE(getChannel(3)->isPending());
+}
+
+TEST_F(GamTsgSchedulingTest, HostPhysicalWriteWakesAcquireWithoutNewDoorbell)
+{
+    constexpr std::uint64_t kGpfifoA = kGpfifoVirtBase;
+    constexpr std::uint64_t kPbA     = kPushbufferVirtBase;
+    constexpr std::uint64_t kSemaA   = kSemaphoreVirtBase;
+
+    setupChannelResources(0, 3, kGpfifoA, kPbA, kSemaA);
+
+    std::uint32_t words[4] = {};
+    GamTestRunlist::makeTsgEntry(0, 1, words, 0, 8);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, words), GAM_SUCCESS);
+    GamTestRunlist::makeChannelEntry(1, m_insts[0], m_userds[0], words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 2), GAM_SUCCESS);
+
+    const std::vector<std::uint32_t> acquireA = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaA),
+        0U,
+        1U,
+        0U,
+        makeSemaExecuteAcquire(false),
+    };
+    writePushbuffer(0, acquireA);
+    writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(acquireA.size()));
+    setUserdPut(0, 1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->getSemaphoreAcquireWaitState().active);
+
+    const std::uint32_t payload = 1U;
+    ASSERT_EQ(writePhys(m_semaPages[0], &payload, sizeof(payload)), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::waitForNoProgressableFrontendWork(m_gpu, 5000), GAM_SUCCESS);
+
+    EXPECT_FALSE(getChannel(1)->getSemaphoreAcquireWaitState().active);
+    EXPECT_FALSE(getChannel(1)->isPending());
+}
+
+TEST_F(GamTsgSchedulingTest, CopyEngineSemaphoreReleaseWakesHostAcquireInSameService)
+{
+    constexpr std::uint64_t kGpfifoA = kGpfifoVirtBase;
+    constexpr std::uint64_t kPbA     = kPushbufferVirtBase;
+    constexpr std::uint64_t kSemaA   = kSemaphoreVirtBase;
+    constexpr std::uint64_t kGpfifoB = kGpfifoVirtBase + 0x10000ULL;
+    constexpr std::uint64_t kPbB     = kPushbufferVirtBase + 0x10000ULL;
+    constexpr std::uint64_t kSemaB   = kSemaphoreVirtBase + 0x10000ULL;
+
+    setupChannelResources(0, 3, kGpfifoA, kPbA, kSemaA);
+    setupChannelResources(1, 3, kGpfifoB, kPbB, kSemaB);
+    ASSERT_EQ(m_builder.mapPage(m_roots[1], kSemaA, m_semaPages[0]), GAM_SUCCESS);
+
+    std::uint32_t words[8] = {};
+    GamTestRunlist::makeTsgEntry(0, 1, words, 0, 8);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 0, words), GAM_SUCCESS);
+    GamTestRunlist::makeChannelEntry(1, m_insts[0], m_userds[0], words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 1, words), GAM_SUCCESS);
+    GamTestRunlist::makeTsgEntry(1, 1, words, 0, 8);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 2, words), GAM_SUCCESS);
+    GamTestRunlist::makeChannelEntry(2, m_insts[1], m_userds[1], words, 0);
+    ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, m_runlist, 3, words), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::submit(m_gpu, m_runlist, 4), GAM_SUCCESS);
+
+    const std::vector<std::uint32_t> acquireA = {
+        makeIncrHeader(GAM_HOST_METHOD_SEMA_ADDR_LO, 5),
+        static_cast<std::uint32_t>(kSemaA),
+        0U,
+        1U,
+        0U,
+        makeSemaExecuteAcquire(true),
+    };
+    writePushbuffer(0, acquireA);
+    writeGpfifoEntry(0, 0, kPbA, static_cast<std::uint32_t>(acquireA.size()));
+    setUserdPut(0, 1);
+
+    const std::vector<std::uint32_t> ceReleaseA = {
+        makeIncrHeaderOnSubchannel(GAM_CE_METHOD_SET_SEMAPHORE_A, 2, 4),
+        static_cast<std::uint32_t>(kSemaA >> 32),
+        static_cast<std::uint32_t>(kSemaA),
+        makeNonIncrHeaderOnSubchannel(GAM_CE_METHOD_SET_SEMAPHORE_PAYLOAD, 1, 4),
+        1U,
+        makeNonIncrHeaderOnSubchannel(GAM_CE_METHOD_LAUNCH_DMA, 1, 4),
+        makeLaunchDmaSemaphoreReleaseOnly(),
+    };
+    writePushbuffer(1, ceReleaseA);
+    writeGpfifoEntry(1, 0, kPbB, static_cast<std::uint32_t>(ceReleaseA.size()));
+    setUserdPut(1, 1);
+
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 1), GAM_SUCCESS);
+    ASSERT_EQ(GamTestRunlist::ringDoorbell(m_gpu, 2), GAM_SUCCESS);
+
+    EXPECT_FALSE(getChannel(1)->getSemaphoreAcquireWaitState().active);
+    EXPECT_FALSE(getChannel(1)->isPending());
+    EXPECT_FALSE(getChannel(2)->isPending());
 }

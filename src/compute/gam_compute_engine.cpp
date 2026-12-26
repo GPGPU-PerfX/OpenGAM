@@ -721,6 +721,35 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             return stepResult;
         }
 
+        result = detectAndApplyCooperativeLaunch(&m_activeGrid.descriptor);
+        if (result != GAM_SUCCESS)
+        {
+            stepResult.failed = true;
+            stepResult.result = result;
+            m_hasActiveGrid   = false;
+            m_activeGrid      = {};
+            GAM_LOG_ERROR("failed to apply cooperative launch, result=%d", result);
+            return stepResult;
+        }
+
+        if (m_activeGrid.descriptor.cooperativeLaunch)
+        {
+            const std::uint64_t ctaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.gridWidth) *
+                                           static_cast<std::uint64_t>(m_activeGrid.descriptor.gridHeight) *
+                                           static_cast<std::uint64_t>(m_activeGrid.descriptor.gridDepth);
+            if (ctaCount > static_cast<std::uint64_t>(m_pCtaDistributor->smCount()))
+            {
+                result            = GAM_ERROR_INVALID_VALUE;
+                stepResult.failed = true;
+                stepResult.result = result;
+                m_hasActiveGrid   = false;
+                m_activeGrid      = {};
+                GAM_LOG_ERROR("failed to activate cooperative grid, cta count exceeds resident capacity, result=%d",
+                              result);
+                return stepResult;
+            }
+        }
+
         const std::uint32_t gridWidth  = m_activeGrid.descriptor.gridWidth;
         const std::uint32_t gridHeight = m_activeGrid.descriptor.gridHeight;
         const std::uint32_t gridDepth  = m_activeGrid.descriptor.gridDepth;
@@ -759,29 +788,69 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
 
     if (!m_allCtasAdmitted)
     {
-        // At most one Cooperative Thread Array (CTA) admission per GPU step. Round-robin Streaming Multiprocessor (SM)
-        // selection still spreads later Cooperative Thread Arrays (CTAs) across Streaming Multiprocessors (SMs) on
-        // later steps, which keeps cross-SM interleaving without installing an entire wave before the first issue.
-        bool admitted = false;
-        result =
-            m_pCtaDistributor->admitNextCta(m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &admitted);
-        if (result != GAM_SUCCESS)
+        if (m_activeGrid.descriptor.cooperativeLaunch)
         {
-            m_pCtaDistributor->cancelAllResidentCtas();
-            stepResult.failed = true;
-            stepResult.result = result;
-            m_hasActiveGrid   = false;
-            m_activeGrid      = {};
-            GAM_LOG_ERROR("failed to admit cta for active grid, result=%d", result);
-            return stepResult;
-        }
+            // Cooperative launch: place every Cooperative Thread Array (CTA) before the first issue round so a
+            // waiting CTA cannot depend on a CTA that has not been admitted yet.
+            while (m_nextCtaZ < m_activeGrid.descriptor.gridDepth)
+            {
+                bool admitted = false;
+                result        = m_pCtaDistributor->admitNextCta(
+                    m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &admitted);
+                if (result != GAM_SUCCESS)
+                {
+                    m_pCtaDistributor->cancelAllResidentCtas();
+                    stepResult.failed = true;
+                    stepResult.result = result;
+                    m_hasActiveGrid   = false;
+                    m_activeGrid      = {};
+                    GAM_LOG_ERROR("failed to admit cooperative cta for active grid, result=%d", result);
+                    return stepResult;
+                }
 
-        if (m_nextCtaZ >= m_activeGrid.descriptor.gridDepth)
-        {
+                if (!admitted)
+                {
+                    result = GAM_ERROR_INVALID_VALUE;
+                    m_pCtaDistributor->cancelAllResidentCtas();
+                    stepResult.failed = true;
+                    stepResult.result = result;
+                    m_hasActiveGrid   = false;
+                    m_activeGrid      = {};
+                    GAM_LOG_ERROR("failed to admit cooperative cta, no free streaming multiprocessor, result=%d",
+                                  result);
+                    return stepResult;
+                }
+            }
+
             m_allCtasAdmitted = true;
         }
+        else
+        {
+            // At most one Cooperative Thread Array (CTA) admission per GPU step. Round-robin Streaming Multiprocessor
+            // (SM) selection still spreads later Cooperative Thread Arrays (CTAs) across Streaming Multiprocessors
+            // (SMs) on later steps, which keeps cross-SM interleaving without installing an entire wave before the
+            // first issue.
+            bool admitted = false;
+            result        = m_pCtaDistributor->admitNextCta(
+                m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &admitted);
+            if (result != GAM_SUCCESS)
+            {
+                m_pCtaDistributor->cancelAllResidentCtas();
+                stepResult.failed = true;
+                stepResult.result = result;
+                m_hasActiveGrid   = false;
+                m_activeGrid      = {};
+                GAM_LOG_ERROR("failed to admit cta for active grid, result=%d", result);
+                return stepResult;
+            }
 
-        (void)admitted;
+            if (m_nextCtaZ >= m_activeGrid.descriptor.gridDepth)
+            {
+                m_allCtasAdmitted = true;
+            }
+
+            (void)admitted;
+        }
     }
 
     const CtaDistributor::StepResult smStep = m_pCtaDistributor->stepAll(m_pGmmu, m_pPhysicalMemory);
@@ -901,6 +970,116 @@ GAMresult ComputeEngine::translate(memory::Aperture  instBlockAperture,
 }
 
 // =====================================================================================================================
+GAMresult ComputeEngine::readVirtualDword(memory::Aperture instBlockAperture,
+                                          std::uint64_t    instBlockPhysAddr,
+                                          std::uint64_t    virtAddr,
+                                          std::uint32_t*   pData,
+                                          bool*            pMmuTranslationFault)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pData != nullptr);
+
+    if (!gmmu::isVirtualAddressInRange(virtAddr))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read virtual dword, result=%d", result);
+        return result;
+    }
+
+    if (!gmmu::isVirtualAddressInRange(virtAddr + sizeof(*pData) - 1U))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to read virtual dword, result=%d", result);
+        return result;
+    }
+
+    std::uint64_t    physAddr     = 0;
+    memory::Aperture leafAperture = memory::Aperture::DeviceMemory;
+
+    result = translate(instBlockAperture,
+                       instBlockPhysAddr,
+                       virtAddr,
+                       gmmu::AccessType::Read,
+                       &physAddr,
+                       &leafAperture,
+                       pMmuTranslationFault);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to translate virtual dword address for read, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(leafAperture, physAddr, pData, sizeof(*pData));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read virtual dword, result=%d", result);
+        return result;
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult ComputeEngine::detectAndApplyCooperativeLaunch(CtaLaunchDescriptor* pDescriptor)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pDescriptor != nullptr);
+
+    pDescriptor->cooperativeLaunch    = false;
+    pDescriptor->gridWorkspaceAddress = 0;
+
+    if (!pDescriptor->constantBufferValid[0])
+    {
+        return result;
+    }
+
+    const DecodedConstantBuffer& slot    = pDescriptor->constantBuffers[0];
+    const std::uint64_t          highEnd = static_cast<std::uint64_t>(kGridWorkspacePointerConstantOffsetHigh) + 4ULL;
+    const std::uint64_t          lowEnd  = static_cast<std::uint64_t>(kGridWorkspacePointerConstantOffsetLow) + 4ULL;
+    if ((highEnd > static_cast<std::uint64_t>(slot.size)) || (lowEnd > static_cast<std::uint64_t>(slot.size)))
+    {
+        return result;
+    }
+
+    std::uint32_t high                = 0;
+    std::uint32_t low                 = 0;
+    bool          mmuTranslationFault = false;
+
+    result = readVirtualDword(pDescriptor->instanceBlockAperture,
+                              pDescriptor->instanceBlockPhysAddr,
+                              slot.address + kGridWorkspacePointerConstantOffsetHigh,
+                              &high,
+                              &mmuTranslationFault);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read cooperative workspace pointer high, result=%d", result);
+        return result;
+    }
+
+    result = readVirtualDword(pDescriptor->instanceBlockAperture,
+                              pDescriptor->instanceBlockPhysAddr,
+                              slot.address + kGridWorkspacePointerConstantOffsetLow,
+                              &low,
+                              &mmuTranslationFault);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read cooperative workspace pointer low, result=%d", result);
+        return result;
+    }
+
+    const std::uint64_t workspace = (static_cast<std::uint64_t>(high) << 32) | static_cast<std::uint64_t>(low);
+    if (workspace == 0ULL)
+    {
+        return result;
+    }
+
+    pDescriptor->cooperativeLaunch    = true;
+    pDescriptor->gridWorkspaceAddress = workspace;
+    return result;
+}
+
 GAMresult ComputeEngine::writeVirtualDword(memory::Aperture instBlockAperture,
                                            std::uint64_t    instBlockPhysAddr,
                                            std::uint64_t    virtAddr,

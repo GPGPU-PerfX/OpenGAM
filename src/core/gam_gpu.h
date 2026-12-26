@@ -298,8 +298,9 @@ private:
     // Wait on m_computeWorkerCond for up to retryIntervalNs, or until signaled. Caller holds m_mutex.
     void waitComputeWorkerForAcquireRetryLocked(long retryIntervalNs);
 
-    // Advance one GPU step: command-processor once, compute once, then increment the GPU cycle count. Return true when
-    // the step made command-processor progress or had compute work. Caller holds m_mutex.
+    // Advance one GPU step: command-processor once, compute once, recheck Host semaphore acquire waiters against
+    // memory, then increment the GPU cycle count. Return true when the step made command-processor progress or had
+    // compute work. Caller holds m_mutex.
     bool stepLocked();
 
     // True when the command processor, compute queue, or active grid still has work, or a channel is stopped on

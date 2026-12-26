@@ -555,6 +555,34 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             }
         }
 
+        if (decoded.isetpExtended)
+        {
+            const bool extendedInput = (decoded.isetpExtendedPredicateIndex < kPredicateRegisterCount)
+                                           ? pThreadState->predicates[decoded.isetpExtendedPredicateIndex]
+                                           : false;
+            if (decoded.isetpCompareCode == 5U)
+            {
+                // NE.EX: the 64-bit values differ when the high halves differ, or when the low-half result is true.
+                compareResult = compareResult || extendedInput;
+            }
+            else if (decoded.isetpCompareCode == 2U)
+            {
+                // EQ.EX: the 64-bit values are equal only when the high halves are equal and the low-half result is
+                // true.
+                compareResult = compareResult && extendedInput;
+            }
+            else if ((decoded.isetpCompareCode == 1U) || (decoded.isetpCompareCode == 3U) ||
+                     (decoded.isetpCompareCode == 4U) || (decoded.isetpCompareCode == 6U))
+            {
+                // Ordered .EX: when the high halves are equal, the low-half result decides; otherwise the high compare
+                // does.
+                if (left == right)
+                {
+                    compareResult = extendedInput;
+                }
+            }
+        }
+
         bool pbVal = true;
         if (!decoded.isetpSecondPredicateIsPt)
         {
@@ -592,7 +620,15 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
     else if (decoded.opcode == DecodedOpcode::Mov)
     {
-        const std::uint32_t value = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t value = 0U;
+        if (decoded.movSourceIsUniform)
+        {
+            value = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+        else
+        {
+            value = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        }
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
         pThreadState->programCounter += kInstructionWordBytes;
     }
@@ -684,7 +720,18 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             b = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
         }
 
-        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, a + b);
+        std::uint32_t left  = a;
+        std::uint32_t right = b;
+        if (decoded.iadd3NegateFirstSource)
+        {
+            left = static_cast<std::uint32_t>(-static_cast<std::int32_t>(left));
+        }
+        if (decoded.iadd3NegateSecondSource)
+        {
+            right = static_cast<std::uint32_t>(-static_cast<std::int32_t>(right));
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, left + right);
         pThreadState->programCounter += kInstructionWordBytes;
     }
     else if (decoded.opcode == DecodedOpcode::Stg)
@@ -819,18 +866,39 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     {
         const std::uint32_t multiplicand = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
         std::uint32_t       multiplier   = 0;
+        std::uint32_t       addend       = 0;
 
         if (decoded.imadSecondSourceKind == ImadSecondSourceKind::Immediate)
         {
             multiplier = decoded.immediate;
+            addend     = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        }
+        else if (decoded.imadSecondSourceKind == ImadSecondSourceKind::Register)
+        {
+            multiplier = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+            addend     = Sm::readRegister(pThreadState->registers, decoded.thirdSourceRegister);
         }
         else
         {
             multiplier = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+            addend     = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
         }
 
-        const std::uint32_t addend    = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
-        std::uint32_t       resultLow = 0;
+        if (decoded.imadAddendKind == ImadAddendKind::Immediate)
+        {
+            addend = decoded.immediate;
+        }
+        else if (decoded.imadAddendKind == ImadAddendKind::UniformRegister)
+        {
+            addend = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+
+        if (decoded.imadNegateAddend)
+        {
+            addend = static_cast<std::uint32_t>(-static_cast<std::int32_t>(addend));
+        }
+
+        std::uint32_t resultLow = 0;
 
         if (decoded.imadUnsigned)
         {
@@ -910,6 +978,16 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexZ)
         {
             value = ctaZ;
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterLaneId)
+        {
+            value = static_cast<std::uint32_t>(pThreadState - &pWarp->threadStates[0]);
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterLaneThreadMask)
+        {
+            // SR_LTMASK is the mask of lanes whose lane id is less than this lane.
+            const std::uint32_t lane = static_cast<std::uint32_t>(pThreadState - &pWarp->threadStates[0]);
+            value                    = (lane == 0U) ? 0U : ((1U << lane) - 1U);
         }
         else
         {
@@ -1131,6 +1209,237 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         pThreadState->programCounter += kInstructionWordBytes;
     }
+
+    else if (decoded.opcode == DecodedOpcode::BptTrap)
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to execute bpt.trap, result=%d", result);
+        return result;
+    }
+    else if (decoded.opcode == DecodedOpcode::VoteuAny)
+    {
+        // Ballot of currently issuing active lanes that evaluate the instruction predicate as true. The dump votes
+        // with PT, so every active lane at this program counter contributes its lane bit.
+        std::uint32_t       ballot = 0U;
+        const std::uint64_t votePc = pThreadState->programCounter;
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (other.active && (other.programCounter == votePc))
+            {
+                if (evaluateInstructionPredicate(decoded.predicateField, other.predicates))
+                {
+                    ballot |= (1U << lane);
+                }
+            }
+        }
+
+        if (decoded.uniformRegister < kUniformRegisterCount)
+        {
+            pUniformRegisters[decoded.uniformRegister] = ballot;
+        }
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::FloU32)
+    {
+        std::uint32_t source = 0U;
+        if (decoded.uniformRegister < kUniformRegisterCount)
+        {
+            source = pUniformRegisters[decoded.uniformRegister];
+        }
+
+        std::uint32_t bitIndex = 0xffffffffU;
+        if (source != 0U)
+        {
+            // FLO.U32 returns the bit index of the most significant set bit, which is 31 - clz.
+            bitIndex = 31U - static_cast<std::uint32_t>(__builtin_clz(source));
+        }
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, bitIndex);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Upopc)
+    {
+        std::uint32_t source = 0U;
+        if (decoded.uniformRegister < kUniformRegisterCount)
+        {
+            source = pUniformRegisters[decoded.uniformRegister];
+        }
+        const std::uint32_t pop = static_cast<std::uint32_t>(__builtin_popcount(source));
+        if (decoded.destinationRegister < kUniformRegisterCount)
+        {
+            pUniformRegisters[decoded.destinationRegister] = pop;
+        }
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::SelImmediate)
+    {
+        const bool pred = evaluateInstructionPredicate(decoded.firstSourcePredicate, pThreadState->predicates);
+
+        const std::uint32_t chosen =
+            pred ? Sm::readRegister(pThreadState->registers, decoded.sourceRegister) : decoded.immediate;
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, chosen);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if ((decoded.opcode == DecodedOpcode::Membar) || (decoded.opcode == DecodedOpcode::Errbar) ||
+             (decoded.opcode == DecodedOpcode::CgaErrbar) || (decoded.opcode == DecodedOpcode::Yield) ||
+             (decoded.opcode == DecodedOpcode::WarpsyncAll))
+    {
+        // MEMBAR is a sequencing fence in this model. ERRBAR and CGAERRBAR are admitted as sequencing points with no
+        // architectural register or memory side effect; their precise microarchitectural behavior is unresolved.
+        // YIELD and WARPSYNC.ALL advance the program counter; warp issue already keeps one program counter.
+        (void)decoded.membarScope;
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::CctlIvall)
+    {
+        memory::L2Cache* pL2Cache = pPhysicalMemory->getL2Cache();
+        if (pL2Cache != nullptr)
+        {
+            result = pL2Cache->reset();
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to execute cctl.ivall, result=%d", result);
+                return result;
+            }
+        }
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::AtomEAddStrongGpu)
+    {
+        const std::uint32_t addrLo = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t addrHi = Sm::readRegister(
+            pThreadState->registers,
+            (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
+        const std::uint64_t baseAddr = (static_cast<std::uint64_t>(addrHi) << 32) | static_cast<std::uint64_t>(addrLo);
+        const std::uint64_t virtAddr = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(baseAddr) + static_cast<std::int64_t>(decoded.memoryImmediateOffset));
+        const std::uint32_t addend = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+
+        std::uint32_t oldValue = 0U;
+        result                 = m_l1DataCache.read(this,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    descriptor.instanceBlockAperture,
+                                    descriptor.instanceBlockPhysAddr,
+                                    virtAddr,
+                                    &oldValue,
+                                    sizeof(oldValue),
+                                    pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute atom.e.add.strong.gpu read, result=%d", result);
+            return result;
+        }
+
+        const std::uint32_t newValue = oldValue + addend;
+        result                       = m_l1DataCache.write(this,
+                                     pGmmu,
+                                     pPhysicalMemory,
+                                     descriptor.instanceBlockAperture,
+                                     descriptor.instanceBlockPhysAddr,
+                                     virtAddr,
+                                     &newValue,
+                                     sizeof(newValue),
+                                     pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute atom.e.add.strong.gpu write, result=%d", result);
+            return result;
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, oldValue);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::LdEStrongGpu)
+    {
+        const std::uint32_t addrLo = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t addrHi = Sm::readRegister(
+            pThreadState->registers,
+            (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
+        const std::uint64_t baseAddr = (static_cast<std::uint64_t>(addrHi) << 32) | static_cast<std::uint64_t>(addrLo);
+        const std::uint64_t virtAddr = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(baseAddr) + static_cast<std::int64_t>(decoded.memoryImmediateOffset));
+
+        std::uint32_t value = 0U;
+        result              = m_l1DataCache.read(this,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    descriptor.instanceBlockAperture,
+                                    descriptor.instanceBlockPhysAddr,
+                                    virtAddr,
+                                    &value,
+                                    sizeof(value),
+                                    pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute ld.e.strong.gpu, result=%d", result);
+            return result;
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Lop3)
+    {
+        const std::uint32_t a = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       b = 0U;
+        if (decoded.lop3SecondSourceIsUniform)
+        {
+            if (decoded.uniformRegister < kUniformRegisterCount)
+            {
+                b = pUniformRegisters[decoded.uniformRegister];
+            }
+        }
+        else
+        {
+            b = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        }
+        const std::uint32_t c = Sm::readRegister(pThreadState->registers, decoded.thirdSourceRegister);
+
+        std::uint32_t resultValue = 0U;
+        for (std::uint32_t bit = 0; bit < 32U; ++bit)
+        {
+            const std::uint32_t idx = (((a >> bit) & 1U) << 2) | (((b >> bit) & 1U) << 1) | ((c >> bit) & 1U);
+            if (((decoded.lutByte >> idx) & 1U) != 0U)
+            {
+                resultValue |= (1U << bit);
+            }
+        }
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, resultValue);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Popc)
+    {
+        const std::uint32_t source = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        Sm::writeRegister(pThreadState->registers,
+                          decoded.destinationRegister,
+                          static_cast<std::uint32_t>(__builtin_popcount(source)));
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::ShflIdx)
+    {
+        const std::uint32_t selfLane = static_cast<std::uint32_t>(pThreadState - &pWarp->threadStates[0]);
+        const std::uint32_t laneImm  = Sm::readRegister(pThreadState->registers, decoded.shflSourceLaneRegister);
+        const std::uint32_t maxLane  = decoded.shflClampImmediate & 0x1fU;
+        std::uint32_t       srcLane  = laneImm & 0x1fU;
+        bool                valid    = true;
+        if (srcLane > maxLane)
+        {
+            srcLane = selfLane;
+            valid   = false;
+        }
+        if (srcLane >= pWarp->threadCount)
+        {
+            srcLane = selfLane;
+            valid   = false;
+        }
+
+        const std::uint32_t value = Sm::readRegister(pWarp->threadStates[srcLane].registers, decoded.sourceRegister);
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
+        (void)valid;
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+
     else
     {
         result = GAM_ERROR_INVALID_VALUE;
