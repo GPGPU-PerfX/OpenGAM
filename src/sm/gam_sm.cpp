@@ -82,8 +82,12 @@ Sm::Sm(int index)
     , m_residentCtaZ(0)
     , m_residentWarps()
     , m_residentBarriers()
-    , m_partitionNextWarpIndex()
+    , m_warpSchedulers()
 {
+    for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+    {
+        m_warpSchedulers[partitionIndex].setPartitionIndex(partitionIndex);
+    }
 }
 
 // =====================================================================================================================
@@ -1496,7 +1500,7 @@ void Sm::cancelResidentCta()
     m_residentBarriers.clear();
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        m_partitionNextWarpIndex[partitionIndex] = 0;
+        m_warpSchedulers[partitionIndex].clearCursor();
     }
 }
 
@@ -1600,7 +1604,7 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     m_residentBarriers    = std::move(barriers);
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        m_partitionNextWarpIndex[partitionIndex] = partitionIndex;
+        m_warpSchedulers[partitionIndex].startCursorAtPartitionIndex();
     }
 
     m_hasResidentCta = true;
@@ -1670,7 +1674,8 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
     std::uint32_t selectedWarps[kSmPartitionCount];
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        selectedWarps[partitionIndex] = selectPartitionWarp(partitionIndex, issuableAtStepStart);
+        selectedWarps[partitionIndex] =
+            m_warpSchedulers[partitionIndex].selectWarp(m_residentWarps, issuableAtStepStart);
     }
 
     std::uint32_t issuedCount = 0;
@@ -1707,13 +1712,7 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
         ++issuedCount;
         ++m_lastLaunchResult.issuedWarpInstructionCount;
 
-        std::uint32_t nextWarpIndex = issuedWarpIndex + kSmPartitionCount;
-        if (nextWarpIndex >= warpCount)
-        {
-            nextWarpIndex = partitionIndex;
-        }
-
-        m_partitionNextWarpIndex[partitionIndex] = nextWarpIndex;
+        m_warpSchedulers[partitionIndex].advanceCursorAfterIssue(issuedWarpIndex, warpCount);
     }
 
     if (issueFailed)
@@ -1754,18 +1753,43 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
 }
 
 // =====================================================================================================================
-std::uint32_t Sm::selectPartitionWarp(std::uint32_t                    partitionIndex,
-                                      const std::vector<std::uint8_t>& issuableAtStepStart) const
+Sm::WarpScheduler::WarpScheduler()
+    : m_partitionIndex(0)
+    , m_nextWarpIndex(0)
 {
-    const std::uint32_t warpCount = static_cast<std::uint32_t>(m_residentWarps.size());
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::setPartitionIndex(std::uint32_t partitionIndex)
+{
+    m_partitionIndex = partitionIndex;
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::startCursorAtPartitionIndex()
+{
+    m_nextWarpIndex = m_partitionIndex;
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::clearCursor()
+{
+    m_nextWarpIndex = 0;
+}
+
+// =====================================================================================================================
+std::uint32_t Sm::WarpScheduler::selectWarp(const std::vector<WarpExecutionState>& residentWarps,
+                                            const std::vector<std::uint8_t>&       issuableAtStepStart) const
+{
+    const std::uint32_t warpCount = static_cast<std::uint32_t>(residentWarps.size());
     std::uint32_t       selected  = warpCount;
 
-    if (partitionIndex < warpCount)
+    if (m_partitionIndex < warpCount)
     {
-        std::uint32_t candidate = m_partitionNextWarpIndex[partitionIndex];
-        if ((candidate >= warpCount) || (m_residentWarps[candidate].partitionIndex != partitionIndex))
+        std::uint32_t candidate = m_nextWarpIndex;
+        if ((candidate >= warpCount) || (residentWarps[candidate].partitionIndex != m_partitionIndex))
         {
-            candidate = partitionIndex;
+            candidate = m_partitionIndex;
         }
 
         const std::uint32_t firstCandidate = candidate;
@@ -1780,12 +1804,24 @@ std::uint32_t Sm::selectPartitionWarp(std::uint32_t                    partition
             candidate += kSmPartitionCount;
             if (candidate >= warpCount)
             {
-                candidate = partitionIndex;
+                candidate = m_partitionIndex;
             }
         } while (candidate != firstCandidate);
     }
 
     return selected;
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::advanceCursorAfterIssue(std::uint32_t issuedWarpIndex, std::uint32_t warpCount)
+{
+    std::uint32_t nextWarpIndex = issuedWarpIndex + kSmPartitionCount;
+    if (nextWarpIndex >= warpCount)
+    {
+        nextWarpIndex = m_partitionIndex;
+    }
+
+    m_nextWarpIndex = nextWarpIndex;
 }
 
 } // namespace sm

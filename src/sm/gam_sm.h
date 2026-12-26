@@ -320,6 +320,49 @@ private:
                         bool*                   pMmuTranslationFault) const;
     };
 
+    // Warp scheduler of one partition of this Streaming Multiprocessor (SM). Each partition has its own warp
+    // scheduler, which selects at most one warp of that partition per SM step by round-robin. The scheduler keeps
+    // its partition index and its round-robin cursor, and reads the resident warps passed by the SM instead of
+    // keeping its own warp pool.
+    class WarpScheduler
+    {
+    public:
+        // Construct a warp scheduler whose partition index and round-robin cursor are both 0. The Streaming
+        // Multiprocessor (SM) assigns the partition index when it is constructed.
+        WarpScheduler();
+
+        // Set the partition of the Streaming Multiprocessor (SM) that this warp scheduler serves.
+        void setPartitionIndex(std::uint32_t partitionIndex);
+
+        // Start the round-robin cursor at this scheduler's partition index, so the first selection of a newly
+        // installed Cooperative Thread Array (CTA) starts at the first warp of the partition.
+        void startCursorAtPartitionIndex();
+
+        // Clear the round-robin cursor to 0 when the resident Cooperative Thread Array (CTA) is removed.
+        void clearCursor();
+
+        // Select the warp that this scheduler issues in this Streaming Multiprocessor (SM) step. Starting from the
+        // round-robin cursor, walk the warps of this scheduler's partition in increasing warp index and wrap around,
+        // and return the first warp whose issuableAtStepStart entry is nonzero. Return the resident warp count when
+        // the partition has no warp or no warp of the partition could issue at the start of the step. When the cursor
+        // is outside the resident warps or does not belong to this scheduler's partition, start at the partition
+        // index.
+        std::uint32_t selectWarp(const std::vector<WarpExecutionState>& residentWarps,
+                                 const std::vector<std::uint8_t>&       issuableAtStepStart) const;
+
+        // Move the round-robin cursor to the warp of this scheduler's partition after issuedWarpIndex. The next
+        // cursor is issuedWarpIndex plus the partition count, or the partition index when that warp index is not
+        // below warpCount.
+        void advanceCursorAfterIssue(std::uint32_t issuedWarpIndex, std::uint32_t warpCount);
+
+    private:
+        // Partition of the Streaming Multiprocessor (SM) that this warp scheduler serves.
+        std::uint32_t m_partitionIndex;
+
+        // Warp index at which this warp scheduler starts looking for a warp to issue.
+        std::uint32_t m_nextWarpIndex;
+    };
+
     // Return true when the warp has at least one thread that has not executed EXIT.
     static bool isWarpReady(const WarpExecutionState& warp);
 
@@ -378,13 +421,6 @@ private:
     // Arrive at barrierIndex for the issuing warp. On the releasing arrival, clear waitingAtBarrier for every waiter.
     GAMresult arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* pWarp, std::uint32_t barrierIndex);
 
-    // Select the warp that the scheduler of partitionIndex issues in this Streaming Multiprocessor (SM) step. Starting
-    // from the partition cursor, walk the warps of that partition in increasing warp index and wrap around, and return
-    // the first warp whose issuableAtStepStart entry is nonzero. Return the resident warp count when no warp of the
-    // partition could issue at the start of the step.
-    std::uint32_t selectPartitionWarp(std::uint32_t                    partitionIndex,
-                                      const std::vector<std::uint8_t>& issuableAtStepStart) const;
-
     // Number of partitions of one Streaming Multiprocessor (SM). Each partition has its own warp scheduler, and each
     // scheduler issues at most one warp instruction per Streaming Multiprocessor (SM) step.
     static constexpr std::uint32_t kSmPartitionCount = 4U;
@@ -424,9 +460,9 @@ private:
     // Barrier slots of the resident Cooperative Thread Array (CTA).
     std::vector<CtaBarrierState> m_residentBarriers;
 
-    // Round-robin warp cursor of each partition scheduler. Entry p is the warp index at which the scheduler of
-    // partition p starts looking for a warp to issue.
-    std::uint32_t m_partitionNextWarpIndex[kSmPartitionCount];
+    // Warp scheduler of each partition of this Streaming Multiprocessor (SM). Entry p is the warp scheduler of
+    // partition p.
+    WarpScheduler m_warpSchedulers[kSmPartitionCount];
 };
 
 } // namespace sm
