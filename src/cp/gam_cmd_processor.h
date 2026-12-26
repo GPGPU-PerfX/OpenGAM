@@ -162,9 +162,9 @@ public:
     // Re-read every channel that holds a Host semaphore acquire wait snapshot and clear the wait when the payload
     // compare against current memory is satisfied. Push-buffer state stays on the acquire word so the next logical
     // step re-executes the method and advances. Fetch-unit stopped-on-acquire flags for woken channels are cleared
-    // so the frontend can select them without waiting for the timed acquire-retry path. Return true when at least
-    // one wait was cleared.
-    bool wakeSatisfiedSemaphoreAcquireWaiters();
+    // so the frontend can select them without waiting for the timed acquire-retry path. When at least one wait is
+    // cleared, signal the compute worker so a parked acquire-retry wait can resume.
+    void wakeSatisfiedSemaphoreAcquireWaiters();
 
     // Preempt the target named by type and id. type is GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST or
     // GAM_REG_RUNLIST_PREEMPT_TYPE_TSG. For a TSG preemption of an on-runlist ID, set *pPreemptedTsgValid and

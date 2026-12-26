@@ -303,10 +303,6 @@ private:
     // compute work. Caller holds m_mutex.
     bool stepLocked();
 
-    // Recheck Host semaphore acquire waiters against current memory and, when any wait is cleared, signal the compute
-    // worker so a parked acquire-retry wait can resume. Caller holds m_mutex.
-    void recheckSatisfiedSemaphoreAcquireWaitersLocked();
-
     // True when the command processor, compute queue, or active grid still has work, or a channel is stopped on
     // acquire. Caller holds m_mutex.
     bool computeWorkerHasRunnableWorkLocked() const;

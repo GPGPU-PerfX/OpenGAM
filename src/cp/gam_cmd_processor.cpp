@@ -2327,7 +2327,7 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
 }
 
 // =====================================================================================================================
-bool CmdProcessor::wakeSatisfiedSemaphoreAcquireWaiters()
+void CmdProcessor::wakeSatisfiedSemaphoreAcquireWaiters()
 {
     bool wokeAny = false;
 
@@ -2374,7 +2374,10 @@ bool CmdProcessor::wakeSatisfiedSemaphoreAcquireWaiters()
         wokeAny = true;
     }
 
-    return wokeAny;
+    if (wokeAny)
+    {
+        pthread_cond_signal(m_pWorkerCond);
+    }
 }
 
 // =====================================================================================================================
