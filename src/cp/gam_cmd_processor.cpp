@@ -2232,7 +2232,6 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
                 return result;
             }
 
-            wakeSatisfiedSemaphoreAcquireWaiters();
             return result;
         }
         else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
@@ -2252,7 +2251,6 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
                 return result;
             }
 
-            wakeSatisfiedSemaphoreAcquireWaiters();
             return result;
         }
         else
@@ -2329,8 +2327,10 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
 }
 
 // =====================================================================================================================
-void CmdProcessor::wakeSatisfiedSemaphoreAcquireWaiters()
+bool CmdProcessor::wakeSatisfiedSemaphoreAcquireWaiters()
 {
+    bool wokeAny = false;
+
     for (std::uint32_t channelId = 0; channelId < kMaxChannelCount; ++channelId)
     {
         const SemaphoreAcquireWaitState& wait = m_channels[channelId].getSemaphoreAcquireWaitState();
@@ -2370,7 +2370,11 @@ void CmdProcessor::wakeSatisfiedSemaphoreAcquireWaiters()
                 fetchUnit.stoppedOnAcquire = false;
             }
         }
+
+        wokeAny = true;
     }
+
+    return wokeAny;
 }
 
 // =====================================================================================================================

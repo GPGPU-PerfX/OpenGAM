@@ -159,6 +159,13 @@ public:
     // Return true when any channel holds an active Host semaphore acquire wait snapshot.
     bool hasChannelStoppedOnAcquire() const;
 
+    // Re-read every channel that holds a Host semaphore acquire wait snapshot and clear the wait when the payload
+    // compare against current memory is satisfied. Push-buffer state stays on the acquire word so the next logical
+    // step re-executes the method and advances. Fetch-unit stopped-on-acquire flags for woken channels are cleared
+    // so the frontend can select them without waiting for the timed acquire-retry path. Return true when at least
+    // one wait was cleared.
+    bool wakeSatisfiedSemaphoreAcquireWaiters();
+
     // Preempt the target named by type and id. type is GAM_REG_RUNLIST_PREEMPT_TYPE_RUNLIST or
     // GAM_REG_RUNLIST_PREEMPT_TYPE_TSG. For a TSG preemption of an on-runlist ID, set *pPreemptedTsgValid and
     // *pPreemptedTsgId. Host channel state is already at the last method boundary; this call clears matching fetch-unit
@@ -399,12 +406,6 @@ private:
                                    std::uint32_t payloadSize,
                                    std::uint64_t memoryValue,
                                    std::uint64_t payload) const;
-
-    // After a Host semaphore release writes memory, re-check every channel that holds an acquire wait snapshot
-    // and clear the wait when the payload compare is now satisfied. Push-buffer state stays on the acquire word so
-    // the next logical step re-executes the method and advances. Fetch-unit stopped-on-acquire flags for woken
-    // channels are cleared so the frontend can select them without waiting for the timed acquire-retry path.
-    void wakeSatisfiedSemaphoreAcquireWaiters();
 
     // Decode the MEM_OP_D data word and dispatch a supported memory operation for *pState.
     GAMresult executeMemoryOperation(ChannelHostState* pState, std::uint32_t data);

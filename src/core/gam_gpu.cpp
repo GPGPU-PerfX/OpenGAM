@@ -810,6 +810,7 @@ GAMresult Gpu::writePhysicalMemoryLocked(std::uint64_t physAddr, const void* pSr
         return result;
     }
 
+    recheckSatisfiedSemaphoreAcquireWaitersLocked();
     return result;
 }
 
@@ -980,6 +981,7 @@ GAMresult Gpu::writeBarLocked(GAMbar bar, std::uint64_t offset, const void* pSrc
         return result;
     }
 
+    recheckSatisfiedSemaphoreAcquireWaitersLocked();
     return result;
 }
 
@@ -1075,8 +1077,21 @@ bool Gpu::stepLocked()
         progressed = true;
     }
 
+    // Recheck after both command-processor and compute phases so releases written in this step, including compute
+    // completion semaphores, are visible before the worker decides whether to park for the acquire-retry wait.
+    recheckSatisfiedSemaphoreAcquireWaitersLocked();
+
     ++m_cycleCount;
     return progressed;
+}
+
+// =====================================================================================================================
+void Gpu::recheckSatisfiedSemaphoreAcquireWaitersLocked()
+{
+    if (m_pCmdProcessor->wakeSatisfiedSemaphoreAcquireWaiters())
+    {
+        pthread_cond_signal(&m_computeWorkerCond);
+    }
 }
 
 // =====================================================================================================================
