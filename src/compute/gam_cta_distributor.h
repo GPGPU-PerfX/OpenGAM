@@ -81,9 +81,9 @@ public:
     // Validate Cooperative Thread Array (CTA) thread and register limits for descriptor.
     GAMresult checkCtaResourceLimits(const CtaLaunchDescriptor& descriptor) const;
 
-    // Install at most one pending Cooperative Thread Array (CTA) onto the next free Streaming Multiprocessor (SM) in
-    // round-robin order. On success set *pAdmitted true when a Cooperative Thread Array (CTA) was installed.
-    // Coordinates are advanced through *pNextCtaX / *pNextCtaY / *pNextCtaZ.
+    // Install at most one pending Cooperative Thread Array (CTA) onto the next Streaming Multiprocessor (SM) in
+    // round-robin order that has room for it. On success set *pAdmitted true when a Cooperative Thread Array (CTA) was
+    // installed. Coordinates are advanced through *pNextCtaX / *pNextCtaY / *pNextCtaZ.
     GAMresult admitNextCta(const CtaLaunchDescriptor& descriptor,
                            std::uint32_t*             pNextCtaX,
                            std::uint32_t*             pNextCtaY,
@@ -111,6 +111,10 @@ public:
         // Failure status when failed is true.
         GAMresult result;
     };
+
+    // Return how many Cooperative Thread Arrays (CTAs) of descriptor can be resident at the same time across every
+    // Streaming Multiprocessor (SM).
+    std::uint64_t cooperativeResidentCapacity(const CtaLaunchDescriptor& descriptor) const;
 
     // Advance every Streaming Multiprocessor (SM) by one SM step.
     StepResult stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);

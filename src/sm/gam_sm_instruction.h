@@ -436,6 +436,8 @@ inline constexpr std::uint16_t kOpcodeBarSync = 0x7b1dU;
 // 63 is the uniform zero register.
 // lo[63:24] = 0 in every S2UR dump.
 // hi[7:0] = 0. hi[15:8] = special register index.
+// Admitted special registers: the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA) id, the
+// shared-window high half, and the Cooperative Thread Array (CTA) index X component.
 // hi[31:16] = 0 in every S2UR dump. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
 inline constexpr std::uint16_t kOpcodeS2ur = 0x79c3U;
@@ -1775,7 +1777,8 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     {
         const std::uint32_t specialRegisterIndex = static_cast<std::uint32_t>((hi >> 8) & 0xffU);
         if ((specialRegisterIndex == kSpecialRegisterCgaCtaId) ||
-            (specialRegisterIndex == kSpecialRegisterSharedWindowHigh))
+            (specialRegisterIndex == kSpecialRegisterSharedWindowHigh) ||
+            (specialRegisterIndex == kSpecialRegisterCtaIndexX))
         {
             decoded.opcode               = DecodedOpcode::S2ur;
             decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);

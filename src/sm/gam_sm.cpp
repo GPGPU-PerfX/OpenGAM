@@ -75,13 +75,8 @@ Sm::Sm(int index)
     : m_index(index)
     , m_lastLaunchResult()
     , m_sharedMemoryCarveoutKb(228U)
-    , m_hasResidentCta(false)
-    , m_pResidentDescriptor(nullptr)
-    , m_residentCtaX(0)
-    , m_residentCtaY(0)
-    , m_residentCtaZ(0)
-    , m_residentWarps()
-    , m_residentBarriers()
+    , m_residentCtas()
+    , m_nextResidentSerial(1U)
     , m_warpSchedulers()
 {
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
@@ -1014,6 +1009,10 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             // Shared-window high is unused for the admitted 32-bit shared addressing forms.
             value = 0U;
         }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexX)
+        {
+            value = ctaX;
+        }
         else
         {
             result = GAM_ERROR_INVALID_VALUE;
@@ -1544,7 +1543,7 @@ GAMresult Sm::readShared(const CtaExecutionContext& context,
         return result;
     }
 
-    std::memcpy(pData, context.pSharedMemory + offset, accessBytes);
+    std::memcpy(pData, context.pSharedMemory + context.sharedLeaseBase + offset, accessBytes);
     return result;
 }
 
@@ -1580,7 +1579,7 @@ GAMresult Sm::writeShared(const CtaExecutionContext& context,
         return result;
     }
 
-    std::memcpy(context.pSharedMemory + offset, pData, accessBytes);
+    std::memcpy(context.pSharedMemory + context.sharedLeaseBase + offset, pData, accessBytes);
     return result;
 }
 
@@ -1793,24 +1792,222 @@ void Sm::markLastLaunchCompleted()
 // =====================================================================================================================
 bool Sm::hasResidentCta() const
 {
-    return m_hasResidentCta;
+    return !m_residentCtas.empty();
 }
 
 // =====================================================================================================================
 void Sm::cancelResidentCta()
 {
-    m_hasResidentCta = false;
-    delete m_pResidentDescriptor;
-    m_pResidentDescriptor = nullptr;
-    m_residentCtaX        = 0;
-    m_residentCtaY        = 0;
-    m_residentCtaZ        = 0;
-    m_residentWarps.clear();
-    m_residentBarriers.clear();
+    for (std::size_t residentIndex = 0; residentIndex < m_residentCtas.size(); ++residentIndex)
+    {
+        delete m_residentCtas[residentIndex].pDescriptor;
+        m_residentCtas[residentIndex].pDescriptor = nullptr;
+    }
+
+    m_residentCtas.clear();
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
         m_warpSchedulers[partitionIndex].clearCursor();
     }
+}
+
+// =====================================================================================================================
+void Sm::releaseResidentCta(std::uint32_t residentIndex)
+{
+    GAM_ASSERT(residentIndex < m_residentCtas.size());
+
+    delete m_residentCtas[residentIndex].pDescriptor;
+    m_residentCtas[residentIndex].pDescriptor = nullptr;
+    m_residentCtas.erase(m_residentCtas.begin() + residentIndex);
+    ++m_lastLaunchResult.completedCtaCount;
+
+    if (m_residentCtas.empty())
+    {
+        for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+        {
+            m_warpSchedulers[partitionIndex].clearCursor();
+        }
+    }
+}
+
+// =====================================================================================================================
+bool Sm::isResidentCtaFinished(const ResidentCta& residentCta)
+{
+    for (std::size_t warpIndex = 0; warpIndex < residentCta.warps.size(); ++warpIndex)
+    {
+        if (Sm::isWarpReady(residentCta.warps[warpIndex]))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// =====================================================================================================================
+bool Sm::findFreeSharedLeaseBase(std::uint32_t leaseBytes, std::uint32_t capacityBytes, std::uint32_t* pBase) const
+{
+    GAM_ASSERT(pBase != nullptr);
+
+    if (leaseBytes == 0U)
+    {
+        *pBase = 0U;
+        return true;
+    }
+
+    // First fit: scan candidate bases in increasing order. A candidate is the start of the storage or the end of a
+    // resident lease, and it fits when the range does not overlap a resident lease and ends within the storage.
+    for (std::uint32_t candidate = 0U; candidate <= capacityBytes;)
+    {
+        const std::uint64_t candidateEnd = static_cast<std::uint64_t>(candidate) + leaseBytes;
+        if (candidateEnd > static_cast<std::uint64_t>(capacityBytes))
+        {
+            return false;
+        }
+
+        bool          overlaps      = false;
+        std::uint32_t nextCandidate = capacityBytes + 1U;
+        for (std::size_t residentIndex = 0; residentIndex < m_residentCtas.size(); ++residentIndex)
+        {
+            const ResidentCta& resident = m_residentCtas[residentIndex];
+            if (resident.sharedLeaseBytes == 0U)
+            {
+                continue;
+            }
+
+            const std::uint64_t leaseBegin = resident.sharedLeaseBase;
+            const std::uint64_t leaseEnd   = leaseBegin + resident.sharedLeaseBytes;
+            if ((static_cast<std::uint64_t>(candidate) < leaseEnd) && (leaseBegin < candidateEnd))
+            {
+                overlaps = true;
+            }
+
+            if ((leaseEnd > candidate) && (leaseEnd < nextCandidate))
+            {
+                nextCandidate = static_cast<std::uint32_t>(leaseEnd);
+            }
+        }
+
+        if (!overlaps)
+        {
+            *pBase = candidate;
+            return true;
+        }
+
+        if (nextCandidate <= candidate)
+        {
+            return false;
+        }
+
+        candidate = nextCandidate;
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+bool Sm::canAdmitCta(const compute::CtaLaunchDescriptor& descriptor) const
+{
+    if (m_residentCtas.size() >= kMaxResidentCtasPerSm)
+    {
+        return false;
+    }
+
+    const std::uint64_t threadCount = static_cast<std::uint64_t>(descriptor.ctaThreadDimension0) *
+                                      static_cast<std::uint64_t>(descriptor.ctaThreadDimension1) *
+                                      static_cast<std::uint64_t>(descriptor.ctaThreadDimension2);
+    const std::uint64_t warpCount = (threadCount + kWarpThreadCount - 1U) / kWarpThreadCount;
+    const std::uint64_t registerUse =
+        static_cast<std::uint64_t>(descriptor.registerCount) * warpCount * static_cast<std::uint64_t>(kWarpThreadCount);
+
+    std::uint64_t residentWarpCount   = 0;
+    std::uint64_t residentRegisterUse = 0;
+    for (std::size_t residentIndex = 0; residentIndex < m_residentCtas.size(); ++residentIndex)
+    {
+        const ResidentCta&                  resident           = m_residentCtas[residentIndex];
+        const compute::CtaLaunchDescriptor& residentDescriptor = *resident.pDescriptor;
+        const std::uint64_t residentThreadCount = static_cast<std::uint64_t>(residentDescriptor.ctaThreadDimension0) *
+                                                  static_cast<std::uint64_t>(residentDescriptor.ctaThreadDimension1) *
+                                                  static_cast<std::uint64_t>(residentDescriptor.ctaThreadDimension2);
+        const std::uint64_t residentWarps = (residentThreadCount + kWarpThreadCount - 1U) / kWarpThreadCount;
+
+        residentWarpCount += residentWarps;
+        residentRegisterUse += static_cast<std::uint64_t>(residentDescriptor.registerCount) * residentWarps *
+                               static_cast<std::uint64_t>(kWarpThreadCount);
+    }
+
+    if ((residentWarpCount + warpCount) > kMaxResidentWarpsPerSm)
+    {
+        return false;
+    }
+
+    if ((residentRegisterUse + registerUse) > kSmRegisterFileSize)
+    {
+        return false;
+    }
+
+    std::uint32_t capacityBytes = static_cast<std::uint32_t>(m_sharedMemoryStorage.size());
+    if (m_residentCtas.empty())
+    {
+        capacityBytes = descriptor.effectiveSharedMemoryCarveoutKb * 1024U;
+    }
+
+    std::uint32_t leaseBase = 0U;
+    if (!findFreeSharedLeaseBase(descriptor.sharedMemorySize, capacityBytes, &leaseBase))
+    {
+        return false;
+    }
+
+    return true;
+}
+
+// =====================================================================================================================
+std::uint32_t Sm::residentCtaCapacity(const compute::CtaLaunchDescriptor& descriptor) const
+{
+    const std::uint64_t threadCount = static_cast<std::uint64_t>(descriptor.ctaThreadDimension0) *
+                                      static_cast<std::uint64_t>(descriptor.ctaThreadDimension1) *
+                                      static_cast<std::uint64_t>(descriptor.ctaThreadDimension2);
+    const std::uint64_t warpCount = (threadCount + kWarpThreadCount - 1U) / kWarpThreadCount;
+    const std::uint64_t registerUse =
+        static_cast<std::uint64_t>(descriptor.registerCount) * warpCount * static_cast<std::uint64_t>(kWarpThreadCount);
+    const std::uint64_t carveoutBytes =
+        static_cast<std::uint64_t>(descriptor.effectiveSharedMemoryCarveoutKb) * 1024ULL;
+
+    if ((threadCount == 0U) || (warpCount > kMaxResidentWarpsPerSm) || (registerUse > kSmRegisterFileSize) ||
+        (static_cast<std::uint64_t>(descriptor.sharedMemorySize) > carveoutBytes))
+    {
+        return 0U;
+    }
+
+    std::uint64_t capacity = kMaxResidentCtasPerSm;
+    if (warpCount > 0U)
+    {
+        const std::uint64_t byWarpSlots = kMaxResidentWarpsPerSm / warpCount;
+        if (byWarpSlots < capacity)
+        {
+            capacity = byWarpSlots;
+        }
+    }
+
+    if (registerUse > 0U)
+    {
+        const std::uint64_t byRegisters = kSmRegisterFileSize / registerUse;
+        if (byRegisters < capacity)
+        {
+            capacity = byRegisters;
+        }
+    }
+
+    if (descriptor.sharedMemorySize > 0U)
+    {
+        const std::uint64_t bySharedMemory = carveoutBytes / descriptor.sharedMemorySize;
+        if (bySharedMemory < capacity)
+        {
+            capacity = bySharedMemory;
+        }
+    }
+
+    return static_cast<std::uint32_t>(capacity);
 }
 
 // =====================================================================================================================
@@ -1820,13 +2017,6 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaZ)
 {
     GAMresult result = GAM_SUCCESS;
-
-    if (m_hasResidentCta)
-    {
-        result = GAM_ERROR_ILLEGAL_STATE;
-        GAM_LOG_ERROR("failed to install sm cta, result=%d", result);
-        return result;
-    }
 
     if (!m_lastLaunchResult.launched)
     {
@@ -1846,15 +2036,30 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     const std::uint64_t threadCount =
         static_cast<std::uint64_t>(dim0) * static_cast<std::uint64_t>(dim1) * static_cast<std::uint64_t>(dim2);
 
-    const std::uint32_t carveoutKb    = descriptor.effectiveSharedMemoryCarveoutKb;
-    const std::uint64_t carveoutBytes = static_cast<std::uint64_t>(carveoutKb) * 1024ULL;
-    m_sharedMemoryCarveoutKb          = carveoutKb;
-    m_sharedMemoryStorage.assign(static_cast<std::size_t>(carveoutBytes), 0U);
+    // The shared-memory storage is sized when the first Cooperative Thread Array (CTA) is installed on an empty
+    // Streaming Multiprocessor (SM). Later Cooperative Thread Arrays (CTAs) of the same grid share that storage.
+    if (m_residentCtas.empty())
+    {
+        const std::uint32_t carveoutKb    = descriptor.effectiveSharedMemoryCarveoutKb;
+        const std::uint64_t carveoutBytes = static_cast<std::uint64_t>(carveoutKb) * 1024ULL;
+        m_sharedMemoryCarveoutKb          = carveoutKb;
+        m_sharedMemoryStorage.assign(static_cast<std::size_t>(carveoutBytes), 0U);
+    }
 
     if (descriptor.sharedMemorySize > static_cast<std::uint32_t>(m_sharedMemoryStorage.size()))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to install sm cta, shared lease exceeds carveout, result=%d", result);
+        return result;
+    }
+
+    std::uint32_t sharedLeaseBase = 0U;
+    if ((!canAdmitCta(descriptor)) ||
+        (!findFreeSharedLeaseBase(
+            descriptor.sharedMemorySize, static_cast<std::uint32_t>(m_sharedMemoryStorage.size()), &sharedLeaseBase)))
+    {
+        result = GAM_ERROR_ILLEGAL_STATE;
+        GAM_LOG_ERROR("failed to install sm cta, no resident resources available, result=%d", result);
         return result;
     }
 
@@ -1905,18 +2110,36 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
         return result;
     }
 
-    m_pResidentDescriptor = pDescriptor;
-    m_residentCtaX        = ctaX;
-    m_residentCtaY        = ctaY;
-    m_residentCtaZ        = ctaZ;
-    m_residentWarps       = std::move(warps);
-    m_residentBarriers    = std::move(barriers);
-    for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+    if (descriptor.sharedMemorySize > 0U)
     {
-        m_warpSchedulers[partitionIndex].startCursorAtPartitionIndex();
+        std::memset(m_sharedMemoryStorage.data() + sharedLeaseBase, 0, descriptor.sharedMemorySize);
     }
 
-    m_hasResidentCta = true;
+    const bool smWasEmpty = m_residentCtas.empty();
+
+    ResidentCta residentCta      = {};
+    residentCta.residentSerial   = m_nextResidentSerial;
+    residentCta.pDescriptor      = pDescriptor;
+    residentCta.ctaX             = ctaX;
+    residentCta.ctaY             = ctaY;
+    residentCta.ctaZ             = ctaZ;
+    residentCta.warps            = std::move(warps);
+    residentCta.barriers         = std::move(barriers);
+    residentCta.sharedLeaseBase  = sharedLeaseBase;
+    residentCta.sharedLeaseBytes = descriptor.sharedMemorySize;
+    m_residentCtas.push_back(std::move(residentCta));
+    ++m_nextResidentSerial;
+
+    // A Cooperative Thread Array (CTA) installed on an empty Streaming Multiprocessor (SM) starts every partition
+    // cursor at the first candidate. Installing while other Cooperative Thread Arrays (CTAs) are resident keeps the
+    // cursors, so their round-robin order is not restarted.
+    if (smWasEmpty)
+    {
+        for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+        {
+            m_warpSchedulers[partitionIndex].startCursorAtFirstCandidate();
+        }
+    }
 
     return result;
 }
@@ -1933,58 +2156,51 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
 
     *pResult = GAM_SUCCESS;
 
-    if (!m_hasResidentCta)
+    if (m_residentCtas.empty())
     {
         return StepStatus::NoWork;
     }
 
-    const std::uint32_t warpCount = static_cast<std::uint32_t>(m_residentWarps.size());
-    if (warpCount == 0U)
+    // A Cooperative Thread Array (CTA) with no ready warp, including one with no warp, finishes before issue.
+    for (std::uint32_t residentIndex = static_cast<std::uint32_t>(m_residentCtas.size()); residentIndex > 0U;
+         --residentIndex)
     {
-        ++m_lastLaunchResult.completedCtaCount;
-        cancelResidentCta();
-        return StepStatus::CtaCompleted;
+        if (Sm::isResidentCtaFinished(m_residentCtas[residentIndex - 1U]))
+        {
+            releaseResidentCta(residentIndex - 1U);
+        }
     }
 
-    CtaExecutionContext ctaContext       = {};
-    ctaContext.pSharedMemory             = m_sharedMemoryStorage.empty() ? nullptr : m_sharedMemoryStorage.data();
-    ctaContext.sharedMemoryCapacityBytes = static_cast<std::uint32_t>(m_sharedMemoryStorage.size());
-    ctaContext.sharedLeaseBytes          = m_pResidentDescriptor->sharedMemorySize;
-    ctaContext.pBarriers                 = m_residentBarriers.empty() ? nullptr : m_residentBarriers.data();
-    ctaContext.barrierCount              = m_pResidentDescriptor->barrierCount;
-    ctaContext.warpCount                 = warpCount;
-    ctaContext.pWarps                    = m_residentWarps.data();
+    if (m_residentCtas.empty())
+    {
+        return StepStatus::CtaCompleted;
+    }
 
     // Record which warps can issue at the start of the step. A warp released by a barrier later in this step can issue
     // only in the next step, so the selection of each partition does not depend on the order in which partitions issue.
-    std::vector<std::uint8_t> issuableAtStepStart(warpCount, 0U);
-    bool                      anyReady = false;
-
-    for (std::uint32_t warpIndex = 0; warpIndex < warpCount; ++warpIndex)
+    // Candidates of one partition are ordered by resident serial number and then by warp index.
+    std::vector<PartitionWarpCandidate> candidates[kSmPartitionCount];
+    for (std::uint32_t residentIndex = 0; residentIndex < static_cast<std::uint32_t>(m_residentCtas.size());
+         ++residentIndex)
     {
-        if (Sm::isWarpReady(m_residentWarps[warpIndex]))
+        const ResidentCta& resident = m_residentCtas[residentIndex];
+        for (std::uint32_t warpIndex = 0; warpIndex < static_cast<std::uint32_t>(resident.warps.size()); ++warpIndex)
         {
-            anyReady = true;
-        }
+            const WarpExecutionState& warp = resident.warps[warpIndex];
 
-        if (Sm::isWarpIssuable(m_residentWarps[warpIndex]))
-        {
-            issuableAtStepStart[warpIndex] = 1U;
+            PartitionWarpCandidate candidate = {};
+            candidate.residentSerial         = resident.residentSerial;
+            candidate.residentIndex          = residentIndex;
+            candidate.warpIndex              = warpIndex;
+            candidate.issuableAtStepStart    = Sm::isWarpIssuable(warp);
+            candidates[warp.partitionIndex].push_back(candidate);
         }
     }
 
-    if (!anyReady)
-    {
-        ++m_lastLaunchResult.completedCtaCount;
-        cancelResidentCta();
-        return StepStatus::CtaCompleted;
-    }
-
-    std::uint32_t selectedWarps[kSmPartitionCount];
+    std::uint32_t selectedCandidates[kSmPartitionCount];
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        selectedWarps[partitionIndex] =
-            m_warpSchedulers[partitionIndex].selectWarp(m_residentWarps, issuableAtStepStart);
+        selectedCandidates[partitionIndex] = m_warpSchedulers[partitionIndex].selectWarp(candidates[partitionIndex]);
     }
 
     std::uint32_t issuedCount = 0;
@@ -1992,24 +2208,36 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
 
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        const std::uint32_t issuedWarpIndex = selectedWarps[partitionIndex];
-        if (issuedWarpIndex == warpCount)
+        const std::uint32_t issuedCandidateIndex = selectedCandidates[partitionIndex];
+        if (issuedCandidateIndex == static_cast<std::uint32_t>(candidates[partitionIndex].size()))
         {
             continue;
         }
 
-        WarpExecutionState& warp           = m_residentWarps[issuedWarpIndex];
-        const std::uint64_t programCounter = Sm::selectMinimumProgramCounter(warp);
+        const PartitionWarpCandidate& candidate      = candidates[partitionIndex][issuedCandidateIndex];
+        ResidentCta&                  resident       = m_residentCtas[candidate.residentIndex];
+        WarpExecutionState&           warp           = resident.warps[candidate.warpIndex];
+        const std::uint64_t           programCounter = Sm::selectMinimumProgramCounter(warp);
 
-        *pResult = issueWarpInstruction(*m_pResidentDescriptor,
+        CtaExecutionContext ctaContext       = {};
+        ctaContext.pSharedMemory             = m_sharedMemoryStorage.empty() ? nullptr : m_sharedMemoryStorage.data();
+        ctaContext.sharedLeaseBase           = resident.sharedLeaseBase;
+        ctaContext.sharedMemoryCapacityBytes = static_cast<std::uint32_t>(m_sharedMemoryStorage.size());
+        ctaContext.sharedLeaseBytes          = resident.sharedLeaseBytes;
+        ctaContext.pBarriers                 = resident.barriers.empty() ? nullptr : resident.barriers.data();
+        ctaContext.barrierCount              = resident.pDescriptor->barrierCount;
+        ctaContext.warpCount                 = static_cast<std::uint32_t>(resident.warps.size());
+        ctaContext.pWarps                    = resident.warps.data();
+
+        *pResult = issueWarpInstruction(*resident.pDescriptor,
                                         pGmmu,
                                         pPhysicalMemory,
                                         &warp,
                                         &ctaContext,
                                         programCounter,
-                                        m_residentCtaX,
-                                        m_residentCtaY,
-                                        m_residentCtaZ,
+                                        resident.ctaX,
+                                        resident.ctaY,
+                                        resident.ctaZ,
                                         pMmuTranslationFault);
         if (*pResult != GAM_SUCCESS)
         {
@@ -2021,7 +2249,7 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
         ++issuedCount;
         ++m_lastLaunchResult.issuedWarpInstructionCount;
 
-        m_warpSchedulers[partitionIndex].advanceCursorAfterIssue(issuedWarpIndex, warpCount);
+        m_warpSchedulers[partitionIndex].advanceCursorAfterIssue(candidates[partitionIndex], issuedCandidateIndex);
     }
 
     if (issueFailed)
@@ -2034,21 +2262,19 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
 
     ++m_lastLaunchResult.cycleCount;
 
-    // A warp that just exited may complete the Cooperative Thread Array (CTA) in this same step observation.
-    anyReady = false;
-    for (std::uint32_t warpIndex = 0; warpIndex < warpCount; ++warpIndex)
+    // A warp that just exited may complete its Cooperative Thread Array (CTA) in this same step observation. Remove
+    // finished Cooperative Thread Arrays (CTAs) from the end so the indexes of earlier entries stay valid.
+    for (std::uint32_t residentIndex = static_cast<std::uint32_t>(m_residentCtas.size()); residentIndex > 0U;
+         --residentIndex)
     {
-        if (Sm::isWarpReady(m_residentWarps[warpIndex]))
+        if (Sm::isResidentCtaFinished(m_residentCtas[residentIndex - 1U]))
         {
-            anyReady = true;
-            break;
+            releaseResidentCta(residentIndex - 1U);
         }
     }
 
-    if (!anyReady)
+    if (m_residentCtas.empty())
     {
-        ++m_lastLaunchResult.completedCtaCount;
-        cancelResidentCta();
         return StepStatus::CtaCompleted;
     }
 
@@ -2064,6 +2290,7 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
 // =====================================================================================================================
 Sm::WarpScheduler::WarpScheduler()
     : m_partitionIndex(0)
+    , m_nextResidentSerial(0)
     , m_nextWarpIndex(0)
 {
 }
@@ -2075,62 +2302,68 @@ void Sm::WarpScheduler::setPartitionIndex(std::uint32_t partitionIndex)
 }
 
 // =====================================================================================================================
-void Sm::WarpScheduler::startCursorAtPartitionIndex()
+void Sm::WarpScheduler::startCursorAtFirstCandidate()
 {
-    m_nextWarpIndex = m_partitionIndex;
+    m_nextResidentSerial = 0;
+    m_nextWarpIndex      = 0;
 }
 
 // =====================================================================================================================
 void Sm::WarpScheduler::clearCursor()
 {
-    m_nextWarpIndex = 0;
+    m_nextResidentSerial = 0;
+    m_nextWarpIndex      = 0;
 }
 
 // =====================================================================================================================
-std::uint32_t Sm::WarpScheduler::selectWarp(const std::vector<WarpExecutionState>& residentWarps,
-                                            const std::vector<std::uint8_t>&       issuableAtStepStart) const
+std::uint32_t Sm::WarpScheduler::selectWarp(const std::vector<PartitionWarpCandidate>& candidates) const
 {
-    const std::uint32_t warpCount = static_cast<std::uint32_t>(residentWarps.size());
-    std::uint32_t       selected  = warpCount;
+    const std::uint32_t candidateCount = static_cast<std::uint32_t>(candidates.size());
+    std::uint32_t       selected       = candidateCount;
 
-    if (m_partitionIndex < warpCount)
+    if (candidateCount > 0U)
     {
-        std::uint32_t candidate = m_nextWarpIndex;
-        if ((candidate >= warpCount) || (residentWarps[candidate].partitionIndex != m_partitionIndex))
+        std::uint32_t start = 0;
+        for (std::uint32_t candidateIndex = 0; candidateIndex < candidateCount; ++candidateIndex)
         {
-            candidate = m_partitionIndex;
-        }
-
-        const std::uint32_t firstCandidate = candidate;
-        do
-        {
-            if (issuableAtStepStart[candidate] != 0U)
+            const PartitionWarpCandidate& candidate = candidates[candidateIndex];
+            if ((candidate.residentSerial > m_nextResidentSerial) ||
+                ((candidate.residentSerial == m_nextResidentSerial) && (candidate.warpIndex >= m_nextWarpIndex)))
             {
-                selected = candidate;
+                start = candidateIndex;
                 break;
             }
+        }
 
-            candidate += kSmPartitionCount;
-            if (candidate >= warpCount)
+        for (std::uint32_t offset = 0; offset < candidateCount; ++offset)
+        {
+            const std::uint32_t candidateIndex = (start + offset) % candidateCount;
+            if (candidates[candidateIndex].issuableAtStepStart)
             {
-                candidate = m_partitionIndex;
+                selected = candidateIndex;
+                break;
             }
-        } while (candidate != firstCandidate);
+        }
     }
 
     return selected;
 }
 
 // =====================================================================================================================
-void Sm::WarpScheduler::advanceCursorAfterIssue(std::uint32_t issuedWarpIndex, std::uint32_t warpCount)
+void Sm::WarpScheduler::advanceCursorAfterIssue(const std::vector<PartitionWarpCandidate>& candidates,
+                                                std::uint32_t                              issuedCandidateIndex)
 {
-    std::uint32_t nextWarpIndex = issuedWarpIndex + kSmPartitionCount;
-    if (nextWarpIndex >= warpCount)
+    const std::uint32_t candidateCount = static_cast<std::uint32_t>(candidates.size());
+    GAM_ASSERT(issuedCandidateIndex < candidateCount);
+
+    std::uint32_t nextCandidateIndex = issuedCandidateIndex + 1U;
+    if (nextCandidateIndex >= candidateCount)
     {
-        nextWarpIndex = m_partitionIndex;
+        nextCandidateIndex = 0;
     }
 
-    m_nextWarpIndex = nextWarpIndex;
+    m_nextResidentSerial = candidates[nextCandidateIndex].residentSerial;
+    m_nextWarpIndex      = candidates[nextCandidateIndex].warpIndex;
 }
 
 } // namespace sm

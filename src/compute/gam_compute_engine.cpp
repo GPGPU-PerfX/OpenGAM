@@ -737,7 +737,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             const std::uint64_t ctaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.gridWidth) *
                                            static_cast<std::uint64_t>(m_activeGrid.descriptor.gridHeight) *
                                            static_cast<std::uint64_t>(m_activeGrid.descriptor.gridDepth);
-            if (ctaCount > static_cast<std::uint64_t>(m_pCtaDistributor->smCount()))
+            if (ctaCount > m_pCtaDistributor->cooperativeResidentCapacity(m_activeGrid.descriptor))
             {
                 result            = GAM_ERROR_INVALID_VALUE;
                 stepResult.failed = true;
@@ -816,7 +816,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
                     stepResult.result = result;
                     m_hasActiveGrid   = false;
                     m_activeGrid      = {};
-                    GAM_LOG_ERROR("failed to admit cooperative cta, no free streaming multiprocessor, result=%d",
+                    GAM_LOG_ERROR("failed to admit cooperative cta, no streaming multiprocessor has room, result=%d",
                                   result);
                     return stepResult;
                 }

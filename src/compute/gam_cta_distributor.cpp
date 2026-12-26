@@ -222,7 +222,7 @@ GAMresult CtaDistributor::admitNextCta(const CtaLaunchDescriptor& descriptor,
     for (int offset = 0; offset < m_smCount; ++offset)
     {
         const int smIndex = (m_nextSmIndex + offset) % m_smCount;
-        if (!m_pSms[smIndex]->hasResidentCta())
+        if (m_pSms[smIndex]->canAdmitCta(descriptor))
         {
             freeSmIndex = smIndex;
             break;
@@ -261,6 +261,18 @@ GAMresult CtaDistributor::admitNextCta(const CtaLaunchDescriptor& descriptor,
     }
 
     return result;
+}
+
+// =====================================================================================================================
+std::uint64_t CtaDistributor::cooperativeResidentCapacity(const CtaLaunchDescriptor& descriptor) const
+{
+    std::uint64_t capacity = 0;
+    for (int i = 0; i < m_smCount; ++i)
+    {
+        capacity += m_pSms[i]->residentCtaCapacity(descriptor);
+    }
+
+    return capacity;
 }
 
 // =====================================================================================================================
