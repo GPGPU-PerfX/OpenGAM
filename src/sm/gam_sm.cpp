@@ -82,8 +82,12 @@ Sm::Sm(int index)
     , m_residentCtaZ(0)
     , m_residentWarps()
     , m_residentBarriers()
-    , m_residentNextWarpIndex(0)
+    , m_warpSchedulers()
 {
+    for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+    {
+        m_warpSchedulers[partitionIndex].setPartitionIndex(partitionIndex);
+    }
 }
 
 // =====================================================================================================================
@@ -1494,7 +1498,10 @@ void Sm::cancelResidentCta()
     m_residentCtaZ        = 0;
     m_residentWarps.clear();
     m_residentBarriers.clear();
-    m_residentNextWarpIndex = 0;
+    for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+    {
+        m_warpSchedulers[partitionIndex].clearCursor();
+    }
 }
 
 // =====================================================================================================================
@@ -1552,6 +1559,7 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
         warp.threadCount             = static_cast<std::uint32_t>(
             ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
         warp.waitingAtBarrier = false;
+        warp.partitionIndex   = warpIndex % kSmPartitionCount;
         std::memset(warp.threadStates, 0, sizeof(warp.threadStates));
         std::memset(warp.uniformRegisters, 0, sizeof(warp.uniformRegisters));
 
@@ -1588,14 +1596,18 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
         return result;
     }
 
-    m_pResidentDescriptor   = pDescriptor;
-    m_residentCtaX          = ctaX;
-    m_residentCtaY          = ctaY;
-    m_residentCtaZ          = ctaZ;
-    m_residentWarps         = std::move(warps);
-    m_residentBarriers      = std::move(barriers);
-    m_residentNextWarpIndex = 0;
-    m_hasResidentCta        = true;
+    m_pResidentDescriptor = pDescriptor;
+    m_residentCtaX        = ctaX;
+    m_residentCtaY        = ctaY;
+    m_residentCtaZ        = ctaZ;
+    m_residentWarps       = std::move(warps);
+    m_residentBarriers    = std::move(barriers);
+    for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+    {
+        m_warpSchedulers[partitionIndex].startCursorAtPartitionIndex();
+    }
+
+    m_hasResidentCta = true;
 
     return result;
 }
@@ -1634,20 +1646,21 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
     ctaContext.warpCount                 = warpCount;
     ctaContext.pWarps                    = m_residentWarps.data();
 
-    std::uint32_t issuedWarpIndex = warpCount;
-    bool          anyReady        = false;
+    // Record which warps can issue at the start of the step. A warp released by a barrier later in this step can issue
+    // only in the next step, so the selection of each partition does not depend on the order in which partitions issue.
+    std::vector<std::uint8_t> issuableAtStepStart(warpCount, 0U);
+    bool                      anyReady = false;
 
-    for (std::uint32_t offset = 0; offset < warpCount; ++offset)
+    for (std::uint32_t warpIndex = 0; warpIndex < warpCount; ++warpIndex)
     {
-        const std::uint32_t warpIndex = (m_residentNextWarpIndex + offset) % warpCount;
         if (Sm::isWarpReady(m_residentWarps[warpIndex]))
         {
             anyReady = true;
         }
 
-        if ((issuedWarpIndex == warpCount) && Sm::isWarpIssuable(m_residentWarps[warpIndex]))
+        if (Sm::isWarpIssuable(m_residentWarps[warpIndex]))
         {
-            issuedWarpIndex = warpIndex;
+            issuableAtStepStart[warpIndex] = 1U;
         }
     }
 
@@ -1658,35 +1671,59 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
         return StepStatus::CtaCompleted;
     }
 
-    if (issuedWarpIndex == warpCount)
+    std::uint32_t selectedWarps[kSmPartitionCount];
+    for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        ++m_lastLaunchResult.cycleCount;
-        ++m_lastLaunchResult.idleCycleCount;
-        return StepStatus::Idle;
+        selectedWarps[partitionIndex] =
+            m_warpSchedulers[partitionIndex].selectWarp(m_residentWarps, issuableAtStepStart);
     }
 
-    WarpExecutionState& warp           = m_residentWarps[issuedWarpIndex];
-    const std::uint64_t programCounter = Sm::selectMinimumProgramCounter(warp);
+    std::uint32_t issuedCount = 0;
+    bool          issueFailed = false;
 
-    *pResult = issueWarpInstruction(*m_pResidentDescriptor,
-                                    pGmmu,
-                                    pPhysicalMemory,
-                                    &warp,
-                                    &ctaContext,
-                                    programCounter,
-                                    m_residentCtaX,
-                                    m_residentCtaY,
-                                    m_residentCtaZ,
-                                    pMmuTranslationFault);
-    if (*pResult != GAM_SUCCESS)
+    for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        GAM_LOG_ERROR("failed to step sm cta warp, result=%d", *pResult);
+        const std::uint32_t issuedWarpIndex = selectedWarps[partitionIndex];
+        if (issuedWarpIndex == warpCount)
+        {
+            continue;
+        }
+
+        WarpExecutionState& warp           = m_residentWarps[issuedWarpIndex];
+        const std::uint64_t programCounter = Sm::selectMinimumProgramCounter(warp);
+
+        *pResult = issueWarpInstruction(*m_pResidentDescriptor,
+                                        pGmmu,
+                                        pPhysicalMemory,
+                                        &warp,
+                                        &ctaContext,
+                                        programCounter,
+                                        m_residentCtaX,
+                                        m_residentCtaY,
+                                        m_residentCtaZ,
+                                        pMmuTranslationFault);
+        if (*pResult != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to step sm cta warp, result=%d", *pResult);
+            issueFailed = true;
+            break;
+        }
+
+        ++issuedCount;
+        ++m_lastLaunchResult.issuedWarpInstructionCount;
+
+        m_warpSchedulers[partitionIndex].advanceCursorAfterIssue(issuedWarpIndex, warpCount);
+    }
+
+    if (issueFailed)
+    {
+        // The failed step is still one Streaming Multiprocessor (SM) step with a resident Cooperative Thread Array
+        // (CTA).
+        ++m_lastLaunchResult.cycleCount;
         return StepStatus::Error;
     }
 
-    ++m_lastLaunchResult.issuedWarpInstructionCount;
     ++m_lastLaunchResult.cycleCount;
-    m_residentNextWarpIndex = (issuedWarpIndex + 1U) % warpCount;
 
     // A warp that just exited may complete the Cooperative Thread Array (CTA) in this same step observation.
     anyReady = false;
@@ -1706,7 +1743,85 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
         return StepStatus::CtaCompleted;
     }
 
-    return StepStatus::Issued;
+    if (issuedCount > 0U)
+    {
+        return StepStatus::Issued;
+    }
+
+    ++m_lastLaunchResult.idleCycleCount;
+    return StepStatus::Idle;
+}
+
+// =====================================================================================================================
+Sm::WarpScheduler::WarpScheduler()
+    : m_partitionIndex(0)
+    , m_nextWarpIndex(0)
+{
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::setPartitionIndex(std::uint32_t partitionIndex)
+{
+    m_partitionIndex = partitionIndex;
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::startCursorAtPartitionIndex()
+{
+    m_nextWarpIndex = m_partitionIndex;
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::clearCursor()
+{
+    m_nextWarpIndex = 0;
+}
+
+// =====================================================================================================================
+std::uint32_t Sm::WarpScheduler::selectWarp(const std::vector<WarpExecutionState>& residentWarps,
+                                            const std::vector<std::uint8_t>&       issuableAtStepStart) const
+{
+    const std::uint32_t warpCount = static_cast<std::uint32_t>(residentWarps.size());
+    std::uint32_t       selected  = warpCount;
+
+    if (m_partitionIndex < warpCount)
+    {
+        std::uint32_t candidate = m_nextWarpIndex;
+        if ((candidate >= warpCount) || (residentWarps[candidate].partitionIndex != m_partitionIndex))
+        {
+            candidate = m_partitionIndex;
+        }
+
+        const std::uint32_t firstCandidate = candidate;
+        do
+        {
+            if (issuableAtStepStart[candidate] != 0U)
+            {
+                selected = candidate;
+                break;
+            }
+
+            candidate += kSmPartitionCount;
+            if (candidate >= warpCount)
+            {
+                candidate = m_partitionIndex;
+            }
+        } while (candidate != firstCandidate);
+    }
+
+    return selected;
+}
+
+// =====================================================================================================================
+void Sm::WarpScheduler::advanceCursorAfterIssue(std::uint32_t issuedWarpIndex, std::uint32_t warpCount)
+{
+    std::uint32_t nextWarpIndex = issuedWarpIndex + kSmPartitionCount;
+    if (nextWarpIndex >= warpCount)
+    {
+        nextWarpIndex = m_partitionIndex;
+    }
+
+    m_nextWarpIndex = nextWarpIndex;
 }
 
 } // namespace sm

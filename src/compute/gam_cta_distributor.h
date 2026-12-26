@@ -112,7 +112,7 @@ public:
         GAMresult result;
     };
 
-    // Advance every Streaming Multiprocessor (SM) by at most one warp issue.
+    // Advance every Streaming Multiprocessor (SM) by one SM step.
     StepResult stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
 private:
