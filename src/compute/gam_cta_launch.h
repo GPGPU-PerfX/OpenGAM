@@ -21,6 +21,12 @@ namespace gam
 namespace compute
 {
 
+/** Constant bank 0 offset of the high 32 bits of the grid workspace pointer. */
+inline constexpr std::uint32_t kGridWorkspacePointerConstantOffsetHigh = 0x44U;
+
+/** Constant bank 0 offset of the low 32 bits of the grid workspace pointer. */
+inline constexpr std::uint32_t kGridWorkspacePointerConstantOffsetLow = 0x48U;
+
 /** Explicit launch inputs for one GRID_CTA schedule. */
 struct CtaLaunchDescriptor
 {
@@ -90,6 +96,14 @@ struct CtaLaunchDescriptor
 
     // Instance-block physical address for the scheduling channel.
     std::uint64_t instanceBlockPhysAddr;
+
+    // True when this grid is a cooperative launch: all Cooperative Thread Arrays (CTAs) must be able to run
+    // concurrently, and constant bank 0 holds a grid workspace pointer at offsets 0x44 and 0x48.
+    bool cooperativeLaunch;
+
+    // Grid workspace virtual address for a cooperative launch. The high 32 bits are visible at constant bank 0
+    // offset 0x44 and the low 32 bits at offset 0x48. Zero when cooperativeLaunch is false.
+    std::uint64_t gridWorkspaceAddress;
 };
 
 } // namespace compute
