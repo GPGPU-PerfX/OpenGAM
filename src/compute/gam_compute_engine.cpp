@@ -516,7 +516,7 @@ ComputeEngine::ComputeEngine(gmmu::Gmmu*             pGmmu,
     , m_nextCtaX(0)
     , m_nextCtaY(0)
     , m_nextCtaZ(0)
-    , m_allCtasAdmitted(false)
+    , m_allCtasLaunched(false)
     , m_stepsWithoutIssue(0)
     , m_resetGeneration(0)
 {
@@ -582,7 +582,7 @@ void ComputeEngine::reset()
     m_nextCtaX          = 0;
     m_nextCtaY          = 0;
     m_nextCtaZ          = 0;
-    m_allCtasAdmitted   = false;
+    m_allCtasLaunched   = false;
     m_stepsWithoutIssue = 0;
     ++m_resetGeneration;
     m_pCtaDistributor->reset();
@@ -620,7 +620,7 @@ void ComputeEngine::dropQueuedGridsForChannel(std::uint32_t channelId)
         m_pCtaDistributor->cancelAllResidentCtas();
         m_hasActiveGrid     = false;
         m_activeGrid        = {};
-        m_allCtasAdmitted   = false;
+        m_allCtasLaunched   = false;
         m_stepsWithoutIssue = 0;
     }
 }
@@ -634,7 +634,7 @@ void ComputeEngine::dropAllQueuedGrids()
         m_pCtaDistributor->cancelAllResidentCtas();
         m_hasActiveGrid     = false;
         m_activeGrid        = {};
-        m_allCtasAdmitted   = false;
+        m_allCtasLaunched   = false;
         m_stepsWithoutIssue = 0;
     }
 }
@@ -674,7 +674,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
         m_nextCtaX           = 0;
         m_nextCtaY           = 0;
         m_nextCtaZ           = 0;
-        m_allCtasAdmitted    = m_activeGrid.isGridNull;
+        m_allCtasLaunched    = m_activeGrid.isGridNull;
         m_stepsWithoutIssue  = 0;
         stepResult.channelId = m_activeGrid.channelId;
 
@@ -737,7 +737,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             const std::uint64_t ctaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.gridWidth) *
                                            static_cast<std::uint64_t>(m_activeGrid.descriptor.gridHeight) *
                                            static_cast<std::uint64_t>(m_activeGrid.descriptor.gridDepth);
-            if (ctaCount > static_cast<std::uint64_t>(m_pCtaDistributor->smCount()))
+            if (ctaCount > m_pCtaDistributor->cooperativeResidentCapacity(m_activeGrid.descriptor))
             {
                 result            = GAM_ERROR_INVALID_VALUE;
                 stepResult.failed = true;
@@ -786,17 +786,17 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
 
     stepResult.channelId = m_activeGrid.channelId;
 
-    if (!m_allCtasAdmitted)
+    if (!m_allCtasLaunched)
     {
         if (m_activeGrid.descriptor.cooperativeLaunch)
         {
             // Cooperative launch: place every Cooperative Thread Array (CTA) before the first issue round so a
-            // waiting CTA cannot depend on a CTA that has not been admitted yet.
+            // waiting CTA cannot depend on a CTA that has not been launched onto a Streaming Multiprocessor (SM) yet.
             while (m_nextCtaZ < m_activeGrid.descriptor.gridDepth)
             {
-                bool admitted = false;
-                result        = m_pCtaDistributor->admitNextCta(
-                    m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &admitted);
+                bool launched = false;
+                result        = m_pCtaDistributor->launchNextCta(
+                    m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &launched);
                 if (result != GAM_SUCCESS)
                 {
                     m_pCtaDistributor->cancelAllResidentCtas();
@@ -804,11 +804,11 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
                     stepResult.result = result;
                     m_hasActiveGrid   = false;
                     m_activeGrid      = {};
-                    GAM_LOG_ERROR("failed to admit cooperative cta for active grid, result=%d", result);
+                    GAM_LOG_ERROR("failed to launch cooperative cta for active grid, result=%d", result);
                     return stepResult;
                 }
 
-                if (!admitted)
+                if (!launched)
                 {
                     result = GAM_ERROR_INVALID_VALUE;
                     m_pCtaDistributor->cancelAllResidentCtas();
@@ -816,23 +816,23 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
                     stepResult.result = result;
                     m_hasActiveGrid   = false;
                     m_activeGrid      = {};
-                    GAM_LOG_ERROR("failed to admit cooperative cta, no free streaming multiprocessor, result=%d",
+                    GAM_LOG_ERROR("failed to launch cooperative cta, no streaming multiprocessor has room, result=%d",
                                   result);
                     return stepResult;
                 }
             }
 
-            m_allCtasAdmitted = true;
+            m_allCtasLaunched = true;
         }
         else
         {
-            // At most one Cooperative Thread Array (CTA) admission per GPU step. Round-robin Streaming Multiprocessor
+            // At most one Cooperative Thread Array (CTA) launch per GPU step. Round-robin Streaming Multiprocessor
             // (SM) selection still spreads later Cooperative Thread Arrays (CTAs) across Streaming Multiprocessors
             // (SMs) on later steps, which keeps cross-SM interleaving without installing an entire wave before the
             // first issue.
-            bool admitted = false;
-            result        = m_pCtaDistributor->admitNextCta(
-                m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &admitted);
+            bool launched = false;
+            result        = m_pCtaDistributor->launchNextCta(
+                m_activeGrid.descriptor, &m_nextCtaX, &m_nextCtaY, &m_nextCtaZ, &launched);
             if (result != GAM_SUCCESS)
             {
                 m_pCtaDistributor->cancelAllResidentCtas();
@@ -840,16 +840,16 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
                 stepResult.result = result;
                 m_hasActiveGrid   = false;
                 m_activeGrid      = {};
-                GAM_LOG_ERROR("failed to admit cta for active grid, result=%d", result);
+                GAM_LOG_ERROR("failed to launch cta for active grid, result=%d", result);
                 return stepResult;
             }
 
             if (m_nextCtaZ >= m_activeGrid.descriptor.gridDepth)
             {
-                m_allCtasAdmitted = true;
+                m_allCtasLaunched = true;
             }
 
-            (void)admitted;
+            (void)launched;
         }
     }
 
@@ -890,7 +890,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
         }
     }
 
-    if (m_allCtasAdmitted && (!m_pCtaDistributor->hasResidentCta()))
+    if (m_allCtasLaunched && (!m_pCtaDistributor->hasResidentCta()))
     {
         m_pCtaDistributor->markLaunchCompleted();
         bool mmuTranslationFault = false;
@@ -1154,13 +1154,13 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
     }
 
     std::uint8_t  bytes[GAM_QMD_SIZE_BYTES];
-    std::uint64_t remaining = GAM_QMD_SIZE_BYTES;
-    std::uint64_t cursor    = virtAddr;
-    std::size_t   offset    = 0;
+    std::uint64_t remaining      = GAM_QMD_SIZE_BYTES;
+    std::uint64_t currentAddress = virtAddr;
+    std::size_t   offset         = 0;
 
     while (remaining > 0U)
     {
-        const std::uint64_t pageRemain  = gmmu::kPageSize - (cursor & (gmmu::kPageSize - 1U));
+        const std::uint64_t pageRemain  = gmmu::kPageSize - (currentAddress & (gmmu::kPageSize - 1U));
         std::uint64_t       chunkLength = remaining;
         if (chunkLength > pageRemain)
         {
@@ -1172,7 +1172,7 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
 
         result = translate(instBlockAperture,
                            instBlockPhysAddr,
-                           cursor,
+                           currentAddress,
                            gmmu::AccessType::Read,
                            &physAddr,
                            &leafAperture,
@@ -1191,7 +1191,7 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
         }
 
         remaining -= chunkLength;
-        cursor += chunkLength;
+        currentAddress += chunkLength;
         offset += static_cast<std::size_t>(chunkLength);
     }
 

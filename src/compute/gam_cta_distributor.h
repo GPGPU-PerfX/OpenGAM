@@ -9,7 +9,7 @@
  * GPU.
  *
  * A `gam::compute::CtaDistributor` holds non-owning pointers to every Streaming Multiprocessor (SM) in Graphics
- * Processing Cluster (GPC), Texture Processing Cluster (TPC), SM order and a cross-grid round-robin cursor. It is owned
+ * Processing Cluster (GPC), Texture Processing Cluster (TPC), SM order and a cross-grid next SM index. It is owned
  * by `gam::compute::ComputeEngine`.
  */
 
@@ -57,7 +57,7 @@ public:
     // Not assignable.
     CtaDistributor& operator=(const CtaDistributor&) = delete;
 
-    // Reset the round-robin Streaming Multiprocessor (SM) cursor.
+    // Reset the next Streaming Multiprocessor (SM) index for CTA launch.
     void reset();
 
     // Return the number of Streaming Multiprocessors (SMs) owned by this distributor view.
@@ -81,14 +81,15 @@ public:
     // Validate Cooperative Thread Array (CTA) thread and register limits for descriptor.
     GAMresult checkCtaResourceLimits(const CtaLaunchDescriptor& descriptor) const;
 
-    // Install at most one pending Cooperative Thread Array (CTA) onto the next free Streaming Multiprocessor (SM) in
-    // round-robin order. On success set *pAdmitted true when a Cooperative Thread Array (CTA) was installed.
-    // Coordinates are advanced through *pNextCtaX / *pNextCtaY / *pNextCtaZ.
-    GAMresult admitNextCta(const CtaLaunchDescriptor& descriptor,
-                           std::uint32_t*             pNextCtaX,
-                           std::uint32_t*             pNextCtaY,
-                           std::uint32_t*             pNextCtaZ,
-                           bool*                      pAdmitted);
+    // Install at most one pending Cooperative Thread Array (CTA) onto the next Streaming Multiprocessor (SM) in
+    // round-robin order that has room for it. On success set *pLaunched true when a Cooperative Thread Array (CTA) was
+    // launched onto a Streaming Multiprocessor (SM). Coordinates are advanced through *pNextCtaX / *pNextCtaY /
+    // *pNextCtaZ.
+    GAMresult launchNextCta(const CtaLaunchDescriptor& descriptor,
+                            std::uint32_t*             pNextCtaX,
+                            std::uint32_t*             pNextCtaY,
+                            std::uint32_t*             pNextCtaZ,
+                            bool*                      pLaunched);
 
     // Result of one compute-phase step across every Streaming Multiprocessor (SM).
     struct StepResult
@@ -112,6 +113,10 @@ public:
         GAMresult result;
     };
 
+    // Return how many Cooperative Thread Arrays (CTAs) of descriptor can be resident at the same time across every
+    // Streaming Multiprocessor (SM).
+    std::uint64_t cooperativeResidentCapacity(const CtaLaunchDescriptor& descriptor) const;
+
     // Advance every Streaming Multiprocessor (SM) by one SM step.
     StepResult stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
@@ -126,7 +131,7 @@ private:
     // Number of entries in m_pSms.
     int m_smCount;
 
-    // Next Streaming Multiprocessor (SM) index for Cooperative Thread Array (CTA) admission.
+    // Next Streaming Multiprocessor (SM) index for Cooperative Thread Array (CTA) launch.
     int m_nextSmIndex;
 };
 

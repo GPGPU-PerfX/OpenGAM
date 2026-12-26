@@ -246,10 +246,10 @@ GAMresult L2Cache::prepareLineSectors(Aperture aperture, std::uint64_t physAddr,
     const std::uint64_t rangeBegin = physAddr;
     const std::uint64_t rangeEnd   = physAddr + static_cast<std::uint64_t>(size);
 
-    for (std::uint64_t cursor = rangeBegin; cursor < rangeEnd;)
+    for (std::uint64_t currentAddress = rangeBegin; currentAddress < rangeEnd;)
     {
-        const int           sectorIndex = getSectorIndex(cursor);
-        const std::uint64_t sectorBase  = getLineBase(cursor) + getSectorOffset(sectorIndex);
+        const int           sectorIndex = getSectorIndex(currentAddress);
+        const std::uint64_t sectorBase  = getLineBase(currentAddress) + getSectorOffset(sectorIndex);
         const std::uint64_t sectorEnd   = sectorBase + kSectorSize;
         const std::uint8_t  sectorBit   = static_cast<std::uint8_t>(1U << sectorIndex);
 
@@ -258,7 +258,7 @@ GAMresult L2Cache::prepareLineSectors(Aperture aperture, std::uint64_t physAddr,
             appendFetchSectors(sectorIndex, &fillSectors);
         }
 
-        cursor = (sectorEnd < rangeEnd) ? sectorEnd : rangeEnd;
+        currentAddress = (sectorEnd < rangeEnd) ? sectorEnd : rangeEnd;
     }
 
     for (int sectorIndex : fillSectors)
@@ -358,14 +358,14 @@ GAMresult L2Cache::write(Aperture aperture, std::uint64_t physAddr, const void* 
         std::memcpy(&pLine->data[lineOffset], pBytes, chunkSize);
 
         const std::uint64_t rangeEnd = addr + static_cast<std::uint64_t>(chunkSize);
-        for (std::uint64_t cursor = addr; cursor < rangeEnd;)
+        for (std::uint64_t currentAddress = addr; currentAddress < rangeEnd;)
         {
-            const int           sectorIndex = getSectorIndex(cursor);
+            const int           sectorIndex = getSectorIndex(currentAddress);
             const std::uint64_t sectorBase  = lineBase + getSectorOffset(sectorIndex);
             const std::uint64_t sectorEnd   = sectorBase + kSectorSize;
             const std::uint8_t  sectorBit   = static_cast<std::uint8_t>(1U << sectorIndex);
             pLine->dirtyMask                = static_cast<std::uint8_t>(pLine->dirtyMask | sectorBit);
-            cursor                          = (sectorEnd < rangeEnd) ? sectorEnd : rangeEnd;
+            currentAddress                  = (sectorEnd < rangeEnd) ? sectorEnd : rangeEnd;
         }
 
         addr += chunkSize;

@@ -1950,7 +1950,7 @@ TEST_F(GamCtaScheduling2x2x1Test, FewerCtasThanSmsLeaveTrailingSmsIdle)
     EXPECT_FALSE(getSmFlat(3)->lastLaunchResult().launched);
 }
 
-TEST_F(GamCtaScheduling2x2x1Test, ConsecutiveSmallGridsContinueRoundRobinCursor)
+TEST_F(GamCtaScheduling2x2x1Test, ConsecutiveSmallGridsContinueNextSmIndex)
 {
     ASSERT_EQ(smCount(), 4);
     setupChannel(1);
@@ -2098,7 +2098,7 @@ TEST_F(GamCtaScheduling2x2x1Test, ZeroGridDimensionSucceedsWithoutCtas)
     }
 }
 
-TEST_F(GamCtaScheduling2x1x1Test, ResetClearsRoundRobinCursor)
+TEST_F(GamCtaScheduling2x1x1Test, ResetClearsNextSmIndex)
 {
     ASSERT_EQ(smCount(), 2);
     setupChannel(1);
@@ -4552,7 +4552,7 @@ TEST_F(GamComputeEngineTest, SharedStsLds64UniformBase)
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, SharedOutOfLeaseFaultsChannel)
+TEST_F(GamComputeEngineTest, SharedOutOfSharedMemoryAllocationFaultsChannel)
 {
     setupChannel(1);
     setupMarkerChannel();
@@ -4574,14 +4574,15 @@ TEST_F(GamComputeEngineTest, SharedOutOfLeaseFaultsChannel)
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, SharedWindowAddressAtLeaseEndFaultsChannel)
+TEST_F(GamComputeEngineTest, SharedWindowAddressAtSharedMemoryAllocationEndFaultsChannel)
 {
     setupChannel(1);
     setupMarkerChannel();
     fillSemaphorePage(0x00);
 
-    // One thread builds the local shared-memory window at 0x400 and stores 4 bytes at that address. The lease is
-    // 0x400 bytes, so the first byte after the reserved 1 KB is already outside the lease and the store must fault.
+    // One thread builds the local shared-memory window at 0x400 and stores 4 bytes at that address. The shared memory
+    // allocation is 0x400 bytes, so the first byte after the reserved 1 KB is already outside the allocation and the
+    // store must fault.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 5U];
     gam::sm::encodeS2urInstruction(program, 5U, gam::sm::kSpecialRegisterCgaCtaId);
     gam::sm::encodeUmovImmediateInstruction(program + gam::sm::kInstructionWordBytes, 6U, 0x400U);
@@ -4698,7 +4699,8 @@ TEST_F(GamComputeEngineTest, SharedWindowSetupAndUprmtLocalRank)
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
     encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 4U, 1U, 1U);
     // The Cooperative Thread Array (CTA) shared allocation includes the reserved 1 KB at its start, and the window
-    // addresses start at 0x400. The lease holds that reserved prefix and the 64 bytes that this program uses.
+    // addresses start at 0x400. The shared memory allocation holds that reserved prefix and the 64 bytes that this
+    // program uses.
     encodeSharedAndBarrierFields(qmd, 0x440U, 0U);
     encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
     encodeReleaseSlot(
@@ -5109,7 +5111,7 @@ public:
     }
 };
 
-TEST_F(GamGridSync2SmTest, CooperativeLaunchRejectsWhenCtaCountExceedsSmCount)
+TEST_F(GamGridSync2SmTest, CooperativeLaunchRejectsWhenCtaCountExceedsResidentCapacity)
 {
     ASSERT_EQ(smCount(), 2);
     setupChannel(1);
@@ -5138,7 +5140,9 @@ TEST_F(GamGridSync2SmTest, CooperativeLaunchRejectsWhenCtaCountExceedsSmCount)
 
     fillSemaphorePage(0x00);
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
-    encodeGridCtaQmd(qmd, kProgramVirtBase, 3U, 1U, 1U, 1U, 1U, 1U);
+    // Two Streaming Multiprocessors (SMs) hold at most 32 Cooperative Thread Arrays (CTAs) of one thread each, so 65
+    // Cooperative Thread Arrays (CTAs) exceed the resident capacity.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 65U, 1U, 1U, 1U, 1U, 1U);
     encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc0c0c0c0U, 0U);
@@ -5587,6 +5591,414 @@ TEST_F(GamGridSync2SmTest, CooperativeWorkspacePointerZeroReachesTrap)
     encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xd2d2d2d2U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while ((!getChannel(1)->isFaulted()) && (std::chrono::steady_clock::now() < deadline))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+}
+
+class GamMultiCtaResidency1SmTest : public GamComputeEngineTest
+{
+public:
+    GamMultiCtaResidency1SmTest()
+    {
+        m_gpcCountEnv       = "1";
+        m_tpcCountPerGpcEnv = "1";
+        m_smCountPerTpcEnv  = "1";
+    }
+};
+
+TEST_F(GamMultiCtaResidency1SmTest, TwoNonCooperativeCtasOnOneSmCompleteGlobalFlagHandshake)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kFlagsVirtBase     = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     flagsPage          = mapFreshPage(m_root, kFlagsVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t flagsVirt = kFlagsVirtBase;
+    std::memcpy(constantBytes + 0x210, &flagsVirt, sizeof(flagsVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    const std::uint32_t zeroFlags[2] = {0U, 0U};
+    ASSERT_EQ(writePhys(flagsPage, zeroFlags, sizeof(zeroFlags)), GAM_SUCCESS);
+
+    // C version of this program:
+    //     if (blockIdx.x == 0u) {
+    //         flags[0] = 1u;
+    //         while (flags[1] == 0u) {}
+    //     } else {
+    //         flags[1] = 1u;
+    //         while (flags[0] == 0u) {}
+    //     }
+    // Cooperative Thread Array (CTA) 0 waits until Cooperative Thread Array (CTA) 1 writes flags[1], and Cooperative
+    // Thread Array (CTA) 1 waits until Cooperative Thread Array (CTA) 0 writes flags[0]. Both finish only when the two
+    // Cooperative Thread Arrays (CTAs) are resident on the one Streaming Multiprocessor (SM) at the same time.
+    // clang-format off
+    const std::uint8_t program[] = {
+        // 0000: LDC R1, c[0x0][0x28]
+        0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xf0, 0x0f, 0x00,
+        // 0010: S2UR UR4, SR_CTAID.X
+        0xc3, 0x79, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x24, 0x0e, 0x00,
+        // 0020: ISETP.NE.AND P0, PT, RZ, UR4, PT
+        0x0c, 0x7c, 0x00, 0xff, 0x04, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x0b, 0x00, 0xe2, 0x1f, 0x00,
+        // 0030: ULDC.64 UR4, c[0x0][0x208]
+        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xd8, 0x0f, 0x00,
+        // 0040: @!P0 BRA 0xc0
+        0x47, 0x89, 0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0050: LDC.64 R2, c[0x0][0x210]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
+        // 0060: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        0x24, 0x74, 0x05, 0xff, 0x01, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x07, 0x00, 0xca, 0x0f, 0x00,
+        // 0070: STG.E.STRONG.SYS desc[UR4][R2.64+0x4], R5
+        0x86, 0x79, 0x00, 0x02, 0x05, 0x04, 0x00, 0x00, 0x04, 0x59, 0x11, 0x0c, 0x00, 0xe4, 0x11, 0x00,
+        // 0080: LDG.E.STRONG.SYS R0, desc[UR4][R2.64]
+        0x81, 0x79, 0x00, 0x02, 0x04, 0x00, 0x00, 0x00, 0x00, 0x59, 0x1f, 0x0c, 0x00, 0xa4, 0x0e, 0x00,
+        // 0090: ISETP.NE.AND P0, PT, R0, RZ, PT
+        0x0c, 0x72, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x03, 0x00, 0xda, 0x4f, 0x00,
+        // 00a0: @!P0 BRA 0x80
+        0x47, 0x89, 0xf4, 0x00, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0x83, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 00b0: EXIT
+        0x4d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 00c0: LDC.64 R2, c[0x0][0x210]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
+        // 00d0: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        0x24, 0x74, 0x05, 0xff, 0x01, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x07, 0x00, 0xca, 0x0f, 0x00,
+        // 00e0: STG.E.STRONG.SYS desc[UR4][R2.64], R5
+        0x86, 0x79, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x04, 0x59, 0x11, 0x0c, 0x00, 0xe4, 0x11, 0x00,
+        // 00f0: LDG.E.STRONG.SYS R0, desc[UR4][R2.64+0x4]
+        0x81, 0x79, 0x00, 0x02, 0x04, 0x04, 0x00, 0x00, 0x00, 0x59, 0x1f, 0x0c, 0x00, 0xa4, 0x0e, 0x00,
+        // 0100: ISETP.NE.AND P0, PT, R0, RZ, PT
+        0x0c, 0x72, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x03, 0x00, 0xda, 0x4f, 0x00,
+        // 0110: @!P0 BRA 0xf0
+        0x47, 0x89, 0xf4, 0x00, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0x83, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0120: EXIT
+        0x4d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0130: BRA 0x130
+        0x47, 0x79, 0xfc, 0x00, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0x83, 0x03, 0x00, 0xc0, 0x0f, 0x00,
+        // 0140: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0150: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0160: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0170: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0180: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0190: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 01a0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 01b0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 01c0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 01d0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 01e0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 01f0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+    };
+    // clang-format on
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe1e1e1e1U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xe1e1e1e1U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t flags[2] = {};
+    ASSERT_EQ(readPhys(flagsPage, flags, sizeof(flags)), GAM_SUCCESS);
+    EXPECT_EQ(flags[0], 1U);
+    EXPECT_EQ(flags[1], 1U);
+    EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 2U);
+}
+
+TEST_F(GamMultiCtaResidency1SmTest, TwoCtasOnOneSmKeepDisjointSharedMemoryAllocations)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kFlagsVirtBase     = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     flagsPage          = mapFreshPage(m_root, kFlagsVirtBase);
+    const std::uint64_t     resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t flagsVirt  = kFlagsVirtBase;
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &flagsVirt, sizeof(flagsVirt));
+    std::memcpy(constantBytes + 0x218, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    const std::uint32_t zeroFlags[2] = {0U, 0U};
+    ASSERT_EQ(writePhys(flagsPage, zeroFlags, sizeof(zeroFlags)), GAM_SUCCESS);
+    const std::uint32_t initialResults[2] = {0xffffffffU, 0xffffffffU};
+    ASSERT_EQ(writePhys(resultPage, initialResults, sizeof(initialResults)), GAM_SUCCESS);
+
+    // C version of this program:
+    //     __shared__ volatile unsigned s[4];
+    //     if (blockIdx.x == 0u) {
+    //         s[0] = blockIdx.x;
+    //         flags[0] = 1u;
+    //         while (flags[1] == 0u) {}
+    //         out[0] = s[0];
+    //     } else {
+    //         s[0] = blockIdx.x;
+    //         flags[1] = 1u;
+    //         while (flags[0] == 0u) {}
+    //         out[1] = s[0];
+    //     }
+    // Each Cooperative Thread Array (CTA) stores its own index at shared offset 0x400 before the handshake and reads it
+    // back after the handshake. The reads return 0 and 1 only when the two shared memory allocations do not overlap.
+    // clang-format off
+    const std::uint8_t program[] = {
+        // 0000: LDC R1, c[0x0][0x28]
+        0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0010: S2R R0, SR_CTAID.X
+        0x19, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x2e, 0x0e, 0x00,
+        // 0020: S2UR UR5, SR_CgaCtaId
+        0xc3, 0x79, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
+        // 0030: UMOV UR4, 0x400
+        0x82, 0x78, 0x04, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: ULDC.64 UR6, c[0x0][0x208]
+        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0050: ULEA UR4, UR5, UR4, 0x18
+        0x91, 0x72, 0x04, 0x05, 0x04, 0x00, 0x00, 0x00, 0x3f, 0xc0, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
+        // 0060: ISETP.NE.AND P0, PT, R0, RZ, PT
+        0x0c, 0x72, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x03, 0x00, 0xd0, 0x1f, 0x00,
+        // 0070: STS [UR4], R0
+        0x88, 0x79, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x04, 0x08, 0x00, 0x08, 0x00, 0xea, 0x01, 0x00,
+        // 0080: @!P0 BRA 0x130
+        0x47, 0x89, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0090: LDC.64 R2, c[0x0][0x210]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
+        // 00a0: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        0x24, 0x74, 0x05, 0xff, 0x01, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x07, 0x00, 0xca, 0x0f, 0x00,
+        // 00b0: STG.E.STRONG.SYS desc[UR6][R2.64+0x4], R5
+        0x86, 0x79, 0x00, 0x02, 0x05, 0x04, 0x00, 0x00, 0x06, 0x59, 0x11, 0x0c, 0x00, 0xe4, 0x23, 0x00,
+        // 00c0: LDG.E.STRONG.SYS R0, desc[UR6][R2.64]
+        0x81, 0x79, 0x00, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x59, 0x1f, 0x0c, 0x00, 0xa4, 0x1e, 0x00,
+        // 00d0: ISETP.NE.AND P0, PT, R0, RZ, PT
+        0x0c, 0x72, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x03, 0x00, 0xda, 0x4f, 0x00,
+        // 00e0: @!P0 BRA 0xc0
+        0x47, 0x89, 0xf4, 0x00, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0x83, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 00f0: LDS R5, [UR4]
+        0x84, 0x79, 0x05, 0xff, 0x04, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0x22, 0x2e, 0x00,
+        // 0100: LDC.64 R2, c[0x0][0x218]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x86, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x26, 0x0e, 0x00,
+        // 0110: STG.E desc[UR6][R2.64+0x4], R5
+        0x86, 0x79, 0x00, 0x02, 0x05, 0x04, 0x00, 0x00, 0x06, 0x19, 0x10, 0x0c, 0x00, 0xe2, 0x1f, 0x00,
+        // 0120: EXIT
+        0x4d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0130: LDC.64 R2, c[0x0][0x210]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
+        // 0140: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        0x24, 0x74, 0x05, 0xff, 0x01, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x07, 0x00, 0xca, 0x0f, 0x00,
+        // 0150: STG.E.STRONG.SYS desc[UR6][R2.64], R5
+        0x86, 0x79, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0x59, 0x11, 0x0c, 0x00, 0xe4, 0x23, 0x00,
+        // 0160: LDG.E.STRONG.SYS R0, desc[UR6][R2.64+0x4]
+        0x81, 0x79, 0x00, 0x02, 0x06, 0x04, 0x00, 0x00, 0x00, 0x59, 0x1f, 0x0c, 0x00, 0xa4, 0x1e, 0x00,
+        // 0170: ISETP.NE.AND P0, PT, R0, RZ, PT
+        0x0c, 0x72, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x03, 0x00, 0xda, 0x4f, 0x00,
+        // 0180: @!P0 BRA 0x160
+        0x47, 0x89, 0xf4, 0x00, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0x83, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0190: LDS R5, [UR4]
+        0x84, 0x79, 0x05, 0xff, 0x04, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0x22, 0x2e, 0x00,
+        // 01a0: LDC.64 R2, c[0x0][0x218]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x86, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x26, 0x0e, 0x00,
+        // 01b0: STG.E desc[UR6][R2.64], R5
+        0x86, 0x79, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0x19, 0x10, 0x0c, 0x00, 0xe2, 0x1f, 0x00,
+        // 01c0: EXIT
+        0x4d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 01d0: BRA 0x1d0
+        0x47, 0x79, 0xfc, 0x00, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0x83, 0x03, 0x00, 0xc0, 0x0f, 0x00,
+        // 01e0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 01f0: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0200: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0210: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0220: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0230: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0240: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0250: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0260: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+        // 0270: NOP
+        0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x0f, 0x00,
+    };
+    // clang-format on
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 1U, 1U, 1U);
+    // The Cooperative Thread Array (CTA) shared allocation includes the reserved 1 KB at its start, and the program
+    // accesses offset 0x400.
+    encodeSharedAndBarrierFields(qmd, 0x440U, 0U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe2e2e2e2U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xe2e2e2e2U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[2] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    EXPECT_EQ(results[0], 0U);
+    EXPECT_EQ(results[1], 1U);
+}
+
+TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchWithMoreCtasThanSmsSucceedsWithinCapacity)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeExitInstruction(program);
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // Four Cooperative Thread Arrays (CTAs) of one thread each. One Streaming Multiprocessor (SM) holds up to 32 of
+    // them, limited by the 32 Cooperative Thread Array (CTA) slots.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 4U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe3e3e3e3U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xe3e3e3e3U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+    EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 4U);
+}
+
+TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchBeyondCtaSlotCapacityFaultsChannel)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeExitInstruction(program);
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // 33 Cooperative Thread Arrays (CTAs) of one thread exceed the 32 Cooperative Thread Array (CTA) slots of the one
+    // Streaming Multiprocessor (SM).
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 33U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe4e4e4e4U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while ((!getChannel(1)->isFaulted()) && (std::chrono::steady_clock::now() < deadline))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+}
+
+TEST_F(GamGridSync2SmTest, CooperativeLaunchBeyondSharedMemoryCapacityFaultsChannel)
+{
+    ASSERT_EQ(smCount(), 2);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeExitInstruction(program);
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // A 120 KB shared allocation needs a 132 KB carveout, so one Streaming Multiprocessor (SM) holds one such
+    // Cooperative Thread Array (CTA). Three Cooperative Thread Arrays (CTAs) exceed the capacity of two Streaming
+    // Multiprocessors (SMs).
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 3U, 1U, 1U, 1U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 120U * 1024U, 0U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe5e5e5e5U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
     submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
 
