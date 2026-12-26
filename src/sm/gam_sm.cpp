@@ -1496,14 +1496,15 @@ GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
 
     // The low 24 bits of the shared address are the byte offset within the Cooperative Thread Array (CTA) shared
     // allocation. That allocation includes the reserved 1 KB at its start, so the low 24 bits are used directly as the
-    // lease offset.
-    if (offset >= context.sharedLeaseBytes)
+    // allocation offset.
+    if (offset >= context.sharedAllocationBytes)
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to map shared address, offset out of lease, offset=%u lease=%u result=%d",
-                      offset,
-                      context.sharedLeaseBytes,
-                      result);
+        GAM_LOG_ERROR(
+            "failed to map shared address, offset out of shared memory allocation, offset=%u allocation=%u result=%d",
+            offset,
+            context.sharedAllocationBytes,
+            result);
         return result;
     }
 
@@ -1529,10 +1530,10 @@ GAMresult Sm::readShared(const CtaExecutionContext& context,
         return result;
     }
 
-    if ((offset + accessBytes) > context.sharedLeaseBytes)
+    if ((offset + accessBytes) > context.sharedAllocationBytes)
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to read shared memory, out of lease, result=%d", result);
+        GAM_LOG_ERROR("failed to read shared memory, out of shared memory allocation, result=%d", result);
         return result;
     }
 
@@ -1543,7 +1544,7 @@ GAMresult Sm::readShared(const CtaExecutionContext& context,
         return result;
     }
 
-    std::memcpy(pData, context.pSharedMemory + context.sharedLeaseBase + offset, accessBytes);
+    std::memcpy(pData, context.pSharedMemory + context.sharedAllocationBase + offset, accessBytes);
     return result;
 }
 
@@ -1565,10 +1566,10 @@ GAMresult Sm::writeShared(const CtaExecutionContext& context,
         return result;
     }
 
-    if ((offset + accessBytes) > context.sharedLeaseBytes)
+    if ((offset + accessBytes) > context.sharedAllocationBytes)
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to write shared memory, out of lease, result=%d", result);
+        GAM_LOG_ERROR("failed to write shared memory, out of shared memory allocation, result=%d", result);
         return result;
     }
 
@@ -1579,7 +1580,7 @@ GAMresult Sm::writeShared(const CtaExecutionContext& context,
         return result;
     }
 
-    std::memcpy(context.pSharedMemory + context.sharedLeaseBase + offset, pData, accessBytes);
+    std::memcpy(context.pSharedMemory + context.sharedAllocationBase + offset, pData, accessBytes);
     return result;
 }
 
@@ -1845,21 +1846,24 @@ bool Sm::isResidentCtaFinished(const ResidentCta& residentCta)
 }
 
 // =====================================================================================================================
-bool Sm::findFreeSharedLeaseBase(std::uint32_t leaseBytes, std::uint32_t capacityBytes, std::uint32_t* pBase) const
+bool Sm::findFreeSharedAllocationBase(std::uint32_t  allocationBytes,
+                                      std::uint32_t  capacityBytes,
+                                      std::uint32_t* pBase) const
 {
     GAM_ASSERT(pBase != nullptr);
 
-    if (leaseBytes == 0U)
+    if (allocationBytes == 0U)
     {
         *pBase = 0U;
         return true;
     }
 
     // First fit: scan candidate bases in increasing order. A candidate is the start of the storage or the end of a
-    // resident lease, and it fits when the range does not overlap a resident lease and ends within the storage.
+    // resident shared memory allocation, and it fits when the range does not overlap a resident allocation and ends
+    // within the storage.
     for (std::uint32_t candidate = 0U; candidate <= capacityBytes;)
     {
-        const std::uint64_t candidateEnd = static_cast<std::uint64_t>(candidate) + leaseBytes;
+        const std::uint64_t candidateEnd = static_cast<std::uint64_t>(candidate) + allocationBytes;
         if (candidateEnd > static_cast<std::uint64_t>(capacityBytes))
         {
             return false;
@@ -1870,21 +1874,21 @@ bool Sm::findFreeSharedLeaseBase(std::uint32_t leaseBytes, std::uint32_t capacit
         for (std::size_t residentIndex = 0; residentIndex < m_residentCtas.size(); ++residentIndex)
         {
             const ResidentCta& resident = m_residentCtas[residentIndex];
-            if (resident.sharedLeaseBytes == 0U)
+            if (resident.sharedAllocationBytes == 0U)
             {
                 continue;
             }
 
-            const std::uint64_t leaseBegin = resident.sharedLeaseBase;
-            const std::uint64_t leaseEnd   = leaseBegin + resident.sharedLeaseBytes;
-            if ((static_cast<std::uint64_t>(candidate) < leaseEnd) && (leaseBegin < candidateEnd))
+            const std::uint64_t allocationBegin = resident.sharedAllocationBase;
+            const std::uint64_t allocationEnd   = allocationBegin + resident.sharedAllocationBytes;
+            if ((static_cast<std::uint64_t>(candidate) < allocationEnd) && (allocationBegin < candidateEnd))
             {
                 overlaps = true;
             }
 
-            if ((leaseEnd > candidate) && (leaseEnd < nextCandidate))
+            if ((allocationEnd > candidate) && (allocationEnd < nextCandidate))
             {
-                nextCandidate = static_cast<std::uint32_t>(leaseEnd);
+                nextCandidate = static_cast<std::uint32_t>(allocationEnd);
             }
         }
 
@@ -1952,8 +1956,8 @@ bool Sm::canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const
         capacityBytes = descriptor.effectiveSharedMemoryCarveoutKb * 1024U;
     }
 
-    std::uint32_t leaseBase = 0U;
-    if (!findFreeSharedLeaseBase(descriptor.sharedMemorySize, capacityBytes, &leaseBase))
+    std::uint32_t allocationBase = 0U;
+    if (!findFreeSharedAllocationBase(descriptor.sharedMemorySize, capacityBytes, &allocationBase))
     {
         return false;
     }
@@ -2049,14 +2053,15 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     if (descriptor.sharedMemorySize > static_cast<std::uint32_t>(m_sharedMemoryStorage.size()))
     {
         result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to install sm cta, shared lease exceeds carveout, result=%d", result);
+        GAM_LOG_ERROR("failed to install sm cta, shared memory allocation exceeds carveout, result=%d", result);
         return result;
     }
 
-    std::uint32_t sharedLeaseBase = 0U;
+    std::uint32_t sharedAllocationBase = 0U;
     if ((!canLaunchCta(descriptor)) ||
-        (!findFreeSharedLeaseBase(
-            descriptor.sharedMemorySize, static_cast<std::uint32_t>(m_sharedMemoryStorage.size()), &sharedLeaseBase)))
+        (!findFreeSharedAllocationBase(descriptor.sharedMemorySize,
+                                       static_cast<std::uint32_t>(m_sharedMemoryStorage.size()),
+                                       &sharedAllocationBase)))
     {
         result = GAM_ERROR_ILLEGAL_STATE;
         GAM_LOG_ERROR("failed to install sm cta, no resident resources available, result=%d", result);
@@ -2112,21 +2117,21 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
 
     if (descriptor.sharedMemorySize > 0U)
     {
-        std::memset(m_sharedMemoryStorage.data() + sharedLeaseBase, 0, descriptor.sharedMemorySize);
+        std::memset(m_sharedMemoryStorage.data() + sharedAllocationBase, 0, descriptor.sharedMemorySize);
     }
 
     const bool smWasEmpty = m_residentCtas.empty();
 
-    ResidentCta residentCta      = {};
-    residentCta.residentSerial   = m_nextResidentSerial;
-    residentCta.pDescriptor      = pDescriptor;
-    residentCta.ctaX             = ctaX;
-    residentCta.ctaY             = ctaY;
-    residentCta.ctaZ             = ctaZ;
-    residentCta.warps            = std::move(warps);
-    residentCta.barriers         = std::move(barriers);
-    residentCta.sharedLeaseBase  = sharedLeaseBase;
-    residentCta.sharedLeaseBytes = descriptor.sharedMemorySize;
+    ResidentCta residentCta           = {};
+    residentCta.residentSerial        = m_nextResidentSerial;
+    residentCta.pDescriptor           = pDescriptor;
+    residentCta.ctaX                  = ctaX;
+    residentCta.ctaY                  = ctaY;
+    residentCta.ctaZ                  = ctaZ;
+    residentCta.warps                 = std::move(warps);
+    residentCta.barriers              = std::move(barriers);
+    residentCta.sharedAllocationBase  = sharedAllocationBase;
+    residentCta.sharedAllocationBytes = descriptor.sharedMemorySize;
     m_residentCtas.push_back(std::move(residentCta));
     ++m_nextResidentSerial;
 
@@ -2221,9 +2226,9 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
 
         CtaExecutionContext ctaContext       = {};
         ctaContext.pSharedMemory             = m_sharedMemoryStorage.empty() ? nullptr : m_sharedMemoryStorage.data();
-        ctaContext.sharedLeaseBase           = resident.sharedLeaseBase;
+        ctaContext.sharedAllocationBase      = resident.sharedAllocationBase;
         ctaContext.sharedMemoryCapacityBytes = static_cast<std::uint32_t>(m_sharedMemoryStorage.size());
-        ctaContext.sharedLeaseBytes          = resident.sharedLeaseBytes;
+        ctaContext.sharedAllocationBytes     = resident.sharedAllocationBytes;
         ctaContext.pBarriers                 = resident.barriers.empty() ? nullptr : resident.barriers.data();
         ctaContext.barrierCount              = resident.pDescriptor->barrierCount;
         ctaContext.warpCount                 = static_cast<std::uint32_t>(resident.warps.size());

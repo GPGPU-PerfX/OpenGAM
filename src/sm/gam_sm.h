@@ -116,9 +116,10 @@ public:
     // Install one Cooperative Thread Array (CTA) at coordinates (ctaX, ctaY, ctaZ) from descriptor as an additional
     // resident Cooperative Thread Array (CTA) on this Streaming Multiprocessor (SM). Fails with
     // GAM_ERROR_ILLEGAL_STATE when canLaunchCta is false for descriptor, and with GAM_ERROR_INVALID_VALUE when the
-    // shared-memory lease exceeds the carveout. The new Cooperative Thread Array (CTA) receives a shared-memory lease
-    // that does not overlap the lease of any other resident Cooperative Thread Array (CTA). All warps become ready
-    // together. Virtual translations use the page directory in the instance block carried by the descriptor.
+    // shared-memory allocation exceeds the carveout. The new Cooperative Thread Array (CTA) receives a shared-memory
+    // allocation that does not overlap the allocation of any other resident Cooperative Thread Array (CTA). All warps
+    // become ready together. Virtual translations use the page directory in the instance block carried by the
+    // descriptor.
     GAMresult installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
@@ -129,9 +130,9 @@ public:
 
     // Return true when this Streaming Multiprocessor (SM) has room for one more Cooperative Thread Array (CTA) of
     // descriptor: a free Cooperative Thread Array (CTA) slot, enough free warp slots, enough free registers, and a free
-    // shared-memory range large enough for its lease. The register use of one Cooperative Thread Array (CTA) is its
-    // register count times its thread count rounded up to a whole warp, the same estimate as the per-CTA register-file
-    // limit.
+    // shared-memory range large enough for its shared memory allocation. The register use of one Cooperative Thread
+    // Array (CTA) is its register count times its thread count rounded up to a whole warp, the same estimate as the
+    // per-CTA register-file limit.
     bool canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const;
 
     // Return how many Cooperative Thread Arrays (CTAs) of descriptor fit on this Streaming Multiprocessor (SM) when no
@@ -146,17 +147,17 @@ public:
     // resident Cooperative Thread Arrays (CTAs) by round-robin, considering only warps that could issue at the start of
     // the step, and that warp issues one instruction for the active threads that share the lowest program counter. The
     // selected warps issue in partition order 0 to 3. A Cooperative Thread Array (CTA) whose warps have all reached
-    // EXIT is removed and releases its shared-memory lease, while the other resident Cooperative Thread Arrays (CTAs)
-    // stay resident. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a
-    // page-directory walk fails with a Memory Management Unit (MMU) mapping or permission error. On
-    // StepStatus::Error, *pResult holds the error.
+    // EXIT is removed and releases its shared-memory allocation, while the other resident Cooperative Thread Arrays
+    // (CTAs) stay resident. When pMmuTranslationFault is not null, set *pMmuTranslationFault when a page-directory walk
+    // fails with a Memory Management Unit (MMU) mapping or permission error. On StepStatus::Error, *pResult holds the
+    // error.
     StepStatus step(gmmu::Gmmu*             pGmmu,
                     memory::PhysicalMemory* pPhysicalMemory,
                     bool*                   pMmuTranslationFault,
                     GAMresult*              pResult);
 
     // Drop every resident Cooperative Thread Array (CTA) without marking it completed, and release every shared-memory
-    // lease. Used when a grid fails.
+    // allocation. Used when a grid fails.
     void cancelResidentCta();
 
     // Return the result of the most recent launch attempted on this Streaming Multiprocessor (SM).
@@ -286,14 +287,14 @@ private:
         // Shared-memory storage for this Streaming Multiprocessor (SM), sized to the effective carveout.
         std::uint8_t* pSharedMemory;
 
-        // Byte offset of this Cooperative Thread Array (CTA) shared-memory lease within the shared-memory storage.
-        std::uint32_t sharedLeaseBase;
+        // Byte offset of this Cooperative Thread Array (CTA) shared-memory allocation within the shared-memory storage.
+        std::uint32_t sharedAllocationBase;
 
         // Byte size of the shared-memory storage.
         std::uint32_t sharedMemoryCapacityBytes;
 
-        // Byte size leased to the current Cooperative Thread Array (CTA).
-        std::uint32_t sharedLeaseBytes;
+        // Byte size of the shared memory allocated to the current Cooperative Thread Array (CTA).
+        std::uint32_t sharedAllocationBytes;
 
         // Barrier slots; length equals descriptor.barrierCount.
         CtaBarrierState* pBarriers;
@@ -329,11 +330,11 @@ private:
         // Barrier slots.
         std::vector<CtaBarrierState> barriers;
 
-        // Byte offset of the shared-memory lease within the Streaming Multiprocessor (SM) shared-memory storage.
-        std::uint32_t sharedLeaseBase;
+        // Byte offset of the shared-memory allocation within the Streaming Multiprocessor (SM) shared-memory storage.
+        std::uint32_t sharedAllocationBase;
 
-        // Byte size of the shared-memory lease.
-        std::uint32_t sharedLeaseBytes;
+        // Byte size of the shared-memory allocation.
+        std::uint32_t sharedAllocationBytes;
     };
 
     // Level-1 (L1) data cache object held by the Streaming Multiprocessor (SM). Global loads and stores pass through
@@ -470,20 +471,20 @@ private:
                                    std::uint32_t                       ctaZ,
                                    bool*                               pMmuTranslationFault);
 
-    // Resolve a shared-memory address into a lease offset. Cluster rank must match the local Cooperative Group Array
-    // (CGA) Cooperative Thread Array (CTA) id supported by this launch; other ranks are rejected until cluster launch
-    // is available.
+    // Resolve a shared-memory address into an allocation offset. Cluster rank must match the local Cooperative Group
+    // Array (CGA) Cooperative Thread Array (CTA) id supported by this launch; other ranks are rejected until cluster
+    // launch is available.
     GAMresult mapSharedAddress(const CtaExecutionContext& context,
                                std::uint32_t              rawAddress,
                                std::uint32_t*             pOffset) const;
 
-    // Read accessBytes from the current Cooperative Thread Array (CTA) shared lease at byte offset.
+    // Read accessBytes from the current Cooperative Thread Array (CTA) shared memory allocation at byte offset.
     GAMresult readShared(const CtaExecutionContext& context,
                          std::uint32_t              offset,
                          void*                      pData,
                          std::uint32_t              accessBytes) const;
 
-    // Write accessBytes into the current Cooperative Thread Array (CTA) shared lease at byte offset.
+    // Write accessBytes into the current Cooperative Thread Array (CTA) shared memory allocation at byte offset.
     GAMresult writeShared(const CtaExecutionContext& context,
                           std::uint32_t              offset,
                           const void*                pData,
@@ -492,16 +493,19 @@ private:
     // Arrive at barrierIndex for the issuing warp. On the releasing arrival, clear waitingAtBarrier for every waiter.
     GAMresult arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* pWarp, std::uint32_t barrierIndex);
 
-    // Remove the resident Cooperative Thread Array (CTA) at residentIndex, release its shared-memory lease, and count
-    // it as completed.
+    // Remove the resident Cooperative Thread Array (CTA) at residentIndex, release its shared-memory allocation, and
+    // count it as completed.
     void releaseResidentCta(std::uint32_t residentIndex);
 
     // Return true when the resident Cooperative Thread Array (CTA) has no warp that is still ready.
     static bool isResidentCtaFinished(const ResidentCta& residentCta);
 
-    // Find a free shared-memory range of leaseBytes within capacityBytes that overlaps no resident lease, and write
-    // its byte offset to *pBase. Return false when no such range exists. A lease of zero bytes always fits at 0.
-    bool findFreeSharedLeaseBase(std::uint32_t leaseBytes, std::uint32_t capacityBytes, std::uint32_t* pBase) const;
+    // Find a free shared-memory range of allocationBytes within capacityBytes that overlaps no resident allocation, and
+    // write its byte offset to *pBase. Return false when no such range exists. An allocation of zero bytes always fits
+    // at 0.
+    bool findFreeSharedAllocationBase(std::uint32_t  allocationBytes,
+                                      std::uint32_t  capacityBytes,
+                                      std::uint32_t* pBase) const;
 
     // Number of partitions of one Streaming Multiprocessor (SM). Each partition has its own warp scheduler, and each
     // scheduler issues at most one warp instruction per Streaming Multiprocessor (SM) step.

@@ -4552,7 +4552,7 @@ TEST_F(GamComputeEngineTest, SharedStsLds64UniformBase)
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, SharedOutOfLeaseFaultsChannel)
+TEST_F(GamComputeEngineTest, SharedOutOfSharedMemoryAllocationFaultsChannel)
 {
     setupChannel(1);
     setupMarkerChannel();
@@ -4574,14 +4574,15 @@ TEST_F(GamComputeEngineTest, SharedOutOfLeaseFaultsChannel)
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, SharedWindowAddressAtLeaseEndFaultsChannel)
+TEST_F(GamComputeEngineTest, SharedWindowAddressAtSharedMemoryAllocationEndFaultsChannel)
 {
     setupChannel(1);
     setupMarkerChannel();
     fillSemaphorePage(0x00);
 
-    // One thread builds the local shared-memory window at 0x400 and stores 4 bytes at that address. The lease is
-    // 0x400 bytes, so the first byte after the reserved 1 KB is already outside the lease and the store must fault.
+    // One thread builds the local shared-memory window at 0x400 and stores 4 bytes at that address. The shared memory
+    // allocation is 0x400 bytes, so the first byte after the reserved 1 KB is already outside the allocation and the
+    // store must fault.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 5U];
     gam::sm::encodeS2urInstruction(program, 5U, gam::sm::kSpecialRegisterCgaCtaId);
     gam::sm::encodeUmovImmediateInstruction(program + gam::sm::kInstructionWordBytes, 6U, 0x400U);
@@ -4698,7 +4699,8 @@ TEST_F(GamComputeEngineTest, SharedWindowSetupAndUprmtLocalRank)
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
     encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 4U, 1U, 1U);
     // The Cooperative Thread Array (CTA) shared allocation includes the reserved 1 KB at its start, and the window
-    // addresses start at 0x400. The lease holds that reserved prefix and the 64 bytes that this program uses.
+    // addresses start at 0x400. The shared memory allocation holds that reserved prefix and the 64 bytes that this
+    // program uses.
     encodeSharedAndBarrierFields(qmd, 0x440U, 0U);
     encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
     encodeReleaseSlot(
@@ -5728,7 +5730,7 @@ TEST_F(GamMultiCtaResidency1SmTest, TwoNonCooperativeCtasOnOneSmCompleteGlobalFl
     EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 2U);
 }
 
-TEST_F(GamMultiCtaResidency1SmTest, TwoCtasOnOneSmKeepDisjointSharedMemoryLeases)
+TEST_F(GamMultiCtaResidency1SmTest, TwoCtasOnOneSmKeepDisjointSharedMemoryAllocations)
 {
     ASSERT_EQ(smCount(), 1);
     setupChannel(1);
@@ -5765,7 +5767,7 @@ TEST_F(GamMultiCtaResidency1SmTest, TwoCtasOnOneSmKeepDisjointSharedMemoryLeases
     //         out[1] = s[0];
     //     }
     // Each Cooperative Thread Array (CTA) stores its own index at shared offset 0x400 before the handshake and reads it
-    // back after the handshake. The reads return 0 and 1 only when the two leases do not overlap.
+    // back after the handshake. The reads return 0 and 1 only when the two shared memory allocations do not overlap.
     // clang-format off
     const std::uint8_t program[] = {
         // 0000: LDC R1, c[0x0][0x28]
