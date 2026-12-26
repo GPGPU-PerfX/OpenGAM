@@ -115,7 +115,7 @@ public:
 
     // Install one Cooperative Thread Array (CTA) at coordinates (ctaX, ctaY, ctaZ) from descriptor as an additional
     // resident Cooperative Thread Array (CTA) on this Streaming Multiprocessor (SM). Fails with
-    // GAM_ERROR_ILLEGAL_STATE when canAdmitCta is false for descriptor, and with GAM_ERROR_INVALID_VALUE when the
+    // GAM_ERROR_ILLEGAL_STATE when canLaunchCta is false for descriptor, and with GAM_ERROR_INVALID_VALUE when the
     // shared-memory lease exceeds the carveout. The new Cooperative Thread Array (CTA) receives a shared-memory lease
     // that does not overlap the lease of any other resident Cooperative Thread Array (CTA). All warps become ready
     // together. Virtual translations use the page directory in the instance block carried by the descriptor.
@@ -132,7 +132,7 @@ public:
     // shared-memory range large enough for its lease. The register use of one Cooperative Thread Array (CTA) is its
     // register count times its thread count rounded up to a whole warp, the same estimate as the per-CTA register-file
     // limit.
-    bool canAdmitCta(const compute::CtaLaunchDescriptor& descriptor) const;
+    bool canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const;
 
     // Return how many Cooperative Thread Arrays (CTAs) of descriptor fit on this Streaming Multiprocessor (SM) when no
     // Cooperative Thread Array (CTA) is resident, limited by the Cooperative Thread Array (CTA) slots, warp slots,

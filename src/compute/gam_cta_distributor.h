@@ -82,13 +82,14 @@ public:
     GAMresult checkCtaResourceLimits(const CtaLaunchDescriptor& descriptor) const;
 
     // Install at most one pending Cooperative Thread Array (CTA) onto the next Streaming Multiprocessor (SM) in
-    // round-robin order that has room for it. On success set *pAdmitted true when a Cooperative Thread Array (CTA) was
-    // installed. Coordinates are advanced through *pNextCtaX / *pNextCtaY / *pNextCtaZ.
-    GAMresult admitNextCta(const CtaLaunchDescriptor& descriptor,
-                           std::uint32_t*             pNextCtaX,
-                           std::uint32_t*             pNextCtaY,
-                           std::uint32_t*             pNextCtaZ,
-                           bool*                      pAdmitted);
+    // round-robin order that has room for it. On success set *pLaunched true when a Cooperative Thread Array (CTA) was
+    // launched onto a Streaming Multiprocessor (SM). Coordinates are advanced through *pNextCtaX / *pNextCtaY /
+    // *pNextCtaZ.
+    GAMresult launchNextCta(const CtaLaunchDescriptor& descriptor,
+                            std::uint32_t*             pNextCtaX,
+                            std::uint32_t*             pNextCtaY,
+                            std::uint32_t*             pNextCtaZ,
+                            bool*                      pLaunched);
 
     // Result of one compute-phase step across every Streaming Multiprocessor (SM).
     struct StepResult
@@ -130,7 +131,7 @@ private:
     // Number of entries in m_pSms.
     int m_smCount;
 
-    // Next Streaming Multiprocessor (SM) index for Cooperative Thread Array (CTA) admission.
+    // Next Streaming Multiprocessor (SM) index for Cooperative Thread Array (CTA) launch.
     int m_nextSmIndex;
 };
 

@@ -1906,7 +1906,7 @@ bool Sm::findFreeSharedLeaseBase(std::uint32_t leaseBytes, std::uint32_t capacit
 }
 
 // =====================================================================================================================
-bool Sm::canAdmitCta(const compute::CtaLaunchDescriptor& descriptor) const
+bool Sm::canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const
 {
     if (m_residentCtas.size() >= kMaxResidentCtasPerSm)
     {
@@ -2054,7 +2054,7 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     }
 
     std::uint32_t sharedLeaseBase = 0U;
-    if ((!canAdmitCta(descriptor)) ||
+    if ((!canLaunchCta(descriptor)) ||
         (!findFreeSharedLeaseBase(
             descriptor.sharedMemorySize, static_cast<std::uint32_t>(m_sharedMemoryStorage.size()), &sharedLeaseBase)))
     {
