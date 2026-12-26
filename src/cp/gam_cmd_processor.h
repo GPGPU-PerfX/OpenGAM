@@ -400,6 +400,12 @@ private:
                                    std::uint64_t memoryValue,
                                    std::uint64_t payload) const;
 
+    // After a Host semaphore release writes memory, re-check every channel that holds an acquire wait snapshot
+    // and clear the wait when the payload compare is now satisfied. Push-buffer state stays on the acquire word so
+    // the next logical step re-executes the method and advances. Fetch-unit stopped-on-acquire flags for woken
+    // channels are cleared so the frontend can select them without waiting for the timed acquire-retry path.
+    void wakeSatisfiedSemaphoreAcquireWaiters();
+
     // Decode the MEM_OP_D data word and dispatch a supported memory operation for *pState.
     GAMresult executeMemoryOperation(ChannelHostState* pState, std::uint32_t data);
 

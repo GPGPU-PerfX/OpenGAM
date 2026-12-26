@@ -2232,6 +2232,7 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
                 return result;
             }
 
+            wakeSatisfiedSemaphoreAcquireWaiters();
             return result;
         }
         else if (payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
@@ -2251,6 +2252,7 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
                 return result;
             }
 
+            wakeSatisfiedSemaphoreAcquireWaiters();
             return result;
         }
         else
@@ -2323,6 +2325,51 @@ GAMresult CmdProcessor::executeSemaphore(std::uint32_t     channelId,
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute semaphore, result=%d", result);
         return result;
+    }
+}
+
+// =====================================================================================================================
+void CmdProcessor::wakeSatisfiedSemaphoreAcquireWaiters()
+{
+    for (std::uint32_t channelId = 0; channelId < kMaxChannelCount; ++channelId)
+    {
+        const SemaphoreAcquireWaitState& wait = m_channels[channelId].getSemaphoreAcquireWaitState();
+        if (!wait.active)
+        {
+            continue;
+        }
+
+        std::uint64_t memoryValue = 0;
+        GAMresult     readResult  = GAM_SUCCESS;
+        if (wait.payloadSize == GAM_HOST_SEMA_EXECUTE_PAYLOAD_SIZE_64BIT)
+        {
+            readResult = readChannelBytes(channelId, wait.virtAddr, &memoryValue, sizeof(memoryValue));
+        }
+        else
+        {
+            std::uint32_t memoryValue32 = 0;
+            readResult                  = readChannelWord(channelId, wait.virtAddr, &memoryValue32);
+            memoryValue                 = static_cast<std::uint64_t>(memoryValue32);
+        }
+        if (readResult != GAM_SUCCESS)
+        {
+            continue;
+        }
+
+        if (!semaphoreAcquireSatisfied(wait.operation, wait.payloadSize, memoryValue, wait.payload))
+        {
+            continue;
+        }
+
+        m_channels[channelId].clearSemaphoreAcquireWaitState();
+        for (std::uint32_t fetchUnitIndex = 0; fetchUnitIndex < kFetchUnitCount; ++fetchUnitIndex)
+        {
+            FetchUnit& fetchUnit = m_fetchUnits[fetchUnitIndex];
+            if (fetchUnit.hasCurrentChannel && (fetchUnit.currentChannelId == channelId))
+            {
+                fetchUnit.stoppedOnAcquire = false;
+            }
+        }
     }
 }
 
