@@ -1154,13 +1154,13 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
     }
 
     std::uint8_t  bytes[GAM_QMD_SIZE_BYTES];
-    std::uint64_t remaining = GAM_QMD_SIZE_BYTES;
-    std::uint64_t cursor    = virtAddr;
-    std::size_t   offset    = 0;
+    std::uint64_t remaining      = GAM_QMD_SIZE_BYTES;
+    std::uint64_t currentAddress = virtAddr;
+    std::size_t   offset         = 0;
 
     while (remaining > 0U)
     {
-        const std::uint64_t pageRemain  = gmmu::kPageSize - (cursor & (gmmu::kPageSize - 1U));
+        const std::uint64_t pageRemain  = gmmu::kPageSize - (currentAddress & (gmmu::kPageSize - 1U));
         std::uint64_t       chunkLength = remaining;
         if (chunkLength > pageRemain)
         {
@@ -1172,7 +1172,7 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
 
         result = translate(instBlockAperture,
                            instBlockPhysAddr,
-                           cursor,
+                           currentAddress,
                            gmmu::AccessType::Read,
                            &physAddr,
                            &leafAperture,
@@ -1191,7 +1191,7 @@ GAMresult ComputeEngine::readAndValidateQmd(memory::Aperture          instBlockA
         }
 
         remaining -= chunkLength;
-        cursor += chunkLength;
+        currentAddress += chunkLength;
         offset += static_cast<std::size_t>(chunkLength);
     }
 

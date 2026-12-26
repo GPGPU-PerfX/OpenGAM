@@ -163,8 +163,8 @@ public:
                             std::uint32_t             data,
                             bool*                     pMmuTranslationFault = nullptr);
 
-    // Clear queued grids, advance the reset generation, reset the Cooperative Thread Array (CTA) distributor cursor,
-    // and leave method state on each channel unchanged.
+    // Clear queued grids, advance the reset generation, reset the Cooperative Thread Array (CTA) distributor next SM
+    // index, and leave method state on each channel unchanged.
     void reset();
 
     // Return true when the worker queue holds no grids.

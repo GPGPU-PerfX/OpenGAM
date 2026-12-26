@@ -9,7 +9,7 @@
  * GPU.
  *
  * A `gam::compute::CtaDistributor` holds non-owning pointers to every Streaming Multiprocessor (SM) in Graphics
- * Processing Cluster (GPC), Texture Processing Cluster (TPC), SM order and a cross-grid round-robin cursor. It is owned
+ * Processing Cluster (GPC), Texture Processing Cluster (TPC), SM order and a cross-grid next SM index. It is owned
  * by `gam::compute::ComputeEngine`.
  */
 
@@ -57,7 +57,7 @@ public:
     // Not assignable.
     CtaDistributor& operator=(const CtaDistributor&) = delete;
 
-    // Reset the round-robin Streaming Multiprocessor (SM) cursor.
+    // Reset the next Streaming Multiprocessor (SM) index for CTA launch.
     void reset();
 
     // Return the number of Streaming Multiprocessors (SMs) owned by this distributor view.

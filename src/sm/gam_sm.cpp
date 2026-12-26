@@ -199,14 +199,14 @@ GAMresult Sm::readVirtual(gmmu::Gmmu*             pGmmu,
         return result;
     }
 
-    auto*         pBytes    = static_cast<std::uint8_t*>(pDst);
-    std::uint64_t remaining = size;
-    std::uint64_t cursor    = virtAddr;
-    std::size_t   offset    = 0;
+    auto*         pBytes         = static_cast<std::uint8_t*>(pDst);
+    std::uint64_t remaining      = size;
+    std::uint64_t currentAddress = virtAddr;
+    std::size_t   offset         = 0;
 
     while (remaining > 0U)
     {
-        const std::uint64_t pageRemain  = gmmu::kPageSize - (cursor & (gmmu::kPageSize - 1U));
+        const std::uint64_t pageRemain  = gmmu::kPageSize - (currentAddress & (gmmu::kPageSize - 1U));
         std::uint64_t       chunkLength = remaining;
         if (chunkLength > pageRemain)
         {
@@ -220,7 +220,7 @@ GAMresult Sm::readVirtual(gmmu::Gmmu*             pGmmu,
                            pPhysicalMemory,
                            instBlockAperture,
                            instBlockPhysAddr,
-                           cursor,
+                           currentAddress,
                            gmmu::AccessType::Read,
                            &physAddr,
                            &leafAperture,
@@ -239,7 +239,7 @@ GAMresult Sm::readVirtual(gmmu::Gmmu*             pGmmu,
         }
 
         remaining -= chunkLength;
-        cursor += chunkLength;
+        currentAddress += chunkLength;
         offset += static_cast<std::size_t>(chunkLength);
     }
 
@@ -279,14 +279,14 @@ GAMresult Sm::writeVirtual(gmmu::Gmmu*             pGmmu,
         return result;
     }
 
-    const auto*   pBytes    = static_cast<const std::uint8_t*>(pSrc);
-    std::uint64_t remaining = size;
-    std::uint64_t cursor    = virtAddr;
-    std::size_t   offset    = 0;
+    const auto*   pBytes         = static_cast<const std::uint8_t*>(pSrc);
+    std::uint64_t remaining      = size;
+    std::uint64_t currentAddress = virtAddr;
+    std::size_t   offset         = 0;
 
     while (remaining > 0U)
     {
-        const std::uint64_t pageRemain  = gmmu::kPageSize - (cursor & (gmmu::kPageSize - 1U));
+        const std::uint64_t pageRemain  = gmmu::kPageSize - (currentAddress & (gmmu::kPageSize - 1U));
         std::uint64_t       chunkLength = remaining;
         if (chunkLength > pageRemain)
         {
@@ -300,7 +300,7 @@ GAMresult Sm::writeVirtual(gmmu::Gmmu*             pGmmu,
                            pPhysicalMemory,
                            instBlockAperture,
                            instBlockPhysAddr,
-                           cursor,
+                           currentAddress,
                            gmmu::AccessType::Write,
                            &physAddr,
                            &leafAperture,
@@ -319,7 +319,7 @@ GAMresult Sm::writeVirtual(gmmu::Gmmu*             pGmmu,
         }
 
         remaining -= chunkLength;
-        cursor += chunkLength;
+        currentAddress += chunkLength;
         offset += static_cast<std::size_t>(chunkLength);
     }
 
@@ -1808,7 +1808,7 @@ void Sm::cancelResidentCta()
     m_residentCtas.clear();
     for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
     {
-        m_warpSchedulers[partitionIndex].clearCursor();
+        m_warpSchedulers[partitionIndex].clearNextWarp();
     }
 }
 
@@ -1826,7 +1826,7 @@ void Sm::releaseResidentCta(std::uint32_t residentIndex)
     {
         for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
         {
-            m_warpSchedulers[partitionIndex].clearCursor();
+            m_warpSchedulers[partitionIndex].clearNextWarp();
         }
     }
 }
@@ -2135,14 +2135,14 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     m_residentCtas.push_back(std::move(residentCta));
     ++m_nextResidentSerial;
 
-    // A Cooperative Thread Array (CTA) installed on an empty Streaming Multiprocessor (SM) starts every partition
-    // cursor at the first candidate. Installing while other Cooperative Thread Arrays (CTAs) are resident keeps the
-    // cursors, so their round-robin order is not restarted.
+    // A Cooperative Thread Array (CTA) installed on an empty Streaming Multiprocessor (SM) starts the next warp of
+    // every partition at the first candidate. Installing while other Cooperative Thread Arrays (CTAs) are resident
+    // keeps the next warps, so their round-robin order is not restarted.
     if (smWasEmpty)
     {
         for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
         {
-            m_warpSchedulers[partitionIndex].startCursorAtFirstCandidate();
+            m_warpSchedulers[partitionIndex].startAtFirstCandidate();
         }
     }
 
@@ -2254,7 +2254,7 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
         ++issuedCount;
         ++m_lastLaunchResult.issuedWarpInstructionCount;
 
-        m_warpSchedulers[partitionIndex].advanceCursorAfterIssue(candidates[partitionIndex], issuedCandidateIndex);
+        m_warpSchedulers[partitionIndex].advanceToNextWarpAfterIssue(candidates[partitionIndex], issuedCandidateIndex);
     }
 
     if (issueFailed)
@@ -2307,14 +2307,14 @@ void Sm::WarpScheduler::setPartitionIndex(std::uint32_t partitionIndex)
 }
 
 // =====================================================================================================================
-void Sm::WarpScheduler::startCursorAtFirstCandidate()
+void Sm::WarpScheduler::startAtFirstCandidate()
 {
     m_nextResidentSerial = 0;
     m_nextWarpIndex      = 0;
 }
 
 // =====================================================================================================================
-void Sm::WarpScheduler::clearCursor()
+void Sm::WarpScheduler::clearNextWarp()
 {
     m_nextResidentSerial = 0;
     m_nextWarpIndex      = 0;
@@ -2355,8 +2355,8 @@ std::uint32_t Sm::WarpScheduler::selectWarp(const std::vector<PartitionWarpCandi
 }
 
 // =====================================================================================================================
-void Sm::WarpScheduler::advanceCursorAfterIssue(const std::vector<PartitionWarpCandidate>& candidates,
-                                                std::uint32_t                              issuedCandidateIndex)
+void Sm::WarpScheduler::advanceToNextWarpAfterIssue(const std::vector<PartitionWarpCandidate>& candidates,
+                                                    std::uint32_t                              issuedCandidateIndex)
 {
     const std::uint32_t candidateCount = static_cast<std::uint32_t>(candidates.size());
     GAM_ASSERT(issuedCandidateIndex < candidateCount);

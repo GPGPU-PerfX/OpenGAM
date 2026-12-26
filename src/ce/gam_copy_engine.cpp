@@ -229,14 +229,14 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
     }
 
     std::uint8_t  chunk[kCopyChunkSize];
-    std::uint64_t remaining = length;
-    std::uint64_t srcCursor = srcAddr;
-    std::uint64_t dstCursor = dstAddr;
+    std::uint64_t remaining         = length;
+    std::uint64_t currentSrcAddress = srcAddr;
+    std::uint64_t currentDstAddress = dstAddr;
 
     while (remaining > 0U)
     {
-        const std::uint64_t srcPageRemain = gmmu::kPageSize - (srcCursor & (gmmu::kPageSize - 1U));
-        const std::uint64_t dstPageRemain = gmmu::kPageSize - (dstCursor & (gmmu::kPageSize - 1U));
+        const std::uint64_t srcPageRemain = gmmu::kPageSize - (currentSrcAddress & (gmmu::kPageSize - 1U));
+        const std::uint64_t dstPageRemain = gmmu::kPageSize - (currentDstAddress & (gmmu::kPageSize - 1U));
         std::uint64_t       chunkLength   = remaining;
         if (chunkLength > srcPageRemain)
         {
@@ -251,13 +251,13 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
             chunkLength = kCopyChunkSize;
         }
 
-        std::uint64_t    srcPhys     = srcCursor;
+        std::uint64_t    srcPhys     = currentSrcAddress;
         memory::Aperture srcAperture = srcPhysAperture;
         if (srcVirtual)
         {
             result = translate(instBlockAperture,
                                instBlockPhysAddr,
-                               srcCursor,
+                               currentSrcAddress,
                                gmmu::AccessType::Read,
                                &srcPhys,
                                &srcAperture,
@@ -269,13 +269,13 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
             }
         }
 
-        std::uint64_t    dstPhys     = dstCursor;
+        std::uint64_t    dstPhys     = currentDstAddress;
         memory::Aperture dstAperture = dstPhysAperture;
         if (dstVirtual)
         {
             result = translate(instBlockAperture,
                                instBlockPhysAddr,
-                               dstCursor,
+                               currentDstAddress,
                                gmmu::AccessType::Write,
                                &dstPhys,
                                &dstAperture,
@@ -302,8 +302,8 @@ GAMresult CopyEngine::copyBytes(memory::Aperture             instBlockAperture,
         }
 
         remaining -= chunkLength;
-        srcCursor += chunkLength;
-        dstCursor += chunkLength;
+        currentSrcAddress += chunkLength;
+        currentDstAddress += chunkLength;
     }
 
     return result;

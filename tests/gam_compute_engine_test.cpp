@@ -1950,7 +1950,7 @@ TEST_F(GamCtaScheduling2x2x1Test, FewerCtasThanSmsLeaveTrailingSmsIdle)
     EXPECT_FALSE(getSmFlat(3)->lastLaunchResult().launched);
 }
 
-TEST_F(GamCtaScheduling2x2x1Test, ConsecutiveSmallGridsContinueRoundRobinCursor)
+TEST_F(GamCtaScheduling2x2x1Test, ConsecutiveSmallGridsContinueNextSmIndex)
 {
     ASSERT_EQ(smCount(), 4);
     setupChannel(1);
@@ -2098,7 +2098,7 @@ TEST_F(GamCtaScheduling2x2x1Test, ZeroGridDimensionSucceedsWithoutCtas)
     }
 }
 
-TEST_F(GamCtaScheduling2x1x1Test, ResetClearsRoundRobinCursor)
+TEST_F(GamCtaScheduling2x1x1Test, ResetClearsNextSmIndex)
 {
     ASSERT_EQ(smCount(), 2);
     setupChannel(1);

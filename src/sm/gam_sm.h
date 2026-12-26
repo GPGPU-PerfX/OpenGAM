@@ -390,38 +390,39 @@ private:
 
     // Warp scheduler of one partition of this Streaming Multiprocessor (SM). Each partition has its own warp
     // scheduler, which selects at most one warp of that partition per SM step by round-robin. The scheduler keeps
-    // its partition index and its round-robin cursor, and reads the resident warps passed by the SM instead of
+    // its partition index and its next warp, and reads the resident warps passed by the SM instead of
     // keeping its own warp pool.
     class WarpScheduler
     {
     public:
-        // Construct a warp scheduler whose partition index and round-robin cursor are both 0. The Streaming
+        // Construct a warp scheduler whose partition index and next warp are both 0. The Streaming
         // Multiprocessor (SM) assigns the partition index when it is constructed.
         WarpScheduler();
 
         // Set the partition of the Streaming Multiprocessor (SM) that this warp scheduler serves.
         void setPartitionIndex(std::uint32_t partitionIndex);
 
-        // Start the round-robin cursor before the first candidate, so the first selection starts at the first warp of
+        // Start the next warp before the first candidate, so the first selection starts at the first warp of
         // the partition.
-        void startCursorAtFirstCandidate();
+        void startAtFirstCandidate();
 
-        // Clear the round-robin cursor when no Cooperative Thread Array (CTA) remains resident.
-        void clearCursor();
+        // Clear the next warp when no Cooperative Thread Array (CTA) remains resident.
+        void clearNextWarp();
 
         // Select the warp that this scheduler issues in this Streaming Multiprocessor (SM) step. candidates lists the
         // warps of this scheduler's partition across all resident Cooperative Thread Arrays (CTAs), ordered by
-        // resident serial number and then by warp index. Starting from the round-robin cursor, walk the candidates in
+        // resident serial number and then by warp index. Starting from the next warp, walk the candidates in
         // that order and wrap around, and return the index of the first candidate that could issue at the start of the
-        // step. Return the candidate count when the partition has no candidate or no candidate could issue. The cursor
-        // names the candidate at which the walk starts by resident serial number and warp index; when that candidate
-        // is gone, the walk starts at the next candidate after it, or at the first candidate when none follows.
+        // step. Return the candidate count when the partition has no candidate or no candidate could issue. The next
+        // warp names the candidate at which the walk starts by resident serial number and warp index; when that
+        // candidate is gone, the walk starts at the next candidate after it, or at the first candidate when none
+        // follows.
         std::uint32_t selectWarp(const std::vector<PartitionWarpCandidate>& candidates) const;
 
-        // Move the round-robin cursor to the candidate after candidates[issuedCandidateIndex], or to the first
+        // Move the next warp to the candidate after candidates[issuedCandidateIndex], or to the first
         // candidate when the issued candidate is the last one.
-        void advanceCursorAfterIssue(const std::vector<PartitionWarpCandidate>& candidates,
-                                     std::uint32_t                              issuedCandidateIndex);
+        void advanceToNextWarpAfterIssue(const std::vector<PartitionWarpCandidate>& candidates,
+                                         std::uint32_t                              issuedCandidateIndex);
 
     private:
         // Partition of the Streaming Multiprocessor (SM) that this warp scheduler serves.
