@@ -139,7 +139,8 @@ inline constexpr std::uint16_t kOpcodeLdc = 0x7b82U;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeUldc = 0x7ab9U;
 
-// Fields shared by the three admitted IADD3 forms, each with the zero register as the third source.
+// Fields shared by the three admitted IADD3 forms. The register and uniform-register forms use the zero register as
+// the third source. The immediate form can use another general-purpose register as the third source.
 // lo[15:12] = 0x7, unpredicated predicate field.
 // lo[23:16] = destination general-purpose register.
 // lo[31:24] = first source general-purpose register.
@@ -163,10 +164,21 @@ inline constexpr std::uint16_t kOpcodeUldc = 0x7ab9U;
 // Opcode in the first two little-endian bytes of a three-register IADD3 with general-purpose sources.
 inline constexpr std::uint16_t kOpcodeIadd3Register = 0x7210U;
 
-// IADD3 Rd, Ra, imm, RZ
+// IADD3 Rd, Ra, imm, Rc
 // IADD3 with a 32-bit immediate second source.
-// lo[11:0] = 0x810, opcode bits.
+// lo[11:0] = 0x810, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register.
 // lo[63:32] = 32-bit immediate second source. Negative immediates are stored in two's complement.
+// hi[7:0] = third source general-purpose register. The index 255 is the zero register. The dumped form
+// IADD3 Rd, -Ra, imm, Rc uses a third source that is not the zero register.
+// hi[8] = 1 when the first source is negated, printed as -Ra.
+// hi[11] = 1 when the third source is negated, printed as -Rc.
+// hi[15:12] = 0xe in the dumped form. hi[22:16] = 0x7f and hi[26:23] = 0xf in the dumped form.
+// hi[19:17] and hi[22:20] print a predicate destination when flipped. The dumped form prints no predicate
+// destination. The decoder does not write a predicate destination.
+// hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
 // Opcode in the first two little-endian bytes of an IADD3 with an immediate second source.
 inline constexpr std::uint16_t kOpcodeIadd3Immediate = 0x7810U;
 
@@ -240,8 +252,9 @@ inline constexpr std::uint16_t kOpcodeLdg = 0x7981U;
 // hi[7:0] = 0 in every S2R dump.
 // hi[15:8] = special register index. The admitted indices are 0x21, 0x22, and 0x23 for the thread-index special
 // register X, Y, and Z components, 0x25, 0x26, and 0x27 for the Cooperative Thread Array (CTA) index special
-// register X, Y, and Z components, 0x00 for the lane index within the warp, and 0x39 for the mask of lanes whose
-// lane id is less than the current lane. Other indices are not admitted by this S2R form.
+// register X, Y, and Z components, 0x00 for the lane index within the warp, 0x39 for the mask of lanes whose
+// lane id is less than the current lane, and 0x2f for the shared-window high word, printed as SR_SWINHI. Other
+// indices are not admitted by this S2R form.
 // hi[23:16] = 0 and hi[31:24] = 0 in every S2R dump. hi[40:32] = 0.
 // hi[45:41] and hi[48:46] are control bits that vary between dumps. hi[54:49] = 7 and hi[63:55] = 0 in every S2R
 // dump.
@@ -258,7 +271,8 @@ inline constexpr std::uint16_t kOpcodeS2r = 0x7919U;
 // lo[63:32] = 32-bit immediate second source (multiplier). Negative immediates are stored in two's complement.
 // hi[7:0] = addend general-purpose register.
 // hi[11:8] = 0x0 for the unsigned form printed as IMAD.U32, and 0x2 for the signed form printed as IMAD.
-// Other values of hi[11:8] select carry, negate, or other forms; the decoder does not admit them.
+// hi[11:8] = 0xa negates the addend, printed as IMAD.IADD Rd, Ra, imm, -Rc.
+// Other values of hi[11:8] select carry or other forms; the decoder does not admit them.
 // hi[15:12] = 0 in every admitted dump. hi[23:16] = 0x8e and hi[31:24] = 0x7 in every admitted dump of this form.
 // hi[40:32] = 0. hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps.
 // The result written to the destination is the low 32 bits of (extended multiplicand * extended multiplier + addend).
@@ -766,6 +780,9 @@ enum class LeaSecondSourceKind : std::uint32_t
 
     // Second source is a uniform register.
     UniformRegister = 1,
+
+    // Second source is a general-purpose register.
+    GeneralPurposeRegister = 2,
 };
 
 /** Source kind for a decoded UMOV instruction. */
@@ -952,6 +969,27 @@ inline constexpr std::uint16_t kOpcodeWarpsyncAll = 0x7948U;
 // Each result bit is lookup-table bit ((a << 2) | (b << 1) | c) of the three source bits.
 inline constexpr std::uint16_t kOpcodeLop3Register = 0x7212U;
 inline constexpr std::uint16_t kOpcodeLop3Uniform  = 0x7c12U;
+
+// LOP3.LUT Rd, Ra, imm, Rc, lut
+// LOP3.LUT Pd, Rd, Ra, imm, Rc, lut
+// Three-source logic operation with an immediate second source and an 8-bit lookup table.
+// lo[11:0] = 0x812, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register.
+// lo[63:32] = 32-bit immediate second source.
+// hi[7:0] = third source general-purpose register. The index 255 is the zero register.
+// hi[15:8] = 8-bit lookup table. The dumped immediate forms use 0xc0.
+// hi[16] = 1 prints LOP3.LUT.PAND. The dumped forms have hi[16] = 0.
+// hi[19:17] = predicate destination. 7 means no predicate destination is printed. Flipping hi[17], hi[18], or hi[19]
+// prints P6, P5, or P3 when the base form prints no predicate destination, and changes the printed predicate
+// destination when the base form prints one.
+// hi[22:20] = 0 in the dumped forms.
+// hi[26:23] = predicate field printed after the lookup table, with the same encoding as the instruction predicate
+// field. The dumped forms are 0xf, printed as !PT.
+// hi[31:27] = 0 in the dumped forms. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[58] and hi[60] print .reuse on
+// the first source and the third source. hi[63:55] = 0 aside from those reuse bits.
+inline constexpr std::uint16_t kOpcodeLop3Immediate = 0x7812U;
 
 // POPC Rd, Ra
 // Population count of a general-purpose register.
@@ -1148,8 +1186,59 @@ enum class DecodedOpcode : std::uint32_t
     // Warp shuffle by index.
     ShflIdx = 36,
 
+    // Move a 32-bit immediate into a general-purpose register.
+    MovImmediate = 37,
+
+    // Funnel shift.
+    Shf = 38,
+
+    // High half of a shifted effective address.
+    LeaHi = 39,
+
+    // Packed half multiply-add used by the dumped kernels to materialize a 32-bit immediate.
+    Hfma2Mma = 40,
+
+    // Warp reduction into a uniform register.
+    Redux = 41,
+
+    // Predicate vote across active lanes.
+    VoteAny = 42,
+
+    // Mask of active lanes whose source equals this lane's source.
+    MatchAny = 43,
+
+    // Warp shuffle by butterfly.
+    ShflBfly = 44,
+
+    // Generic 32-bit load.
+    LdE = 45,
+
+    // Generic 32-bit store.
+    StE = 46,
+
+    // Generic 32-bit atomic.
+    AtomE = 47,
+
+    // Branch when the lanes covered by the mask are divergent.
+    BraDiv = 48,
+
+    // Set a convergence barrier.
+    Bssy = 49,
+
+    // Sync a convergence barrier.
+    Bsync = 50,
+
+    // Warp sync, including the collective form.
+    Warpsync = 51,
+
+    // End of a collective region.
+    EndCollective = 52,
+
+    // Uniform find-leading-one.
+    UfloU32 = 53,
+
     // Opcode outside the supported subset.
-    Unsupported = 37,
+    Unsupported = 54,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1258,6 +1347,9 @@ struct DecodedInstruction
     // True when LOP3 takes its second source from a uniform register.
     bool lop3SecondSourceIsUniform;
 
+    // True when LOP3 takes its second source from a 32-bit immediate.
+    bool lop3SecondSourceIsImmediate;
+
     // True when the IMAD register form negates the addend.
     bool imadNegateAddend;
 
@@ -1290,6 +1382,54 @@ struct DecodedInstruction
 
     // True when IADD3 negates its register second source.
     bool iadd3NegateSecondSource;
+
+    // Third general-purpose source for IADD3. The zero register contributes 0.
+    std::uint32_t iadd3ThirdSourceRegister;
+
+    // True when IADD3 negates its third source.
+    bool iadd3NegateThirdSource;
+
+    // Predicate destination for LOP3. 7 means the predicate result is not written.
+    std::uint32_t lop3DestinationPredicate;
+
+    // Atomic operation code: 0 add, 5 and, 6 or.
+    std::uint32_t atomOperation;
+
+    // Shift amount source for SHF. True when the shift amount is a register.
+    bool shfShiftIsRegister;
+
+    // True when SHF uses the wrap shift amount.
+    bool shfWrap;
+
+    // True when SHF returns the high 32 bits of the funnel.
+    bool shfHigh;
+
+    // True when SHF shifts left.
+    bool shfLeft;
+
+    // True when the SHF high source is an immediate.
+    bool shfHighSourceIsImmediate;
+
+    // Second-source kind for LEA.HI.
+    LeaSecondSourceKind leaHiSecondSourceKind;
+
+    // Reduction operation: 0 and, 1 or, 3 sum.
+    std::uint32_t reduxOperation;
+
+    // Source predicate field for VOTE.ANY, encoded like an instruction predicate.
+    std::uint32_t voteSourcePredicate;
+
+    // True when the SHFL.BFLY delta and clamp are registers.
+    bool shflRegisterSources;
+
+    // SHFL.BFLY delta immediate.
+    std::uint32_t shflDeltaImmediate;
+
+    // Uniform register holding the BRA.DIV lane mask.
+    std::uint32_t branchMaskUniformRegister;
+
+    // True when BRA.DIV inverts the lane mask.
+    bool branchMaskInverted;
 };
 
 // Store one 16-byte instruction word from little-endian lo and hi halves.
@@ -1379,6 +1519,355 @@ inline void setInstructionPredicateField(std::uint8_t* pOut, std::uint32_t predi
     pOut[1] = static_cast<std::uint8_t>((pOut[1] & 0x0fU) | ((predicateField & 0xfU) << 4));
 }
 
+// MOV Rd, imm
+// Move a 32-bit immediate into a general-purpose register.
+// lo[11:0] = 0x802, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = 0 in the dumped immediate MOV. Flipping any bit of lo[31:24] does not change the printed instruction.
+// lo[63:32] = 32-bit immediate.
+// hi[7:0] = 0 in the dumped immediate MOV. Flipping any bit of hi[7:0] does not change the printed instruction.
+// hi[11:8] = 0xf in the dumped immediate MOV. Flipping hi[8], hi[9], hi[10], or hi[11] makes the disassembly print an
+// extra operand 0xe, 0xd, 0xb, or 0x7 after the immediate. The dumps do not show what that operand controls, and the
+// decoder does not interpret hi[11:8].
+// hi[26:12] = 0 in the dumped immediate MOV. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
+inline constexpr std::uint16_t kOpcodeMovImmediate = 0x7802U;
+
+// SHF.R.U32.HI Rd, Ra, imm, Rc
+// SHF.L.U32 Rd, Ra, Rb, Rc
+// SHF.L.W.U32.HI Rd, Ra, Rb, imm
+// Funnel shift of the 64-bit value formed by the high source Rc and the low source Ra.
+// lo[11:0] selects the source form: 0x819 immediate shift amount, 0x219 register shift amount with a register high
+// source, 0x419 register shift amount with an immediate high source.
+// lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = low source general-purpose register Ra.
+// lo[39:32] = shift-amount register when the shift amount is a register and the high source is a register, and the
+// low 8 bits of the immediate when the shift amount or the high source is immediate.
+// lo[63:32] = immediate shift amount when the shift amount is immediate, or the immediate high source when the high
+// source is immediate. The register-shift form with a register high source has lo[63:40] = 0 in the dumped form, and
+// flipping any bit of lo[63:40] does not change the printed instruction.
+// hi[7:0] = high source general-purpose register when the high source is a register. When the high source is
+// immediate, hi[7:0] = shift-amount register.
+// hi[8] = 0 in the dumped forms. Flipping hi[8] does not change the printed instruction.
+// hi[9] = 1 selects the signed form printed as .S32. hi[10] = 1 selects the 64-bit form printed as .U64. The dumped
+// forms have hi[10:9] = 0 and are printed as .U32.
+// hi[11] = 1 for the wrap form, printed as .W. The wrap form uses the shift amount modulo 32. The clamp form limits
+// the shift amount to 32.
+// hi[12] = 0 for a left shift, printed as .L, and 1 for a right shift, printed as .R.
+// hi[15:13] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[16] = 1 when the result is the high 32 bits of the shifted 64-bit value, printed as .HI. hi[16] = 0 returns the
+// low 32 bits.
+// hi[26:17] = 0 in the dumped forms. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[58], hi[59], and hi[60] print
+// .reuse on Ra, the shift-amount register, and the high source. hi[63:55] = 0 aside from those reuse bits.
+inline constexpr std::uint16_t kOpcodeShfImmediateShift = 0x7819U;
+inline constexpr std::uint16_t kOpcodeShfRegisterShift  = 0x7219U;
+inline constexpr std::uint16_t kOpcodeShfImmediateHigh  = 0x7419U;
+
+// LEA.HI Rd, Ra, imm, Rc, shift
+// LEA.HI Rd, Ra, Rb, Rc, shift
+// High 32 bits of a shifted effective address.
+// Rd = high32((Ra << shift) + Rb + Rc), with the sum formed before the high half is taken. The dumped forms use
+// shift 0x1b, so the result is (Ra >> 5) + second + third.
+// The immediate form uses lo[11:0] = 0x811, the same opcode bits as LEA. hi[16] = 1 selects LEA.HI.
+// The register form uses lo[11:0] = 0x211.
+// lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register Ra.
+// Immediate form: lo[63:32] = 32-bit immediate second source.
+// Register form: lo[39:32] = second source general-purpose register. lo[62:40] = 0 in the dumped register form, and
+// flipping any bit of lo[62:40] does not change the printed instruction. lo[63] = 1 negates the register second
+// source, printed as -Rb.
+// hi[7:0] = third source general-purpose register. The index 255 is the zero register.
+// hi[8] = 1 negates Ra, printed as -Ra.
+// hi[9] = 1 selects the form printed as LEA.HI.SX32. hi[10] = 1 selects the form printed as LEA.HI.X, which also
+// prints a trailing !PT. The dumped forms have hi[10:9] = 0.
+// hi[15:11] = shift count.
+// hi[16] = 1 selects LEA.HI. hi[16] = 0 prints LEA.
+// hi[19:17] = predicate destination. 7 means no predicate destination is printed. Flipping hi[17], hi[18], or hi[19]
+// prints P6, P5, or P3. The decoder does not write a predicate destination.
+// hi[22:20] = 0 in the dumped forms. hi[26:23] = 0xf in the dumped forms. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeLeaHiRegister = 0x7211U;
+
+// HFMA2.MMA Rd, -RZ, RZ, 0, imm
+// Packed half-precision multiply-add. The dumped form multiplies the negated zero register by the zero register and
+// adds the packed immediate pair, so Rd receives the 32 bits of that immediate pair.
+// lo[11:0] = 0x435, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register, 0xff for the zero register. The decoder admits only 0xff.
+// lo[47:32] = low 16-bit immediate half, printed as the last operand. lo[63:48] = high 16-bit immediate half,
+// printed as the operand before it. The dumped forms use 0 in the high half.
+// hi[7:0] = second source general-purpose register, 0xff for the zero register. The decoder admits only 0xff.
+// hi[8] = 1 when the first source is negated. The dumped form negates the zero register. The decoder admits only the
+// negated form.
+// hi[9] = 1 prints the first source as -|Ra|. hi[11:10] = 0 in the dumped form.
+// hi[12] prints .FMZ, hi[13] prints .SAT, hi[14] prints .INVALID1, hi[15] prints .RELU and a trailing P0, and hi[16]
+// prints .FTZ. The dumped form has hi[16:12] = 0.
+// hi[18:17] = 0 in the dumped form. hi[19] = 1 prints the second source as |Rb|. hi[20] = 1 negates the second
+// source. hi[21] = 1 prints .BF16_V2. hi[26:22] = 0 in the dumped form. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[58] and hi[59] print .reuse on the first and second
+// sources. hi[63:55] = 0 aside from those reuse bits.
+inline constexpr std::uint16_t kOpcodeHfma2Mma = 0x7435U;
+
+// REDUX URd, Ra
+// REDUX.OR URd, Ra
+// REDUX.SUM URd, Ra
+// Warp reduction of Ra across active lanes at this program counter. The result is written to a uniform register.
+// lo[11:0] = 0x3c4, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[21:16] = destination uniform register, a 6-bit index from 0 to 63.
+// lo[23:22] = 0 in the dumped forms. Flipping either bit does not change the printed instruction.
+// lo[31:24] = source general-purpose register.
+// lo[63:32] = 0 in the dumped forms. Flipping any bit of lo[63:32] does not change the printed instruction.
+// hi[7:0] = 0 and hi[8] = 0 in the dumped forms.
+// hi[9] = 1 selects the signed form printed as .S32. The dumped forms have hi[9] = 0.
+// hi[13:10] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[15:14] = operation: 0 AND, printed as REDUX, 1 OR, 2 XOR, 3 SUM. The dumped kernels use AND, OR, and SUM.
+// hi[16] = 1 selects MIN when hi[15:14] = 0 and MAX when hi[15:14] = 1, and prints REDUX.INVALID7 when
+// hi[15:14] = 3. The dumped forms have hi[16] = 0. The decoder admits only AND, OR, and SUM.
+// hi[26:17] = 0 in the dumped forms. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeRedux = 0x73c4U;
+
+// VOTE.ANY Pd, Ps
+// Pd is true when any active lane at this program counter has source predicate Ps true.
+// lo[11:0] = 0x806, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = optional ballot destination general-purpose register. The dumped form uses 0xff and writes no ballot.
+// lo[31:24] = 0 and lo[63:32] = 0 in the dumped forms. Flipping any of these bits does not change the printed
+// instruction.
+// hi[7:0] = 0 in the dumped forms.
+// hi[8] = 1 selects VOTE.ANY. hi[8] = 0 prints VOTE.ALL. The decoder admits only hi[8] = 1.
+// hi[9] = 1 prints VOTE.INVALID3. hi[16:10] = 0 in the dumped forms.
+// hi[19:17] = destination predicate P0 through P6.
+// hi[22:20] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[25:23] = source predicate. hi[26] = 1 when the source predicate is negated.
+// hi[31:27] = 0. hi[40:32] = 0. hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeVote = 0x7806U;
+
+// MATCH.ANY Rd, Ra
+// Rd receives the mask of active lanes at this program counter whose Ra equals this lane's Ra.
+// lo[11:0] = 0x3a1, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = source general-purpose register.
+// lo[63:32] = 0 in the dumped form. Flipping any bit of lo[63:32] does not change the printed instruction.
+// hi[7:0] = 0 and hi[8] = 0 in the dumped form.
+// hi[9] = 1 prints MATCH.ANY.U64. hi[14:10] = 0 in the dumped form.
+// hi[15] = 1 prints MATCH.ALL with a predicate destination PT. The dumped form has hi[15] = 0.
+// hi[26:16] = 0xe in the dumped form. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeMatchAny = 0x73a1U;
+
+// SHFL.BFLY Pd, Rd, Ra, imm, imm
+// SHFL.BFLY Pd, Rd, Ra, Rb, Rc
+// Butterfly shuffle. The source lane is this lane XOR the delta.
+// Immediate form lo[11:0] = 0xf89. Register form lo[11:0] = 0x389.
+// lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = source general-purpose register whose value is shuffled.
+// Immediate form: lo[39:32] = 0 in the dumped form, and flipping any bit of lo[39:32] does not change the printed
+// instruction. lo[52:40] = clamp immediate. lo[57:53] = delta immediate.
+// Register form: lo[39:32] = delta register. lo[57:40] = 0 in the dumped form, and flipping any bit of lo[57:40]
+// does not change the printed instruction. hi[7:0] = clamp register.
+// lo[59:58] = mode: 3 BFLY, 2 DOWN, 1 UP. The dumped butterfly forms have mode 3.
+// lo[63:60] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// Immediate form: hi[7:0] = 0 in the dumped form.
+// hi[16:8] = 0 in the dumped forms.
+// hi[19:17] = predicate destination. 7 is PT. The dumped immediate form prints PT, and the dumped register form
+// prints P1. The decoder does not write the predicate destination.
+// hi[26:20] = 0 in the dumped forms. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
+inline constexpr std::uint16_t kOpcodeShflBflyImmediate = 0x7f89U;
+inline constexpr std::uint16_t kOpcodeShflBflyRegister  = 0x7389U;
+
+// LD.E Rd, desc[URd][Ra.64+imm]
+// LD.E.STRONG.SM Rd, desc[URd][Ra.64+imm]
+// Generic 32-bit load. The same opcode bits 0x980 are used by LD.E.STRONG.GPU.
+// lo[11:0] = 0x980, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
+// lo[37:32] = descriptor uniform register, a 6-bit index from 0 to 63.
+// lo[39:38] = 0 in the dumped forms. Flipping either bit does not change the printed instruction.
+// lo[63:40] = signed 24-bit immediate byte offset added to the address register pair.
+// hi[3:0] = 0 in the dumped forms. Flipping hi[0], hi[1], hi[2], or hi[3] makes the disassembly print P6, P5, P3,
+// or !PT after the address. The dumps do not show whether a nonzero hi[3:0] changes the loaded value, and the
+// decoder does not interpret hi[3:0].
+// hi[5:4] = 0 in the dumped forms. Flipping hi[4] prints .LTC64B and flipping hi[5] prints .LTC128B.
+// hi[7:6] = 0 in the dumped forms.
+// hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0xd for 128 bits, and 0x1 for 8-bit unsigned. Only the
+// 32-bit form is admitted.
+// hi[12] = 0 for the descriptor form. hi[12] = 1 prints the address as [Ra.64+URd+imm].
+// hi[16:13] selects the printed memory modifier. The dumped LD.E form has hi[15:12] = 1 and prints no modifier. The
+// dumped LD.E.STRONG.SM form has hi[15:12] = 0xb. Flipping hi[13], hi[14], hi[15], or hi[16] changes the printed
+// modifier. The decoder admits these forms with the same width, because the loaded value does not depend on the
+// modifier.
+// hi[19:17] = 0 in the dumped forms.
+// hi[20] prints .EF, hi[21] prints .LU, and hi[22] prints .NA. The dumped forms have hi[22:20] = 0.
+// hi[26:23] = 0x8 in the dumped forms.
+// hi[27] = 0 for the descriptor form. hi[27] = 1 prints a non-descriptor address.
+// hi[31:28] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// The descriptor contents are not read and do not take part in the address.
+inline constexpr std::uint16_t kOpcodeLdE = 0x7980U;
+
+// ST.E desc[URd][Ra.64+imm], Rb
+// Generic 32-bit store.
+// lo[11:0] = 0x985, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = 0 in the dumped forms. Flipping any bit of lo[23:16] does not change the printed instruction.
+// lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
+// lo[39:32] = data general-purpose register.
+// lo[63:40] = signed 24-bit immediate byte offset added to the address register pair.
+// hi[5:0] = descriptor uniform register, a 6-bit index from 0 to 63. The dumped forms print UR6.
+// hi[7:6] = 0 in the dumped forms.
+// hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0xd for 128 bits, and 0x1 for 8-bit unsigned. Only the
+// 32-bit form is admitted.
+// hi[12] = 0 for the descriptor form. hi[12] = 1 prints the address as [Ra.64+URd+imm].
+// hi[16:13] selects the printed memory modifier. The dumped form has hi[15:12] = 1 and prints no modifier.
+// hi[19:17] = 0 in the dumped forms.
+// hi[20] prints .EF, hi[21] prints .LU, and hi[22] prints .NA. The dumped form has hi[22:20] = 0.
+// hi[26:23] = 0x8 in the dumped forms. hi[31:27] = 1. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// The descriptor contents are not read and do not take part in the address.
+inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
+
+// ATOM.E.AND.STRONG.SM Pd, Rd, desc[URd][Ra.64+imm], Rb
+// ATOM.E.OR.STRONG.SM Pd, Rd, desc[URd][Ra.64+imm], Rb
+// 32-bit SM-scoped strong atomic through a descriptor. ATOM.E.AND.STRONG.SM and ATOM.E.OR.STRONG.SM share opcode
+// bits 0x98a with ATOM.E.ADD.STRONG.GPU.
+// lo[11:0] = 0x98a, opcode bits. lo[15:12] = predicate field (same encoding as EXIT). The dumped AND forms use @P0,
+// @P1, and @P2.
+// lo[23:16] = destination general-purpose register, which receives the value before the operation. The index 255 is
+// the zero register, and that write is discarded.
+// lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
+// lo[39:32] = operand general-purpose register.
+// lo[63:40] = signed 24-bit immediate byte offset added to the address register pair.
+// hi[5:0] = descriptor uniform register, a 6-bit index from 0 to 63. The dumped forms print UR6.
+// hi[7:6] = 3 in the dumped forms. Flipping hi[7] prints the address as [Ra.64+URd]. Flipping hi[6] makes the
+// disassembly reject the word.
+// hi[11:8] = 0x1 in the dumped forms. Flipping hi[9] prints .S32, flipping hi[10] prints .64, and flipping hi[11]
+// prints .128.
+// hi[16:12] = 0xa in the dumped forms. Flipping hi[13], hi[14], hi[15], or hi[16] changes the printed scope or
+// cache modifier.
+// hi[19:17] = predicate destination. 7 is PT. The dumped forms print PT. The decoder does not write the predicate
+// destination.
+// hi[22:20] = 0 in the dumped forms. Flipping hi[20] prints .EF, flipping hi[21] prints .LU, and flipping hi[22]
+// prints .NA.
+// hi[26:23] = operation: 0 ADD, 5 AND, 6 OR. Flipping hi[23], hi[24], hi[25], or hi[26] of the AND form prints DEC,
+// XOR, MIN, or INVALID13. The decoder admits only ADD, AND, and OR.
+// hi[31:27] = 1. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
+// The descriptor contents are not read and do not take part in the address.
+
+// BRA.DIV URb, target
+// Branch when the active lanes covered by the lane mask are divergent, meaning some covered active lane has a
+// different program counter. Otherwise fall through.
+// lo[11:0] = 0x947, opcode bits shared with BRA. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = low 8 bits of the signed relative offset measured in 4-byte units.
+// lo[29:24] = lane-mask uniform register, a 6-bit index from 0 to 63.
+// lo[30] = 1 inverts the lane mask, printed as ~URb.
+// lo[31] = 0 in the dumped forms. Flipping lo[31] does not change the printed instruction.
+// lo[33:32] = 2 selects BRA.DIV. lo[33:32] = 0 is ordinary BRA. Flipping lo[32] prints BRA.CONV, and flipping
+// lo[33] prints BRA.INVALID0.
+// lo[63:34] = upper bits of that same offset. The branch target is PC + 16 + offset_in_4byte_units * 4, the same
+// rule as BRA.
+// hi[17:0] = 0 in the dumped forms. Flipping hi[0] through hi[17] changes the printed target, so these bits extend
+// the offset, and hi[17] is the sign bit of that extension.
+// hi[20:18] = 0 in the dumped forms.
+// hi[21] = 1 prints BRA.INC.DIV. hi[22] = 1 prints BRA.DEC.DIV. The dumped forms have hi[22:21] = 0.
+// hi[26:23] = predicate field printed before the lane mask, with the same encoding as the instruction predicate
+// field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// hi[27] = 1 in the dumped forms. hi[27] = 0 prints BRA.DIV without the lane-mask uniform register.
+// hi[31:28] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// When issue walks lanes one at a time, a sibling that already took the fall-through or taken target of this same
+// BRA.DIV in the current issue is not treated as pre-existing divergence.
+
+// BSSY Bb, target
+// Set convergence barrier Bb to the reconvergence target.
+// lo[11:0] = 0x945, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[19:16] = barrier index. The dumped forms use B0, B1, and B2.
+// lo[23:20] = 0 in the dumped forms. Flipping any bit of lo[23:20] does not change the printed instruction.
+// lo[33:24] = 0 in the dumped forms. Flipping any bit of lo[33:24] does not change the printed instruction.
+// lo[63:34] = signed relative offset of the reconvergence target, measured in 4-byte units. The target is
+// PC + 16 + offset * 4. lo[63] is the sign bit.
+// hi[22:0] = 0 in the dumped forms. Flipping any bit of hi[22:0] does not change the printed instruction.
+// hi[26:23] = predicate field printed before the barrier index, with the same encoding as the instruction predicate
+// field: 0x0 through 0x6 are P0 through P6, 0x7 is PT, 0x8 through 0xe are !P0 through !P6, and 0xf is !PT. The
+// dumped forms are 0x7 and print no predicate there. The decoder does not interpret hi[26:23].
+// hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// Execution advances to the next instruction. The barrier index and the reconvergence target are not recorded.
+inline constexpr std::uint16_t kOpcodeBssy = 0x7945U;
+
+// BSYNC Bb
+// Wait for convergence barrier Bb.
+// lo[11:0] = 0x941, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[19:16] = barrier index. The dumped forms use B0, B1, and B2.
+// lo[23:20] = 0 in the dumped forms. Flipping any bit of lo[23:20] does not change the printed instruction.
+// lo[63:24] = 0 in the dumped forms. Flipping any bit of lo[63:24] does not change the printed instruction.
+// hi[22:0] = 0 in the dumped forms. Flipping any bit of hi[22:0] does not change the printed instruction.
+// hi[26:23] = predicate field printed before the barrier index, with the same encoding as the instruction predicate
+// field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// Execution advances to the next instruction. The barrier index is not used to wait.
+inline constexpr std::uint16_t kOpcodeBsync = 0x7941U;
+
+// WARPSYNC Ra
+// WARPSYNC.COLLECTIVE Ra, target
+// Warp sync on the lane mask in Ra. The collective form opens a collective region that ends at ENDCOLLECTIVE.
+// lo[11:0] = 0x348, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = low 8 bits of the signed relative offset of the collective target, measured in 4-byte units. The
+// non-collective form has lo[23:16] = 0, and flipping any bit of lo[23:16] does not change the printed instruction.
+// lo[31:24] = lane-mask general-purpose register.
+// lo[33:32] = 0 in the dumped forms. Flipping either bit does not change the printed instruction.
+// lo[63:34] = next bits of that same offset. The target is PC + 16 + offset_in_4byte_units * 4.
+// hi[17:0] = further bits of that same offset. hi[17] is the sign bit.
+// hi[20:18] = 0 in the dumped forms.
+// hi[21] = 1 prints WARPSYNC.EXCLUSIVE on the non-collective form, and makes the disassembly reject the collective
+// form.
+// hi[22] = 1 for the collective form. hi[22] = 0 is WARPSYNC Ra.
+// hi[26:23] = predicate field printed before the lane mask, with the same encoding as the instruction predicate
+// field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
+// Execution advances to the next instruction. The lane mask and the collective target are not recorded.
+inline constexpr std::uint16_t kOpcodeWarpsync = 0x7348U;
+
+// ENDCOLLECTIVE
+// End a collective region and continue at the next instruction.
+// lo[11:0] = 0x91b, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[63:16] = 0 in the dumped forms. Flipping any bit of lo[63:16] does not change the printed instruction.
+// hi[22:0] = 0 in the dumped forms. Flipping any bit of hi[22:0] does not change the printed instruction.
+// hi[26:23] = predicate field printed after the instruction name, with the same encoding as the instruction
+// predicate field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
+inline constexpr std::uint16_t kOpcodeEndCollective = 0x791bU;
+
+// UFLO.U32 URd, URs
+// Find the bit index of the most significant set bit of a uniform register and write it to a uniform register.
+// When the source is zero, the destination is 0xffffffff.
+// lo[11:0] = 0x2bd, opcode bits. lo[15:12] = uniform predicate field. Flipping lo[12], lo[13], lo[14], or lo[15]
+// prints @UP6, @UP5, @UP3, or @!UPT.
+// lo[21:16] = destination uniform register, a 6-bit index from 0 to 63.
+// lo[23:22] = 0 in the dumped form. Flipping either bit does not change the printed instruction.
+// lo[31:24] = 0 in the dumped form. Flipping any bit of lo[31:24] does not change the printed instruction.
+// lo[37:32] = source uniform register, a 6-bit index from 0 to 63.
+// lo[62:38] = 0 in the dumped form. Flipping any bit of lo[62:38] does not change the printed instruction.
+// lo[63] = 1 prints the source as ~URs.
+// hi[8:0] = 0 in the dumped form.
+// hi[9] = 1 prints UFLO without .U32. hi[10] = 1 prints UFLO.U32.SH. The dumped form has hi[10:9] = 0.
+// hi[16:11] = 0 in the dumped form.
+// hi[19:17] = uniform predicate destination. 7 means no predicate destination is printed. Flipping hi[17], hi[18],
+// or hi[19] prints UP6, UP5, or UP3. The decoder does not write a predicate destination.
+// hi[26:20] = 0 in the dumped form. hi[31:27] = 1. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeUfloU32 = 0x72bdU;
+
+// Constant bank 0 offset of the shared-window base high word. S2R SR_SWINHI returns this word.
+inline constexpr std::uint32_t kSharedWindowBaseHighConstantOffset = 0x1cU;
+
 // Decode one 16-byte instruction word.
 inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
 {
@@ -1399,7 +1888,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBra & 0x0fffU))
     {
         const std::uint32_t mode = static_cast<std::uint32_t>((lo >> 32) & 0x3U);
-        if (mode != 0U)
+        if ((mode != 0U) && (mode != 2U))
         {
             decoded.opcode = DecodedOpcode::Unsupported;
         }
@@ -1407,10 +1896,18 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         {
             const std::int32_t  hipart = signExtend30(static_cast<std::uint32_t>(lo >> 34));
             const std::uint32_t mid    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.opcode             = DecodedOpcode::Bra;
+            decoded.opcode             = (mode == 2U) ? DecodedOpcode::BraDiv : DecodedOpcode::Bra;
             // Combine in unsigned form so a negative hipart does not left-shift a signed value.
             decoded.branchOffset4ByteUnits = static_cast<std::int32_t>((static_cast<std::uint32_t>(hipart) << 8) + mid);
+            decoded.branchMaskUniformRegister = static_cast<std::uint32_t>((lo >> 24) & 0x3fU);
+            decoded.branchMaskInverted        = ((lo >> 30) & 0x1U) != 0U;
         }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeMovImmediate & 0x0fffU))
+    {
+        decoded.opcode              = DecodedOpcode::MovImmediate;
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeMov & 0x0fffU))
     {
@@ -1481,30 +1978,26 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         }
         else
         {
-            decoded.opcode                  = DecodedOpcode::Iadd3;
-            decoded.destinationRegister     = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.sourceRegister          = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.secondSourceRegister    = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
-            decoded.iadd3SecondSourceKind   = Iadd3SecondSourceKind::Register;
-            decoded.iadd3NegateSecondSource = ((lo >> 63) & 0x1ULL) != 0ULL;
-            decoded.iadd3NegateFirstSource  = ((hi >> 8) & 0x1ULL) != 0ULL;
+            decoded.opcode                   = DecodedOpcode::Iadd3;
+            decoded.destinationRegister      = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister           = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.secondSourceRegister     = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.iadd3SecondSourceKind    = Iadd3SecondSourceKind::Register;
+            decoded.iadd3NegateSecondSource  = ((lo >> 63) & 0x1ULL) != 0ULL;
+            decoded.iadd3NegateFirstSource   = ((hi >> 8) & 0x1ULL) != 0ULL;
+            decoded.iadd3ThirdSourceRegister = kZeroRegisterIndex;
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd3Immediate & 0x0fffU))
     {
-        if ((hi & 0xffULL) != 0xffULL)
-        {
-            decoded.opcode = DecodedOpcode::Unsupported;
-        }
-        else
-        {
-            decoded.opcode                 = DecodedOpcode::Iadd3;
-            decoded.destinationRegister    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.sourceRegister         = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.immediate              = static_cast<std::uint32_t>(lo >> 32);
-            decoded.iadd3SecondSourceKind  = Iadd3SecondSourceKind::Immediate;
-            decoded.iadd3NegateFirstSource = ((hi >> 8) & 0x1ULL) != 0ULL;
-        }
+        decoded.opcode                   = DecodedOpcode::Iadd3;
+        decoded.destinationRegister      = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister           = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.immediate                = static_cast<std::uint32_t>(lo >> 32);
+        decoded.iadd3SecondSourceKind    = Iadd3SecondSourceKind::Immediate;
+        decoded.iadd3NegateFirstSource   = ((hi >> 8) & 0x1ULL) != 0ULL;
+        decoded.iadd3ThirdSourceRegister = static_cast<std::uint32_t>(hi & 0xffULL);
+        decoded.iadd3NegateThirdSource   = ((hi >> 11) & 0x1ULL) != 0ULL;
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd3Uniform & 0x0fffU))
     {
@@ -1514,12 +2007,13 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         }
         else
         {
-            decoded.opcode                 = DecodedOpcode::Iadd3;
-            decoded.destinationRegister    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.sourceRegister         = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.uniformRegister        = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
-            decoded.iadd3SecondSourceKind  = Iadd3SecondSourceKind::UniformRegister;
-            decoded.iadd3NegateFirstSource = ((hi >> 8) & 0x1ULL) != 0ULL;
+            decoded.opcode                   = DecodedOpcode::Iadd3;
+            decoded.destinationRegister      = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister           = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.uniformRegister          = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
+            decoded.iadd3SecondSourceKind    = Iadd3SecondSourceKind::UniformRegister;
+            decoded.iadd3NegateFirstSource   = ((hi >> 8) & 0x1ULL) != 0ULL;
+            decoded.iadd3ThirdSourceRegister = kZeroRegisterIndex;
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeStg & 0x0fffU))
@@ -1585,7 +2079,8 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             (specialRegisterIndex == kSpecialRegisterCtaIndexX) ||
             (specialRegisterIndex == kSpecialRegisterCtaIndexY) ||
             (specialRegisterIndex == kSpecialRegisterCtaIndexZ) || (specialRegisterIndex == kSpecialRegisterLaneId) ||
-            (specialRegisterIndex == kSpecialRegisterLaneThreadMask))
+            (specialRegisterIndex == kSpecialRegisterLaneThreadMask) ||
+            (specialRegisterIndex == kSpecialRegisterSharedWindowHigh))
         {
             decoded.opcode               = DecodedOpcode::S2r;
             decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
@@ -1601,7 +2096,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
              (opcodeBits == static_cast<std::uint16_t>(kOpcodeImadWideImmediate & 0x0fffU)))
     {
         const std::uint32_t signCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
-        if ((signCode != 0x0U) && (signCode != 0x2U))
+        if ((signCode != 0x0U) && (signCode != 0x2U) && (signCode != 0xaU))
         {
             decoded.opcode = DecodedOpcode::Unsupported;
         }
@@ -1614,6 +2109,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.secondSourceRegister = static_cast<std::uint32_t>(hi & 0xffULL);
             decoded.imadSecondSourceKind = ImadSecondSourceKind::Immediate;
             decoded.imadUnsigned         = (signCode == 0x0U);
+            decoded.imadNegateAddend     = (signCode == 0xaU);
         }
         else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeImadUniform & 0x0fffU))
         {
@@ -1811,6 +2307,17 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
         decoded.shiftCount          = static_cast<std::uint32_t>((hi >> 11) & 0x3fU);
     }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeLeaImmediate & 0x0fffU)) &&
+             (((hi >> 16) & 0x1ULL) != 0ULL))
+    {
+        decoded.opcode                = DecodedOpcode::LeaHi;
+        decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.shiftCount            = static_cast<std::uint32_t>((hi >> 11) & 0x1fU);
+        decoded.leaHiSecondSourceKind = LeaSecondSourceKind::Immediate;
+        decoded.immediate             = static_cast<std::uint32_t>(lo >> 32);
+        decoded.thirdSourceRegister   = static_cast<std::uint32_t>(hi & 0xffULL);
+    }
     else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeLeaImmediate & 0x0fffU)) ||
              (opcodeBits == static_cast<std::uint16_t>(kOpcodeLeaUniform & 0x0fffU)))
     {
@@ -1908,17 +2415,26 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeAtomEAddStrongGpu & 0x0fffU))
     {
-        decoded.opcode                = DecodedOpcode::AtomEAddStrongGpu;
-        decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-        decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-        decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
-        decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-        decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
-        decoded.accessBytes           = 4U;
+        const std::uint32_t atomOperation = static_cast<std::uint32_t>((hi >> 23) & 0xfULL);
+        if ((atomOperation != 0U) && (atomOperation != 5U) && (atomOperation != 6U))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode        = (atomOperation == 0U) ? DecodedOpcode::AtomEAddStrongGpu : DecodedOpcode::AtomE;
+            decoded.atomOperation = atomOperation;
+            decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
+            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
+            decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.accessBytes           = 4U;
+        }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLdEStrongGpu & 0x0fffU))
     {
-        decoded.opcode                = DecodedOpcode::LdEStrongGpu;
+        decoded.opcode                = DecodedOpcode::LdE;
         decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
         decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
         decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
@@ -1938,22 +2454,30 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         decoded.opcode = DecodedOpcode::WarpsyncAll;
     }
     else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Register & 0x0fffU)) ||
-             (opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Uniform & 0x0fffU)))
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Uniform & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Immediate & 0x0fffU)))
     {
         decoded.opcode                    = DecodedOpcode::Lop3;
         decoded.destinationRegister       = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
         decoded.sourceRegister            = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
         decoded.lop3SecondSourceIsUniform = (opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Uniform & 0x0fffU));
+        decoded.lop3SecondSourceIsImmediate =
+            (opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Immediate & 0x0fffU));
         if (decoded.lop3SecondSourceIsUniform)
         {
             decoded.uniformRegister = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
+        }
+        else if (decoded.lop3SecondSourceIsImmediate)
+        {
+            decoded.immediate = static_cast<std::uint32_t>(lo >> 32);
         }
         else
         {
             decoded.secondSourceRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
         }
-        decoded.thirdSourceRegister = static_cast<std::uint32_t>(hi & 0xffULL);
-        decoded.lutByte             = static_cast<std::uint32_t>((hi >> 8) & 0xffULL);
+        decoded.thirdSourceRegister      = static_cast<std::uint32_t>(hi & 0xffULL);
+        decoded.lutByte                  = static_cast<std::uint32_t>((hi >> 8) & 0xffULL);
+        decoded.lop3DestinationPredicate = static_cast<std::uint32_t>((hi >> 17) & 0x7ULL);
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodePopc & 0x0fffU))
     {
@@ -2007,6 +2531,146 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
                 decoded.uniformRegister = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
             }
         }
+    }
+
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeStE & 0x0fffU))
+    {
+        decoded.opcode                = DecodedOpcode::StE;
+        decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+        decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
+        decoded.accessBytes           = 4U;
+    }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeShfImmediateShift & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeShfRegisterShift & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeShfImmediateHigh & 0x0fffU)))
+    {
+        decoded.opcode                   = DecodedOpcode::Shf;
+        decoded.destinationRegister      = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister           = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.shfShiftIsRegister       = opcodeBits != static_cast<std::uint16_t>(kOpcodeShfImmediateShift & 0x0fffU);
+        decoded.shfHighSourceIsImmediate = opcodeBits == static_cast<std::uint16_t>(kOpcodeShfImmediateHigh & 0x0fffU);
+        if (decoded.shfHighSourceIsImmediate)
+        {
+            // SHF.L.W.U32.HI Rd, Ra, Rb, imm prints the shift-amount register from hi[7:0].
+            decoded.immediate            = static_cast<std::uint32_t>(lo >> 32);
+            decoded.secondSourceRegister = static_cast<std::uint32_t>(hi & 0xffULL);
+        }
+        else
+        {
+            decoded.thirdSourceRegister = static_cast<std::uint32_t>(hi & 0xffULL);
+            if (decoded.shfShiftIsRegister)
+            {
+                decoded.secondSourceRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            }
+            else
+            {
+                decoded.immediate = static_cast<std::uint32_t>(lo >> 32);
+            }
+        }
+        decoded.shfWrap = ((hi >> 11) & 0x1ULL) != 0ULL;
+        decoded.shfLeft = ((hi >> 12) & 0x1ULL) == 0ULL;
+        decoded.shfHigh = ((hi >> 16) & 0x1ULL) != 0ULL;
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLeaHiRegister & 0x0fffU))
+    {
+        decoded.opcode                = DecodedOpcode::LeaHi;
+        decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+        decoded.leaHiSecondSourceKind = LeaSecondSourceKind::GeneralPurposeRegister;
+        decoded.thirdSourceRegister   = static_cast<std::uint32_t>(hi & 0xffULL);
+        decoded.shiftCount            = static_cast<std::uint32_t>((hi >> 11) & 0x1fU);
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeHfma2Mma & 0x0fffU))
+    {
+        const std::uint32_t firstSource  = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        const std::uint32_t secondSource = static_cast<std::uint32_t>(hi & 0xffULL);
+        const bool          negateFirst  = ((hi >> 8) & 0x1ULL) != 0ULL;
+        if ((firstSource != 0xffU) || (secondSource != 0xffU) || !negateFirst)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode              = DecodedOpcode::Hfma2Mma;
+            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeRedux & 0x0fffU))
+    {
+        const std::uint32_t operation = static_cast<std::uint32_t>((hi >> 14) & 0x3ULL);
+        if ((operation != 0U) && (operation != 1U) && (operation != 3U))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode              = DecodedOpcode::Redux;
+            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
+            decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.reduxOperation      = operation;
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeVote & 0x0fffU))
+    {
+        if (((hi >> 8) & 0x1ULL) == 0ULL)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode               = DecodedOpcode::VoteAny;
+            decoded.destinationPredicate = static_cast<std::uint32_t>((hi >> 17) & 0x7ULL);
+            decoded.voteSourcePredicate  = static_cast<std::uint32_t>((hi >> 23) & 0xfULL);
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeMatchAny & 0x0fffU))
+    {
+        decoded.opcode              = DecodedOpcode::MatchAny;
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+    }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeShflBflyImmediate & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeShflBflyRegister & 0x0fffU)))
+    {
+        decoded.opcode              = DecodedOpcode::ShflBfly;
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.shflRegisterSources = opcodeBits == static_cast<std::uint16_t>(kOpcodeShflBflyRegister & 0x0fffU);
+        if (decoded.shflRegisterSources)
+        {
+            decoded.shflSourceLaneRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.secondSourceRegister   = static_cast<std::uint32_t>(hi & 0xffULL);
+        }
+        else
+        {
+            decoded.shflDeltaImmediate = static_cast<std::uint32_t>((lo >> 53) & 0x1fU);
+            decoded.shflClampImmediate = static_cast<std::uint32_t>((lo >> 40) & 0x1fffU);
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBssy & 0x0fffU))
+    {
+        decoded.opcode = DecodedOpcode::Bssy;
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBsync & 0x0fffU))
+    {
+        decoded.opcode = DecodedOpcode::Bsync;
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeWarpsync & 0x0fffU))
+    {
+        decoded.opcode = DecodedOpcode::Warpsync;
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUfloU32 & 0x0fffU))
+    {
+        decoded.opcode              = DecodedOpcode::UfloU32;
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
+        decoded.uniformRegister     = static_cast<std::uint32_t>((lo >> 32) & 0x3fU);
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeEndCollective & 0x0fffU))
+    {
+        decoded.opcode = DecodedOpcode::EndCollective;
     }
 
     else
