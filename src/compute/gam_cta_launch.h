@@ -21,11 +21,24 @@ namespace gam
 namespace compute
 {
 
-/** Constant bank 0 offset of the high 32 bits of the grid workspace pointer. */
-inline constexpr std::uint32_t kGridWorkspacePointerConstantOffsetHigh = 0x44U;
+/** Constant bank 0 offset of environment register (EnvReg) 0. EnvReg n is the 32-bit slot at 0x40 + 4*n. */
+inline constexpr std::uint32_t kEnvironmentRegisterConstantOffsetBase = 0x40U;
 
-/** Constant bank 0 offset of the low 32 bits of the grid workspace pointer. */
-inline constexpr std::uint32_t kGridWorkspacePointerConstantOffsetLow = 0x48U;
+/** Number of environment registers (EnvRegs) whose image occupies constant bank 0 from offset 0x40 through 0xbc. */
+inline constexpr std::uint32_t kEnvironmentRegisterCount = 32U;
+
+/** Size in bytes of one environment register (EnvReg) image slot in constant bank 0. */
+inline constexpr std::uint32_t kEnvironmentRegisterBytes = 4U;
+
+/** Constant bank 0 offset of the high 32 bits of the grid workspace pointer. This slot is environment register
+ *  (EnvReg) 1, at offset 0x44. */
+inline constexpr std::uint32_t kGridWorkspacePointerConstantOffsetHigh =
+    kEnvironmentRegisterConstantOffsetBase + kEnvironmentRegisterBytes;
+
+/** Constant bank 0 offset of the low 32 bits of the grid workspace pointer. This slot is environment register
+ *  (EnvReg) 2, at offset 0x48. */
+inline constexpr std::uint32_t kGridWorkspacePointerConstantOffsetLow =
+    kEnvironmentRegisterConstantOffsetBase + (2U * kEnvironmentRegisterBytes);
 
 /** Explicit launch inputs for one GRID_CTA schedule. */
 struct CtaLaunchDescriptor
@@ -98,7 +111,8 @@ struct CtaLaunchDescriptor
     std::uint64_t instanceBlockPhysAddr;
 
     // True when this grid is a cooperative launch: all Cooperative Thread Arrays (CTAs) must be able to run
-    // concurrently, and constant bank 0 holds a grid workspace pointer at offsets 0x44 and 0x48.
+    // concurrently, and constant bank 0 holds a grid workspace pointer at offsets 0x44 and 0x48, which are
+    // environment registers (EnvRegs) 1 and 2.
     bool cooperativeLaunch;
 
     // Grid workspace virtual address for a cooperative launch. The high 32 bits are visible at constant bank 0
