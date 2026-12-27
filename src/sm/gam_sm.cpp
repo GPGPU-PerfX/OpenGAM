@@ -1515,7 +1515,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         pThreadState->programCounter = divergent ? takenPc : fallThroughPc;
     }
-    else if (decoded.opcode == DecodedOpcode::Bssy)
+    else if (decoded.opcode == DecodedOpcode::BSsy)
     {
         if (decoded.barrierIndex >= kConvergenceBarrierCount)
         {
@@ -1526,13 +1526,13 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             return result;
         }
 
-        const std::uint64_t bssyPc                = pThreadState->programCounter;
+        const std::uint64_t bSsyPc                = pThreadState->programCounter;
         std::uint32_t       participatingLaneMask = 0U;
         for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
         {
             const ThreadExecutionState& other = pWarp->threadStates[lane];
             if (other.active &&
-                ((other.programCounter == bssyPc) || (other.programCounter == bssyPc + kInstructionWordBytes)))
+                ((other.programCounter == bSsyPc) || (other.programCounter == bSsyPc + kInstructionWordBytes)))
             {
                 participatingLaneMask |= (1U << lane);
             }
@@ -1541,14 +1541,14 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         WarpConvergenceBarrierState& barrier = pWarp->convergenceBarriers[decoded.barrierIndex];
         barrier.reconvergenceTargetValid     = true;
         barrier.reconvergenceTarget =
-            bssyPc + kInstructionWordBytes +
+            bSsyPc + kInstructionWordBytes +
             (static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits)) * 4ULL);
         barrier.participatingLaneMask = participatingLaneMask;
         barrier.arrivedLaneMask       = 0U;
 
         pThreadState->programCounter += kInstructionWordBytes;
     }
-    else if (decoded.opcode == DecodedOpcode::Bsync)
+    else if (decoded.opcode == DecodedOpcode::BSync)
     {
         if (decoded.barrierIndex >= kConvergenceBarrierCount)
         {
@@ -1566,7 +1566,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         }
         else
         {
-            const std::uint64_t bsyncPc  = pThreadState->programCounter;
+            const std::uint64_t bSyncPc  = pThreadState->programCounter;
             std::uint32_t       selfLane = 0U;
             for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
             {
@@ -1617,7 +1617,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                         continue;
                     }
 
-                    if (((barrier.arrivedLaneMask & (1U << lane)) != 0U) && (other.programCounter == bsyncPc))
+                    if (((barrier.arrivedLaneMask & (1U << lane)) != 0U) && (other.programCounter == bSyncPc))
                     {
                         other.programCounter = target;
                     }
