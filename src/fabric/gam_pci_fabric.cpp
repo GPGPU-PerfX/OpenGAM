@@ -8,6 +8,7 @@
 #include "gam_assert.h"
 #include "gam_gpu.h"
 #include "gam_log.h"
+#include "opengam.h"
 
 #include <cstring>
 
@@ -104,6 +105,7 @@ void PciFabric::unregisterGpuLocked(core::Gpu* pGpu)
             ++out;
         }
     }
+
     m_windowCount = out;
 }
 
@@ -130,6 +132,7 @@ const PciFabric::Window* PciFabric::findWindowLocked(const core::Gpu* pGpu, GAMb
             return &m_windows[i];
         }
     }
+
     return nullptr;
 }
 
@@ -187,6 +190,7 @@ bool PciFabric::overlapsEnabledLocked(std::uint64_t base, std::uint64_t size, co
             return true;
         }
     }
+
     return false;
 }
 
@@ -240,6 +244,7 @@ GAMresult PciFabric::setBarBusAddressLocked(core::Gpu* pGpu, GAMbar bar, std::ui
     }
 
     pWindow->base = busAddr;
+
     return result;
 }
 
@@ -251,6 +256,7 @@ std::uint64_t PciFabric::getBarBusAddressLocked(const core::Gpu* pGpu, GAMbar ba
     {
         return 0U;
     }
+
     return pWindow->base;
 }
 
@@ -325,6 +331,11 @@ GAMresult PciFabric::readBus(const void*          pInitiator,
 
     *pRoute = memory::RouteResult::Routed;
     result  = routeHitLocked(pInitiator, *pWindow, busAddr, pDst, nullptr, size, false);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to read bar bus access, result=%d", result);
+    }
+
     return result;
 }
 
@@ -350,6 +361,11 @@ GAMresult PciFabric::writeBus(const void*          pInitiator,
 
     *pRoute = memory::RouteResult::Routed;
     result  = routeHitLocked(pInitiator, *pWindow, busAddr, nullptr, pSrc, size, true);
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to write bar bus access, result=%d", result);
+    }
+
     return result;
 }
 
