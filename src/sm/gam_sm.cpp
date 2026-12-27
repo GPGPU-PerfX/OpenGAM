@@ -726,7 +726,13 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             right = static_cast<std::uint32_t>(-static_cast<std::int32_t>(right));
         }
 
-        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, left + right);
+        std::uint32_t third = Sm::readRegister(pThreadState->registers, decoded.iadd3ThirdSourceRegister);
+        if (decoded.iadd3NegateThirdSource)
+        {
+            third = static_cast<std::uint32_t>(-static_cast<std::int32_t>(third));
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, left + right + third);
         pThreadState->programCounter += kInstructionWordBytes;
     }
     else if (decoded.opcode == DecodedOpcode::Stg)
@@ -984,6 +990,25 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             const std::uint32_t lane = static_cast<std::uint32_t>(pThreadState - &pWarp->threadStates[0]);
             value                    = (lane == 0U) ? 0U : ((1U << lane) - 1U);
         }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterSharedWindowHigh)
+        {
+            std::uint8_t data[4];
+            std::memset(data, 0, sizeof(data));
+            result = readConstantBuffer(descriptor,
+                                        pGmmu,
+                                        pPhysicalMemory,
+                                        0U,
+                                        kSharedWindowBaseHighConstantOffset,
+                                        4U,
+                                        data,
+                                        pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to execute s2r shared window high, result=%d", result);
+                return result;
+            }
+            std::memcpy(&value, data, sizeof(value));
+        }
         else
         {
             result = GAM_ERROR_INVALID_VALUE;
@@ -1208,7 +1233,6 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         pThreadState->programCounter += kInstructionWordBytes;
     }
-
     else if (decoded.opcode == DecodedOpcode::BptTrap)
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -1224,7 +1248,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
         {
             const ThreadExecutionState& other = pWarp->threadStates[lane];
-            if (other.active && (other.programCounter == votePc))
+            if (other.active &&
+                ((other.programCounter == votePc) || (other.programCounter == votePc + kInstructionWordBytes)))
             {
                 if (evaluateInstructionPredicate(decoded.predicateField, other.predicates))
                 {
@@ -1389,6 +1414,10 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                 b = pUniformRegisters[decoded.uniformRegister];
             }
         }
+        else if (decoded.lop3SecondSourceIsImmediate)
+        {
+            b = decoded.immediate;
+        }
         else
         {
             b = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
@@ -1405,6 +1434,10 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             }
         }
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, resultValue);
+        if (decoded.lop3DestinationPredicate < kPredicateRegisterCount)
+        {
+            pThreadState->predicates[decoded.lop3DestinationPredicate] = (resultValue != 0U);
+        }
         pThreadState->programCounter += kInstructionWordBytes;
     }
     else if (decoded.opcode == DecodedOpcode::Popc)
@@ -1438,7 +1471,423 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         (void)valid;
         pThreadState->programCounter += kInstructionWordBytes;
     }
+    else if (decoded.opcode == DecodedOpcode::MovImmediate)
+    {
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, decoded.immediate);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::BraDiv)
+    {
+        std::uint32_t mask = 0U;
+        if (decoded.branchMaskUniformRegister < kUniformRegisterCount)
+        {
+            mask = pUniformRegisters[decoded.branchMaskUniformRegister];
+        }
 
+        if (decoded.branchMaskInverted)
+        {
+            mask = ~mask;
+        }
+
+        const std::uint64_t branchPc      = pThreadState->programCounter;
+        const std::uint64_t fallThroughPc = branchPc + kInstructionWordBytes;
+        const std::uint64_t takenPc =
+            fallThroughPc + static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits) * 4);
+
+        // Issue walks lanes one at a time. A sibling that already executed this same BRA.DIV in the current issue may
+        // already sit at the fall-through or taken target; that is not pre-existing divergence.
+        bool divergent = false;
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (!other.active || ((mask & (1U << lane)) == 0U))
+            {
+                continue;
+            }
+
+            if ((other.programCounter != branchPc) && (other.programCounter != fallThroughPc) &&
+                (other.programCounter != takenPc))
+            {
+                divergent = true;
+                break;
+            }
+        }
+
+        pThreadState->programCounter = divergent ? takenPc : fallThroughPc;
+    }
+    else if ((decoded.opcode == DecodedOpcode::Bssy) || (decoded.opcode == DecodedOpcode::Bsync) ||
+             (decoded.opcode == DecodedOpcode::Warpsync) || (decoded.opcode == DecodedOpcode::EndCollective))
+    {
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::UfloU32)
+    {
+        std::uint32_t source = 0U;
+        if (decoded.uniformRegister < kUniformRegisterCount)
+        {
+            source = pUniformRegisters[decoded.uniformRegister];
+        }
+
+        std::uint32_t bitIndex = 0xffffffffU;
+        if (source != 0U)
+        {
+            bitIndex = 31U - static_cast<std::uint32_t>(__builtin_clz(source));
+        }
+
+        if (decoded.destinationRegister < kUniformRegisterCount)
+        {
+            pUniformRegisters[decoded.destinationRegister] = bitIndex;
+        }
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Shf)
+    {
+        const std::uint32_t low  = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       high = 0U;
+        if (decoded.shfHighSourceIsImmediate)
+        {
+            high = decoded.immediate;
+        }
+        else
+        {
+            high = Sm::readRegister(pThreadState->registers, decoded.thirdSourceRegister);
+        }
+
+        std::uint32_t shift = 0U;
+        if (decoded.shfShiftIsRegister)
+        {
+            shift = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        }
+        else
+        {
+            shift = decoded.immediate;
+        }
+
+        if (decoded.shfWrap)
+        {
+            shift &= 31U;
+        }
+        else if (shift > 32U)
+        {
+            shift = 32U;
+        }
+
+        const std::uint64_t concat  = (static_cast<std::uint64_t>(high) << 32) | static_cast<std::uint64_t>(low);
+        std::uint64_t       shifted = 0U;
+        if (decoded.shfLeft)
+        {
+            shifted = concat << shift;
+        }
+        else
+        {
+            shifted = (shift >= 64U) ? 0U : (concat >> shift);
+        }
+
+        const std::uint32_t resultValue =
+            decoded.shfHigh ? static_cast<std::uint32_t>(shifted >> 32) : static_cast<std::uint32_t>(shifted);
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, resultValue);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::LeaHi)
+    {
+        const std::uint32_t a = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       b = 0U;
+        if (decoded.leaHiSecondSourceKind == LeaSecondSourceKind::Immediate)
+        {
+            b = decoded.immediate;
+        }
+        else
+        {
+            b = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        }
+        const std::uint32_t c = Sm::readRegister(pThreadState->registers, decoded.thirdSourceRegister);
+
+        std::uint32_t high = 0U;
+        if (decoded.shiftCount != 0U)
+        {
+            high = a >> (32U - decoded.shiftCount);
+        }
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, high + b + c);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Hfma2Mma)
+    {
+        // The admitted form is HFMA2.MMA Rd, -RZ, RZ, 0, imm. The immediate pair bits are the 32-bit value written.
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, decoded.immediate);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Redux)
+    {
+        const std::uint64_t reducePc = pThreadState->programCounter;
+        bool                anyLane  = false;
+        std::uint32_t       reduced  = 0U;
+        if (decoded.reduxOperation == 0U)
+        {
+            reduced = 0xffffffffU;
+        }
+
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (!other.active ||
+                ((other.programCounter != reducePc) && (other.programCounter != reducePc + kInstructionWordBytes)))
+            {
+                continue;
+            }
+
+            if (!evaluateInstructionPredicate(decoded.predicateField, other.predicates))
+            {
+                continue;
+            }
+
+            const std::uint32_t value = Sm::readRegister(other.registers, decoded.sourceRegister);
+            if (decoded.reduxOperation == 0U)
+            {
+                reduced &= value;
+            }
+            else if (decoded.reduxOperation == 1U)
+            {
+                reduced |= value;
+            }
+            else
+            {
+                reduced += value;
+            }
+            anyLane = true;
+        }
+
+        if (!anyLane && (decoded.reduxOperation == 0U))
+        {
+            reduced = 0U;
+        }
+
+        if (decoded.destinationRegister < kUniformRegisterCount)
+        {
+            pUniformRegisters[decoded.destinationRegister] = reduced;
+        }
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::VoteAny)
+    {
+        const std::uint64_t votePc = pThreadState->programCounter;
+        bool                any    = false;
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (other.active &&
+                ((other.programCounter == votePc) || (other.programCounter == votePc + kInstructionWordBytes)) &&
+                evaluateInstructionPredicate(decoded.predicateField, other.predicates) &&
+                evaluateInstructionPredicate(decoded.voteSourcePredicate, other.predicates))
+            {
+                any = true;
+                break;
+            }
+        }
+
+        if (decoded.destinationPredicate < kPredicateRegisterCount)
+        {
+            pThreadState->predicates[decoded.destinationPredicate] = any;
+        }
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::MatchAny)
+    {
+        const std::uint64_t matchPc = pThreadState->programCounter;
+        const std::uint32_t self    = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        std::uint32_t       mask    = 0U;
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (other.active &&
+                ((other.programCounter == matchPc) || (other.programCounter == matchPc + kInstructionWordBytes)) &&
+                evaluateInstructionPredicate(decoded.predicateField, other.predicates) &&
+                (Sm::readRegister(other.registers, decoded.sourceRegister) == self))
+            {
+                mask |= (1U << lane);
+            }
+        }
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, mask);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::ShflBfly)
+    {
+        const std::uint32_t selfLane = static_cast<std::uint32_t>(pThreadState - &pWarp->threadStates[0]);
+        std::uint32_t       delta    = 0U;
+        std::uint32_t       clamp    = 0U;
+        if (decoded.shflRegisterSources)
+        {
+            delta = Sm::readRegister(pThreadState->registers, decoded.shflSourceLaneRegister);
+            clamp = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        }
+        else
+        {
+            delta = decoded.shflDeltaImmediate;
+            clamp = decoded.shflClampImmediate;
+        }
+
+        const std::uint32_t maxLane = clamp & 0x1fU;
+        const std::uint32_t segMask = (clamp >> 8) & 0x1fU;
+        const std::uint32_t minLane = selfLane & segMask;
+        const std::uint32_t segMax  = minLane | (maxLane & ~segMask);
+        std::uint32_t       srcLane = selfLane ^ (delta & 0x1fU);
+        if ((srcLane < minLane) || (srcLane > segMax) || (srcLane >= pWarp->threadCount))
+        {
+            srcLane = selfLane;
+        }
+
+        const std::uint32_t value = Sm::readRegister(pWarp->threadStates[srcLane].registers, decoded.sourceRegister);
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if ((decoded.opcode == DecodedOpcode::LdE) || (decoded.opcode == DecodedOpcode::StE) ||
+             (decoded.opcode == DecodedOpcode::AtomE))
+    {
+        const std::uint32_t addrLo = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t addrHi = Sm::readRegister(
+            pThreadState->registers,
+            (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
+        const std::uint64_t baseAddr = (static_cast<std::uint64_t>(addrHi) << 32) | static_cast<std::uint64_t>(addrLo);
+        const std::uint64_t virtAddr = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(baseAddr) + static_cast<std::int64_t>(decoded.memoryImmediateOffset));
+
+        std::uint32_t windowHigh = 0U;
+        std::uint8_t  windowData[4];
+        std::memset(windowData, 0, sizeof(windowData));
+        result = readConstantBuffer(descriptor,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    0U,
+                                    kSharedWindowBaseHighConstantOffset,
+                                    4U,
+                                    windowData,
+                                    pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to read shared window high for generic access, result=%d", result);
+            return result;
+        }
+        std::memcpy(&windowHigh, windowData, sizeof(windowHigh));
+
+        const std::uint32_t accessHi     = static_cast<std::uint32_t>(virtAddr >> 32);
+        const bool          sharedAccess = (windowHigh != 0U) && (accessHi == windowHigh);
+
+        if (sharedAccess)
+        {
+            std::uint32_t offset = 0U;
+
+            result = mapSharedAddress(*pCtaContext, static_cast<std::uint32_t>(virtAddr), &offset);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to map generic shared address, result=%d", result);
+                return result;
+            }
+
+            if (decoded.opcode == DecodedOpcode::LdE)
+            {
+                std::uint32_t value = 0U;
+
+                result = readShared(*pCtaContext, offset, &value, 4U);
+                if (result != GAM_SUCCESS)
+                {
+                    GAM_LOG_ERROR("failed to execute generic shared load, result=%d", result);
+                    return result;
+                }
+                Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
+            }
+            else if (decoded.opcode == DecodedOpcode::StE)
+            {
+                const std::uint32_t value = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+
+                result = writeShared(*pCtaContext, offset, &value, 4U);
+                if (result != GAM_SUCCESS)
+                {
+                    GAM_LOG_ERROR("failed to execute generic shared store, result=%d", result);
+                    return result;
+                }
+            }
+            else
+            {
+                std::uint32_t oldValue = 0U;
+
+                result = readShared(*pCtaContext, offset, &oldValue, 4U);
+                if (result != GAM_SUCCESS)
+                {
+                    GAM_LOG_ERROR("failed to execute generic shared atomic read, result=%d", result);
+                    return result;
+                }
+
+                const std::uint32_t operand  = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+                std::uint32_t       newValue = oldValue;
+                if (decoded.atomOperation == 5U)
+                {
+                    newValue = oldValue & operand;
+                }
+                else if (decoded.atomOperation == 6U)
+                {
+                    newValue = oldValue | operand;
+                }
+                else
+                {
+                    newValue = oldValue + operand;
+                }
+
+                result = writeShared(*pCtaContext, offset, &newValue, 4U);
+                if (result != GAM_SUCCESS)
+                {
+                    GAM_LOG_ERROR("failed to execute generic shared atomic write, result=%d", result);
+                    return result;
+                }
+                Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, oldValue);
+            }
+        }
+        else if (decoded.opcode == DecodedOpcode::LdE)
+        {
+            std::uint32_t value = 0U;
+
+            result = m_l1DataCache.read(this,
+                                        pGmmu,
+                                        pPhysicalMemory,
+                                        descriptor.instanceBlockAperture,
+                                        descriptor.instanceBlockPhysAddr,
+                                        virtAddr,
+                                        &value,
+                                        sizeof(value),
+                                        pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to execute generic load, result=%d", result);
+                return result;
+            }
+            Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, value);
+        }
+        else if (decoded.opcode == DecodedOpcode::StE)
+        {
+            const std::uint32_t value = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+
+            result = m_l1DataCache.write(this,
+                                         pGmmu,
+                                         pPhysicalMemory,
+                                         descriptor.instanceBlockAperture,
+                                         descriptor.instanceBlockPhysAddr,
+                                         virtAddr,
+                                         &value,
+                                         sizeof(value),
+                                         pMmuTranslationFault);
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to execute generic store, result=%d", result);
+                return result;
+            }
+        }
+        else
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute generic atomic outside shared memory, result=%d", result);
+            return result;
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
     else
     {
         result = GAM_ERROR_INVALID_VALUE;
