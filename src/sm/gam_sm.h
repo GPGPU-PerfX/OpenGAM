@@ -244,6 +244,24 @@ private:
         std::uint32_t threadZ;
     };
 
+    // One warp convergence-barrier slot addressed by BSSY and BSYNC. Distinct from Cooperative Thread Array (CTA)
+    // BAR.SYNC barrier state.
+    struct WarpConvergenceBarrierState
+    {
+        // True when BSSY has recorded a reconvergence target that BSYNC has not yet consumed.
+        bool reconvergenceTargetValid;
+
+        // Program counter recorded by BSSY as the reconvergence target.
+        std::uint64_t reconvergenceTarget;
+
+        // Lanes that executed the BSSY that recorded this target. Bit i corresponds to lane i.
+        std::uint32_t participatingLaneMask;
+
+        // Lanes that have reached BSYNC for this barrier and are waiting for the remaining participants. Bit i
+        // corresponds to lane i.
+        std::uint32_t arrivedLaneMask;
+    };
+
     // Resident execution state of one warp of a Cooperative Thread Array (CTA). Threads of one warp share one uniform
     // register file.
     struct WarpExecutionState
@@ -265,6 +283,18 @@ private:
         // Cooperative Thread Array (CTA) modulo the partition count, assigned when the Cooperative Thread Array (CTA)
         // is installed.
         std::uint32_t partitionIndex;
+
+        // Convergence-barrier slots for BSSY and BSYNC.
+        WarpConvergenceBarrierState convergenceBarriers[kConvergenceBarrierCount];
+
+        // Lane mask recorded by the most recent WARPSYNC or WARPSYNC.COLLECTIVE on this warp.
+        std::uint32_t warpSyncLaneMask;
+
+        // True while a WARPSYNC.COLLECTIVE region is open on this warp.
+        bool collectiveRegionActive;
+
+        // Program counter that ends the open collective region, recorded by WARPSYNC.COLLECTIVE.
+        std::uint64_t collectiveEndProgramCounter;
     };
 
     // One Cooperative Thread Array (CTA) barrier slot.
