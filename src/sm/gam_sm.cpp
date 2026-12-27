@@ -1233,7 +1233,6 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         pThreadState->programCounter += kInstructionWordBytes;
     }
-
     else if (decoded.opcode == DecodedOpcode::BptTrap)
     {
         result = GAM_ERROR_INVALID_VALUE;
@@ -1472,7 +1471,6 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         (void)valid;
         pThreadState->programCounter += kInstructionWordBytes;
     }
-
     else if (decoded.opcode == DecodedOpcode::MovImmediate)
     {
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, decoded.immediate);
@@ -1485,6 +1483,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         {
             mask = pUniformRegisters[decoded.branchMaskUniformRegister];
         }
+
         if (decoded.branchMaskInverted)
         {
             mask = ~mask;
@@ -1505,6 +1504,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             {
                 continue;
             }
+
             if ((other.programCounter != branchPc) && (other.programCounter != fallThroughPc) &&
                 (other.programCounter != takenPc))
             {
@@ -1533,6 +1533,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         {
             bitIndex = 31U - static_cast<std::uint32_t>(__builtin_clz(source));
         }
+
         if (decoded.destinationRegister < kUniformRegisterCount)
         {
             pUniformRegisters[decoded.destinationRegister] = bitIndex;
@@ -1561,6 +1562,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         {
             shift = decoded.immediate;
         }
+
         if (decoded.shfWrap)
         {
             shift &= 31U;
@@ -1632,6 +1634,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             {
                 continue;
             }
+
             if (!evaluateInstructionPredicate(decoded.predicateField, other.predicates))
             {
                 continue;
@@ -1657,6 +1660,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         {
             reduced = 0U;
         }
+
         if (decoded.destinationRegister < kUniformRegisterCount)
         {
             pUniformRegisters[decoded.destinationRegister] = reduced;
@@ -1679,6 +1683,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                 break;
             }
         }
+
         if (decoded.destinationPredicate < kPredicateRegisterCount)
         {
             pThreadState->predicates[decoded.destinationPredicate] = any;
@@ -1769,7 +1774,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         if (sharedAccess)
         {
             std::uint32_t offset = 0U;
-            result               = mapSharedAddress(*pCtaContext, static_cast<std::uint32_t>(virtAddr), &offset);
+
+            result = mapSharedAddress(*pCtaContext, static_cast<std::uint32_t>(virtAddr), &offset);
             if (result != GAM_SUCCESS)
             {
                 GAM_LOG_ERROR("failed to map generic shared address, result=%d", result);
@@ -1779,7 +1785,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             if (decoded.opcode == DecodedOpcode::LdE)
             {
                 std::uint32_t value = 0U;
-                result              = readShared(*pCtaContext, offset, &value, 4U);
+
+                result = readShared(*pCtaContext, offset, &value, 4U);
                 if (result != GAM_SUCCESS)
                 {
                     GAM_LOG_ERROR("failed to execute generic shared load, result=%d", result);
@@ -1790,7 +1797,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             else if (decoded.opcode == DecodedOpcode::StE)
             {
                 const std::uint32_t value = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
-                result                    = writeShared(*pCtaContext, offset, &value, 4U);
+
+                result = writeShared(*pCtaContext, offset, &value, 4U);
                 if (result != GAM_SUCCESS)
                 {
                     GAM_LOG_ERROR("failed to execute generic shared store, result=%d", result);
@@ -1800,7 +1808,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             else
             {
                 std::uint32_t oldValue = 0U;
-                result                 = readShared(*pCtaContext, offset, &oldValue, 4U);
+
+                result = readShared(*pCtaContext, offset, &oldValue, 4U);
                 if (result != GAM_SUCCESS)
                 {
                     GAM_LOG_ERROR("failed to execute generic shared atomic read, result=%d", result);
@@ -1834,7 +1843,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         else if (decoded.opcode == DecodedOpcode::LdE)
         {
             std::uint32_t value = 0U;
-            result              = m_l1DataCache.read(this,
+
+            result = m_l1DataCache.read(this,
                                         pGmmu,
                                         pPhysicalMemory,
                                         descriptor.instanceBlockAperture,
@@ -1853,7 +1863,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         else if (decoded.opcode == DecodedOpcode::StE)
         {
             const std::uint32_t value = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
-            result                    = m_l1DataCache.write(this,
+
+            result = m_l1DataCache.write(this,
                                          pGmmu,
                                          pPhysicalMemory,
                                          descriptor.instanceBlockAperture,

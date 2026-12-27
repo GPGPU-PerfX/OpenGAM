@@ -2362,7 +2362,6 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.uniformRegister     = static_cast<std::uint32_t>(hi & 0x3fU);
         }
     }
-
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBptTrap & 0x0fffU))
     {
         decoded.opcode    = DecodedOpcode::BptTrap;
@@ -2532,7 +2531,6 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             }
         }
     }
-
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeStE & 0x0fffU))
     {
         decoded.opcode                = DecodedOpcode::StE;
@@ -2672,7 +2670,6 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     {
         decoded.opcode = DecodedOpcode::EndCollective;
     }
-
     else
     {
         decoded.opcode = DecodedOpcode::Unsupported;
