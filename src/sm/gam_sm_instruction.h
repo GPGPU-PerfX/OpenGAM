@@ -952,7 +952,7 @@ inline constexpr std::uint16_t kOpcodeYield = 0x7946U;
 // hi[23:16] = 0x80 and hi[31:24] = 0x03 in the admitted dump. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[63:55] = 0 in the admitted dump.
 // Execution advances the program counter. Warp issue already keeps one program counter.
-inline constexpr std::uint16_t kOpcodeWarpsyncAll = 0x7948U;
+inline constexpr std::uint16_t kOpcodeWarpSyncAll = 0x7948U;
 
 // LOP3.LUT Rd, Ra, Rb, Rc, lut
 // LOP3.LUT Rd, Ra, URb, Rc, lut
@@ -1178,7 +1178,7 @@ enum class DecodedOpcode : std::uint32_t
     Yield = 32,
 
     // Align active lanes of the warp.
-    WarpsyncAll = 33,
+    WarpSyncAll = 33,
 
     // Three-source logic op with an 8-bit LUT.
     Lop3 = 34,
@@ -1232,7 +1232,7 @@ enum class DecodedOpcode : std::uint32_t
     Bsync = 50,
 
     // Warp sync, including the collective form.
-    Warpsync = 51,
+    WarpSync = 51,
 
     // End of a collective region.
     EndCollective = 52,
@@ -1435,7 +1435,7 @@ struct DecodedInstruction
     bool branchMaskInverted;
 
     // True when WARPSYNC uses the collective form (hi[22] = 1).
-    bool warpsyncCollective;
+    bool warpSyncCollective;
 };
 
 // Store one 16-byte instruction word from little-endian lo and hi halves.
@@ -1843,7 +1843,7 @@ inline constexpr std::uint16_t kOpcodeBsync = 0x7941U;
 // Execution reads the lane mask from Ra, records it on the warp, and waits until every active lane whose bit is
 // set in that mask is at this instruction before advancing. The collective form also records the collective end
 // program counter and marks the collective region open.
-inline constexpr std::uint16_t kOpcodeWarpsync = 0x7348U;
+inline constexpr std::uint16_t kOpcodeWarpSync = 0x7348U;
 
 // ENDCOLLECTIVE
 // End a collective region and continue at the next instruction.
@@ -2460,9 +2460,9 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     {
         decoded.opcode = DecodedOpcode::Yield;
     }
-    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeWarpsyncAll & 0x0fffU))
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeWarpSyncAll & 0x0fffU))
     {
-        decoded.opcode = DecodedOpcode::WarpsyncAll;
+        decoded.opcode = DecodedOpcode::WarpSyncAll;
     }
     else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Register & 0x0fffU)) ||
              (opcodeBits == static_cast<std::uint16_t>(kOpcodeLop3Uniform & 0x0fffU)) ||
@@ -2672,13 +2672,13 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         decoded.opcode       = DecodedOpcode::Bsync;
         decoded.barrierIndex = static_cast<std::uint32_t>((lo >> 16) & 0xfU);
     }
-    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeWarpsync & 0x0fffU))
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeWarpSync & 0x0fffU))
     {
         const std::int32_t  hipart = signExtend30(static_cast<std::uint32_t>(lo >> 34));
         const std::uint32_t mid    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-        decoded.opcode             = DecodedOpcode::Warpsync;
+        decoded.opcode             = DecodedOpcode::WarpSync;
         decoded.sourceRegister     = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-        decoded.warpsyncCollective = ((hi >> 22) & 0x1U) != 0U;
+        decoded.warpSyncCollective = ((hi >> 22) & 0x1U) != 0U;
         // Combine in unsigned form so a negative hipart does not left-shift a signed value.
         decoded.branchOffset4ByteUnits = static_cast<std::int32_t>((static_cast<std::uint32_t>(hipart) << 8) + mid);
     }
@@ -3235,9 +3235,9 @@ inline void encodeYieldInstruction(std::uint8_t* pOut)
 }
 
 // Encode WARPSYNC.ALL.
-inline void encodeWarpsyncAllInstruction(std::uint8_t* pOut)
+inline void encodeWarpSyncAllInstruction(std::uint8_t* pOut)
 {
-    storeInstructionWord(static_cast<std::uint64_t>(kOpcodeWarpsyncAll), 0x000fea0003800000ULL, pOut);
+    storeInstructionWord(static_cast<std::uint64_t>(kOpcodeWarpSyncAll), 0x000fea0003800000ULL, pOut);
 }
 
 // Encode MOV destinationRegister, immediate.
@@ -3272,23 +3272,23 @@ inline void encodeBsyncInstruction(std::uint8_t* pOut, std::uint32_t barrierInde
 }
 
 // Encode WARPSYNC Ra.
-inline void encodeWarpsyncInstruction(std::uint8_t* pOut, std::uint32_t laneMaskRegister)
+inline void encodeWarpSyncInstruction(std::uint8_t* pOut, std::uint32_t laneMaskRegister)
 {
     const std::uint64_t lo =
-        static_cast<std::uint64_t>(kOpcodeWarpsync) | ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24);
+        static_cast<std::uint64_t>(kOpcodeWarpSync) | ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24);
 
     storeInstructionWord(lo, 0x000fea0003800000ULL, pOut);
 }
 
 // Encode WARPSYNC.COLLECTIVE Ra, target. offset4ByteUnits is the signed relative offset in 4-byte units from
 // PC + 16.
-inline void encodeWarpsyncCollectiveInstruction(std::uint8_t* pOut,
+inline void encodeWarpSyncCollectiveInstruction(std::uint8_t* pOut,
                                                 std::uint32_t laneMaskRegister,
                                                 std::int32_t  offset4ByteUnits)
 {
     const std::uint32_t mid    = static_cast<std::uint32_t>(offset4ByteUnits) & 0xffU;
     const std::int32_t  hipart = offset4ByteUnits >> 8;
-    const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeWarpsync) | (static_cast<std::uint64_t>(mid) << 16) |
+    const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeWarpSync) | (static_cast<std::uint64_t>(mid) << 16) |
                              ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24) |
                              ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(hipart)) & 0x3fffffffULL) << 34);
 

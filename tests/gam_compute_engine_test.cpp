@@ -8829,21 +8829,21 @@ TEST_F(GamComputeEngineTest, ConvergenceBarrierInstructionDecodeRoundTrip)
         EXPECT_EQ(decoded.barrierIndex, 1U);
     }
 
-    gam::sm::encodeWarpsyncInstruction(word, 7U);
+    gam::sm::encodeWarpSyncInstruction(word, 7U);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Warpsync);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::WarpSync);
         EXPECT_EQ(decoded.sourceRegister, 7U);
-        EXPECT_FALSE(decoded.warpsyncCollective);
+        EXPECT_FALSE(decoded.warpSyncCollective);
         EXPECT_EQ(decoded.branchOffset4ByteUnits, 0);
     }
 
-    gam::sm::encodeWarpsyncCollectiveInstruction(word, 7U, 8);
+    gam::sm::encodeWarpSyncCollectiveInstruction(word, 7U, 8);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Warpsync);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::WarpSync);
         EXPECT_EQ(decoded.sourceRegister, 7U);
-        EXPECT_TRUE(decoded.warpsyncCollective);
+        EXPECT_TRUE(decoded.warpSyncCollective);
         EXPECT_EQ(decoded.branchOffset4ByteUnits, 8);
     }
 
@@ -8868,15 +8868,15 @@ TEST_F(GamComputeEngineTest, ConvergenceBarrierInstructionDecodeRoundTrip)
 
     // Assembled dump: WARPSYNC.COLLECTIVE R7, 0x900 at program counter 0x8d0 uses offset 8.
     // clang-format off
-    const std::uint8_t dumpWarpsyncCollective[gam::sm::kInstructionWordBytes] = {
+    const std::uint8_t dumpWarpSyncCollective[gam::sm::kInstructionWordBytes] = {
         0x48, 0x73, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x03, 0x00, 0xea, 0x5f, 0x00,
     };
     // clang-format on
     {
-        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpWarpsyncCollective);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Warpsync);
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpWarpSyncCollective);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::WarpSync);
         EXPECT_EQ(decoded.sourceRegister, 7U);
-        EXPECT_TRUE(decoded.warpsyncCollective);
+        EXPECT_TRUE(decoded.warpSyncCollective);
         EXPECT_EQ(decoded.branchOffset4ByteUnits, 8);
     }
 }
@@ -9015,7 +9015,7 @@ TEST_F(GamComputeEngineTest, NestedConvergenceBarriersJumpToOwnTargets)
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, WarpsyncCollectiveRecordsLaneMaskAndEndsAtEndCollective)
+TEST_F(GamComputeEngineTest, WarpSyncCollectiveRecordsLaneMaskAndEndsAtEndCollective)
 {
     setupChannel(1);
 

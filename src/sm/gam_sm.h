@@ -288,7 +288,7 @@ private:
         WarpConvergenceBarrierState convergenceBarriers[kConvergenceBarrierCount];
 
         // Lane mask recorded by the most recent WARPSYNC or WARPSYNC.COLLECTIVE on this warp.
-        std::uint32_t warpsyncLaneMask;
+        std::uint32_t warpSyncLaneMask;
 
         // True while a WARPSYNC.COLLECTIVE region is open on this warp.
         bool collectiveRegionActive;

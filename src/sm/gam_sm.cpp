@@ -1306,7 +1306,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
     else if ((decoded.opcode == DecodedOpcode::Membar) || (decoded.opcode == DecodedOpcode::Errbar) ||
              (decoded.opcode == DecodedOpcode::CgaErrbar) || (decoded.opcode == DecodedOpcode::Yield) ||
-             (decoded.opcode == DecodedOpcode::WarpsyncAll))
+             (decoded.opcode == DecodedOpcode::WarpSyncAll))
     {
         // MEMBAR is a sequencing fence in this model. ERRBAR and CGAERRBAR are admitted as sequencing points with no
         // architectural register or memory side effect; their precise microarchitectural behavior is unresolved.
@@ -1630,17 +1630,17 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             }
         }
     }
-    else if (decoded.opcode == DecodedOpcode::Warpsync)
+    else if (decoded.opcode == DecodedOpcode::WarpSync)
     {
-        const std::uint64_t warpsyncPc = pThreadState->programCounter;
+        const std::uint64_t warpSyncPc = pThreadState->programCounter;
         const std::uint32_t laneMask   = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
 
-        pWarp->warpsyncLaneMask = laneMask;
-        if (decoded.warpsyncCollective)
+        pWarp->warpSyncLaneMask = laneMask;
+        if (decoded.warpSyncCollective)
         {
             pWarp->collectiveRegionActive = true;
             pWarp->collectiveEndProgramCounter =
-                warpsyncPc + kInstructionWordBytes +
+                warpSyncPc + kInstructionWordBytes +
                 (static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits)) * 4ULL);
         }
 
@@ -1660,7 +1660,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             }
 
             requiredMask |= (1U << lane);
-            if ((other.programCounter == warpsyncPc) || (other.programCounter == warpsyncPc + kInstructionWordBytes))
+            if ((other.programCounter == warpSyncPc) || (other.programCounter == warpSyncPc + kInstructionWordBytes))
             {
                 presentMask |= (1U << lane);
             }
@@ -2685,7 +2685,7 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
             ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
         warp.waitingAtBarrier            = false;
         warp.partitionIndex              = warpIndex % kSmPartitionCount;
-        warp.warpsyncLaneMask            = 0U;
+        warp.warpSyncLaneMask            = 0U;
         warp.collectiveRegionActive      = false;
         warp.collectiveEndProgramCounter = 0U;
         std::memset(warp.threadStates, 0, sizeof(warp.threadStates));
