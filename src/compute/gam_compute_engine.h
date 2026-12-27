@@ -163,8 +163,8 @@ public:
                             std::uint32_t             data,
                             bool*                     pMmuTranslationFault = nullptr);
 
-    // Clear queued grids, advance the reset generation, reset the Cooperative Thread Array (CTA) distributor cursor,
-    // and leave method state on each channel unchanged.
+    // Clear queued grids, advance the reset generation, reset the Cooperative Thread Array (CTA) distributor next SM
+    // index, and leave method state on each channel unchanged.
     void reset();
 
     // Return true when the worker queue holds no grids.
@@ -180,7 +180,7 @@ public:
     void dropAllQueuedGrids();
 
     // Return true when a grid is active on the Streaming Multiprocessors (SMs) or still has Cooperative Thread Arrays
-    // (CTAs) to admit.
+    // (CTAs) to launch.
     bool hasActiveGrid() const;
 
     // Return true when the worker queue is empty and no grid is active.
@@ -208,8 +208,9 @@ public:
         GAMresult result;
     };
 
-    // Advance compute by at most one admission plus one Streaming Multiprocessor (SM) issue round. When no grid is
-    // active, pop the next queued grid and activate it. On grid completion release completion semaphores.
+    // Advance compute by at most one Cooperative Thread Array (CTA) launch plus one Streaming Multiprocessor (SM) issue
+    // round. When no grid is active, pop the next queued grid and activate it. On grid completion release completion
+    // semaphores.
     ComputeStepResult stepCompute();
 
 private:
@@ -314,19 +315,20 @@ private:
     // Grids waiting for the GPU worker thread, in enqueue order.
     std::deque<QueuedGrid> m_queue;
 
-    // True when m_activeGrid holds a grid that is admitting or executing Cooperative Thread Arrays (CTAs).
+    // True when m_activeGrid holds a grid that is launching or executing Cooperative Thread Arrays (CTAs).
     bool m_hasActiveGrid;
 
     // Active grid being stepped on the Streaming Multiprocessors (SMs).
     QueuedGrid m_activeGrid;
 
-    // Next Cooperative Thread Array (CTA) coordinates to admit for the active grid.
+    // Next Cooperative Thread Array (CTA) coordinates to launch for the active grid.
     std::uint32_t m_nextCtaX;
     std::uint32_t m_nextCtaY;
     std::uint32_t m_nextCtaZ;
 
-    // True when every Cooperative Thread Array (CTA) of the active grid has been admitted.
-    bool m_allCtasAdmitted;
+    // True when every Cooperative Thread Array (CTA) of the active grid has been launched onto a Streaming
+    // Multiprocessor (SM).
+    bool m_allCtasLaunched;
 
     // Consecutive compute phases with resident work and no warp issue. Used as a no-progress watchdog.
     std::uint64_t m_stepsWithoutIssue;

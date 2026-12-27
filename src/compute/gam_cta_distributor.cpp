@@ -194,20 +194,20 @@ GAMresult CtaDistributor::checkCtaResourceLimits(const CtaLaunchDescriptor& desc
 }
 
 // =====================================================================================================================
-GAMresult CtaDistributor::admitNextCta(const CtaLaunchDescriptor& descriptor,
-                                       std::uint32_t*             pNextCtaX,
-                                       std::uint32_t*             pNextCtaY,
-                                       std::uint32_t*             pNextCtaZ,
-                                       bool*                      pAdmitted)
+GAMresult CtaDistributor::launchNextCta(const CtaLaunchDescriptor& descriptor,
+                                        std::uint32_t*             pNextCtaX,
+                                        std::uint32_t*             pNextCtaY,
+                                        std::uint32_t*             pNextCtaZ,
+                                        bool*                      pLaunched)
 {
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(pNextCtaX != nullptr);
     GAM_ASSERT(pNextCtaY != nullptr);
     GAM_ASSERT(pNextCtaZ != nullptr);
-    GAM_ASSERT(pAdmitted != nullptr);
+    GAM_ASSERT(pLaunched != nullptr);
 
-    *pAdmitted = false;
+    *pLaunched = false;
 
     const std::uint32_t gridWidth  = descriptor.gridWidth;
     const std::uint32_t gridHeight = descriptor.gridHeight;
@@ -222,7 +222,7 @@ GAMresult CtaDistributor::admitNextCta(const CtaLaunchDescriptor& descriptor,
     for (int offset = 0; offset < m_smCount; ++offset)
     {
         const int smIndex = (m_nextSmIndex + offset) % m_smCount;
-        if (!m_pSms[smIndex]->hasResidentCta())
+        if (m_pSms[smIndex]->canLaunchCta(descriptor))
         {
             freeSmIndex = smIndex;
             break;
@@ -241,12 +241,12 @@ GAMresult CtaDistributor::admitNextCta(const CtaLaunchDescriptor& descriptor,
     result = m_pSms[freeSmIndex]->installCta(descriptor, ctaX, ctaY, ctaZ);
     if (result != GAM_SUCCESS)
     {
-        GAM_LOG_ERROR("failed to admit cta, result=%d", result);
+        GAM_LOG_ERROR("failed to launch cta, result=%d", result);
         return result;
     }
 
     m_nextSmIndex = (freeSmIndex + 1) % m_smCount;
-    *pAdmitted    = true;
+    *pLaunched    = true;
 
     ++(*pNextCtaX);
     if (*pNextCtaX >= gridWidth)
@@ -261,6 +261,18 @@ GAMresult CtaDistributor::admitNextCta(const CtaLaunchDescriptor& descriptor,
     }
 
     return result;
+}
+
+// =====================================================================================================================
+std::uint64_t CtaDistributor::cooperativeResidentCapacity(const CtaLaunchDescriptor& descriptor) const
+{
+    std::uint64_t capacity = 0;
+    for (int i = 0; i < m_smCount; ++i)
+    {
+        capacity += m_pSms[i]->residentCtaCapacity(descriptor);
+    }
+
+    return capacity;
 }
 
 // =====================================================================================================================
