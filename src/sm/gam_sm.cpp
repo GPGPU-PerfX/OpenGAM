@@ -1515,9 +1515,166 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         pThreadState->programCounter = divergent ? takenPc : fallThroughPc;
     }
-    else if ((decoded.opcode == DecodedOpcode::Bssy) || (decoded.opcode == DecodedOpcode::Bsync) ||
-             (decoded.opcode == DecodedOpcode::Warpsync) || (decoded.opcode == DecodedOpcode::EndCollective))
+    else if (decoded.opcode == DecodedOpcode::Bssy)
     {
+        if (decoded.barrierIndex >= kConvergenceBarrierCount)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute bssy, barrier index out of range, barrierIndex=%u result=%d",
+                          decoded.barrierIndex,
+                          result);
+            return result;
+        }
+
+        const std::uint64_t bssyPc                = pThreadState->programCounter;
+        std::uint32_t       participatingLaneMask = 0U;
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (other.active &&
+                ((other.programCounter == bssyPc) || (other.programCounter == bssyPc + kInstructionWordBytes)))
+            {
+                participatingLaneMask |= (1U << lane);
+            }
+        }
+
+        WarpConvergenceBarrierState& barrier = pWarp->convergenceBarriers[decoded.barrierIndex];
+        barrier.reconvergenceTargetValid     = true;
+        barrier.reconvergenceTarget =
+            bssyPc + kInstructionWordBytes +
+            (static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits)) * 4ULL);
+        barrier.participatingLaneMask = participatingLaneMask;
+        barrier.arrivedLaneMask       = 0U;
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Bsync)
+    {
+        if (decoded.barrierIndex >= kConvergenceBarrierCount)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute bsync, barrier index out of range, barrierIndex=%u result=%d",
+                          decoded.barrierIndex,
+                          result);
+            return result;
+        }
+
+        WarpConvergenceBarrierState& barrier = pWarp->convergenceBarriers[decoded.barrierIndex];
+        if (!barrier.reconvergenceTargetValid)
+        {
+            pThreadState->programCounter += kInstructionWordBytes;
+        }
+        else
+        {
+            const std::uint64_t bsyncPc  = pThreadState->programCounter;
+            std::uint32_t       selfLane = 0U;
+            for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+            {
+                if (&pWarp->threadStates[lane] == pThreadState)
+                {
+                    selfLane = lane;
+                    break;
+                }
+            }
+
+            barrier.arrivedLaneMask |= (1U << selfLane);
+
+            std::uint32_t requiredMask = 0U;
+            for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+            {
+                const ThreadExecutionState& other = pWarp->threadStates[lane];
+                if (!other.active)
+                {
+                    continue;
+                }
+
+                if ((barrier.participatingLaneMask & (1U << lane)) != 0U)
+                {
+                    requiredMask |= (1U << lane);
+                }
+            }
+
+            // Lanes that already sit at the reconvergence target were released earlier in this issue.
+            std::uint32_t presentMask = barrier.arrivedLaneMask;
+            for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+            {
+                const ThreadExecutionState& other = pWarp->threadStates[lane];
+                if (other.active && (other.programCounter == barrier.reconvergenceTarget) &&
+                    ((requiredMask & (1U << lane)) != 0U))
+                {
+                    presentMask |= (1U << lane);
+                }
+            }
+
+            if ((presentMask & requiredMask) == requiredMask)
+            {
+                const std::uint64_t target = barrier.reconvergenceTarget;
+                for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+                {
+                    ThreadExecutionState& other = pWarp->threadStates[lane];
+                    if (!other.active)
+                    {
+                        continue;
+                    }
+
+                    if (((barrier.arrivedLaneMask & (1U << lane)) != 0U) && (other.programCounter == bsyncPc))
+                    {
+                        other.programCounter = target;
+                    }
+                }
+
+                barrier.reconvergenceTargetValid = false;
+                barrier.reconvergenceTarget      = 0U;
+                barrier.participatingLaneMask    = 0U;
+                barrier.arrivedLaneMask          = 0U;
+            }
+        }
+    }
+    else if (decoded.opcode == DecodedOpcode::Warpsync)
+    {
+        const std::uint64_t warpsyncPc = pThreadState->programCounter;
+        const std::uint32_t laneMask   = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+
+        pWarp->warpsyncLaneMask = laneMask;
+        if (decoded.warpsyncCollective)
+        {
+            pWarp->collectiveRegionActive = true;
+            pWarp->collectiveEndProgramCounter =
+                warpsyncPc + kInstructionWordBytes +
+                (static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits)) * 4ULL);
+        }
+
+        std::uint32_t requiredMask = 0U;
+        std::uint32_t presentMask  = 0U;
+        for (std::uint32_t lane = 0; lane < pWarp->threadCount; ++lane)
+        {
+            const ThreadExecutionState& other = pWarp->threadStates[lane];
+            if (!other.active)
+            {
+                continue;
+            }
+
+            if ((laneMask & (1U << lane)) == 0U)
+            {
+                continue;
+            }
+
+            requiredMask |= (1U << lane);
+            if ((other.programCounter == warpsyncPc) || (other.programCounter == warpsyncPc + kInstructionWordBytes))
+            {
+                presentMask |= (1U << lane);
+            }
+        }
+
+        if ((presentMask & requiredMask) == requiredMask)
+        {
+            pThreadState->programCounter += kInstructionWordBytes;
+        }
+    }
+    else if (decoded.opcode == DecodedOpcode::EndCollective)
+    {
+        pWarp->collectiveRegionActive      = false;
+        pWarp->collectiveEndProgramCounter = 0U;
         pThreadState->programCounter += kInstructionWordBytes;
     }
     else if (decoded.opcode == DecodedOpcode::UfloU32)
@@ -2526,10 +2683,14 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
         const std::uint64_t warpBase = static_cast<std::uint64_t>(warpIndex) * kWarpThreadCount;
         warp.threadCount             = static_cast<std::uint32_t>(
             ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
-        warp.waitingAtBarrier = false;
-        warp.partitionIndex   = warpIndex % kSmPartitionCount;
+        warp.waitingAtBarrier            = false;
+        warp.partitionIndex              = warpIndex % kSmPartitionCount;
+        warp.warpsyncLaneMask            = 0U;
+        warp.collectiveRegionActive      = false;
+        warp.collectiveEndProgramCounter = 0U;
         std::memset(warp.threadStates, 0, sizeof(warp.threadStates));
         std::memset(warp.uniformRegisters, 0, sizeof(warp.uniformRegisters));
+        std::memset(warp.convergenceBarriers, 0, sizeof(warp.convergenceBarriers));
 
         for (std::uint32_t lane = 0; lane < warp.threadCount; ++lane)
         {

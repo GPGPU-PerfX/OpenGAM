@@ -8808,3 +8808,271 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         EXPECT_EQ(results[i], 1U) << "i=" << i;
     }
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, ConvergenceBarrierInstructionDecodeRoundTrip)
+{
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+
+    gam::sm::encodeBssyInstruction(word, 2U, 0x74);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bssy);
+        EXPECT_EQ(decoded.barrierIndex, 2U);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 0x74);
+    }
+
+    gam::sm::encodeBsyncInstruction(word, 1U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bsync);
+        EXPECT_EQ(decoded.barrierIndex, 1U);
+    }
+
+    gam::sm::encodeWarpsyncInstruction(word, 7U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Warpsync);
+        EXPECT_EQ(decoded.sourceRegister, 7U);
+        EXPECT_FALSE(decoded.warpsyncCollective);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 0);
+    }
+
+    gam::sm::encodeWarpsyncCollectiveInstruction(word, 7U, 8);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Warpsync);
+        EXPECT_EQ(decoded.sourceRegister, 7U);
+        EXPECT_TRUE(decoded.warpsyncCollective);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 8);
+    }
+
+    gam::sm::encodeEndCollectiveInstruction(word);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::EndCollective);
+    }
+
+    // Assembled dump: BSSY B0, 0x270 at program counter 0x90 uses offset 116.
+    // clang-format off
+    const std::uint8_t dumpBssy[gam::sm::kInstructionWordBytes] = {
+        0x45, 0x79, 0x00, 0x00, 0xd0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xe2, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBssy);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bssy);
+        EXPECT_EQ(decoded.barrierIndex, 0U);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 116);
+    }
+
+    // Assembled dump: WARPSYNC.COLLECTIVE R7, 0x900 at program counter 0x8d0 uses offset 8.
+    // clang-format off
+    const std::uint8_t dumpWarpsyncCollective[gam::sm::kInstructionWordBytes] = {
+        0x48, 0x73, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x03, 0x00, 0xea, 0x5f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpWarpsyncCollective);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Warpsync);
+        EXPECT_EQ(decoded.sourceRegister, 7U);
+        EXPECT_TRUE(decoded.warpsyncCollective);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 8);
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, BsyncJumpsToBssyReconvergenceTarget)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // BSYNC must consume the BSSY reconvergence target and jump there. A program-counter-only advance would execute
+    // the poison MOV at 0x50 and store 0xdeadbeef instead of 0x12345678.
+    //
+    // void kernel(uint32_t* out)
+    // {
+    //     uint32_t value = 0x12345678u;
+    //     /* BSSY B0, join */
+    //     /* BSYNC B0 */
+    //     value = 0xdeadbeefu; /* poison: skipped when BSYNC jumps to join */
+    // join:
+    //     *out = value;
+    // }
+    // clang-format off
+    const std::uint8_t program[] = {
+        // 0000: ULDC.64 UR4, c[0x0][0x208]
+        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0010: LDC.64 R2, c[0x0][0x210]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
+        // 0020: BSSY B0, 0x60
+        0x45, 0x79, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xe2, 0x0f, 0x00,
+        // 0030: MOV R6, 0x12345678
+        0x02, 0x78, 0x06, 0x00, 0x78, 0x56, 0x34, 0x12, 0x00, 0x0f, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: BSYNC B0
+        0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0050: MOV R6, 0xdeadbeef
+        0x02, 0x78, 0x06, 0x00, 0xef, 0xbe, 0xad, 0xde, 0x00, 0x0f, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0060: STG.E.32 desc[UR4][R2], R6
+        0x86, 0x79, 0x00, 0x02, 0x06, 0x00, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe8, 0x1f, 0x00,
+        // 0070: EXIT
+        0x4d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xb5b5b5b5U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xb5b5b5b5U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t result = 0U;
+    ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result, 0x12345678U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, NestedConvergenceBarriersJumpToOwnTargets)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // Nested B1 inside B0: each BSYNC jumps to the reconvergence target recorded for its own barrier index.
+    //
+    // void kernel(uint32_t* out)
+    // {
+    //     uint32_t value = 0x111u;
+    //     /* BSSY B0, outer */
+    //     /* BSSY B1, inner */
+    //     /* BSYNC B1 */
+    //     value = 0x222u;
+    //     /* BSYNC B0 */
+    // outer:
+    //     *out = value;
+    // }
+    // clang-format off
+    const std::uint8_t program[] = {
+        // 0000: ULDC.64 UR4, c[0x0][0x208]
+        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0010: LDC.64 R2, c[0x0][0x210]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
+        // 0020: BSSY B0, 0x80
+        0x45, 0x79, 0x00, 0x00, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xe2, 0x0f, 0x00,
+        // 0030: BSSY B1, 0x60
+        0x45, 0x79, 0x01, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: MOV R6, 0x111
+        0x02, 0x78, 0x06, 0x00, 0x11, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0050: BSYNC B1
+        0x41, 0x79, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0060: MOV R6, 0x222
+        0x02, 0x78, 0x06, 0x00, 0x22, 0x02, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0070: BSYNC B0
+        0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0080: STG.E.32 desc[UR4][R2], R6
+        0x86, 0x79, 0x00, 0x02, 0x06, 0x00, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe8, 0x1f, 0x00,
+        // 0090: EXIT
+        0x4d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xb6b6b6b6U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xb6b6b6b6U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t result = 0U;
+    ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result, 0x222U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, WarpsyncCollectiveRecordsLaneMaskAndEndsAtEndCollective)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // WARPSYNC.COLLECTIVE reads the lane mask from R7, opens a collective region that ends at 0x60, and ENDCOLLECTIVE
+    // closes that region before the store.
+    //
+    // void kernel(uint32_t* out)
+    // {
+    //     uint32_t mask = 0xffffffffu;
+    //     /* WARPSYNC.COLLECTIVE mask, end */
+    //     uint32_t value = 0xabcdu;
+    //     /* ENDCOLLECTIVE */
+    //     *out = value;
+    // }
+    // clang-format off
+    const std::uint8_t program[] = {
+        // 0000: ULDC.64 UR4, c[0x0][0x208]
+        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0010: LDC.64 R2, c[0x0][0x210]
+        0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
+        // 0020: MOV R7, 0xffffffff
+        0x02, 0x78, 0x07, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x0f, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0030: WARPSYNC.COLLECTIVE R7, 0x60
+        0x48, 0x73, 0x0c, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x03, 0x00, 0xea, 0x0f, 0x00,
+        // 0040: MOV R6, 0xabcd
+        0x02, 0x78, 0x06, 0x00, 0xcd, 0xab, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0050: ENDCOLLECTIVE
+        0x1b, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xe2, 0x0f, 0x00,
+        // 0060: STG.E.32 desc[UR4][R2], R6
+        0x86, 0x79, 0x00, 0x02, 0x06, 0x00, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe8, 0x1f, 0x00,
+        // 0070: EXIT
+        0x4d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 32U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xb7b7b7b7U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xb7b7b7b7U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t result = 0U;
+    ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result, 0xabcdu);
+}
