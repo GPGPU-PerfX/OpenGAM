@@ -445,7 +445,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         return result;
     }
 
-    if (!evaluateInstructionPredicate(decoded.predicateField, pThreadState->predicates))
+    if (!evaluateInstructionPredicate(decoded.predicateField, pThreadState->predicates) ||
+        !evaluateInstructionPredicate(decoded.secondPredicateField, pThreadState->predicates))
     {
         pThreadState->programCounter += kInstructionWordBytes;
         return result;

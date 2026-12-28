@@ -325,7 +325,8 @@ inline constexpr std::uint16_t kOpcodeImadUniform = 0x7c24U;
 inline constexpr std::uint16_t kOpcodeImadWideImmediate = 0x7825U;
 
 // BRA target
-// lo[11:0] = 0x947, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// @Pg BRA Up, target
+// lo[11:0] = 0x947, opcode bits. lo[15:12] = instruction predicate field Pg (same encoding as EXIT).
 // lo[33:32] = 0 for ordinary BRA. Other values select forms this decoder does not admit.
 // lo[23:16] = low 8 bits of the signed relative offset measured in 4-byte units.
 // lo[31:24] = 0 in every dump of this form; the decoder does not interpret lo[31:24].
@@ -333,7 +334,15 @@ inline constexpr std::uint16_t kOpcodeImadWideImmediate = 0x7825U;
 // hi[17:0] = further bits of that same offset: bit i of hi contributes offset bit (38 + i) in 4-byte units.
 // hi[17] is the sign bit of the full 56-bit offset formed by lo[23:16], lo[63:34], and hi[17:0].
 // A negative compiler BRA stores hi[17:0] = 0x3ffff, the sign extension of that negative offset.
-// hi[22:18] and the remaining hi control bits vary between dumps and are ignored.
+// hi[20:18] = 0 in the dumped ordinary forms.
+// hi[21] = 1 prints BRA.INC. hi[22] = 1 prints BRA.DEC. The dumped ordinary forms have hi[22:21] = 0.
+// Those INC and DEC forms are not admitted as distinct opcodes here; the bits are not interpreted.
+// hi[26:23] = second predicate field Up, with the same encoding as the instruction predicate field:
+// 0x0 through 0x6 select P0 through P6, 0x7 selects PT, 0x8 through 0xe select !P0 through !P6, and 0xf
+// selects !PT. When Up is PT, the assembler omits it from the printed instruction. The lane takes the
+// branch only when Pg and Up are both true.
+// hi[27] = 1 prints BRA.INVALID0 with a uniform register. The dumped ordinary forms have hi[27] = 0.
+// Remaining hi control bits vary between dumps and are ignored.
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeBra = 0x7947U;
 
@@ -1295,6 +1304,10 @@ struct DecodedInstruction
     // Predicate field from lo[15:12].
     std::uint32_t predicateField;
 
+    // Second predicate field from hi[26:23] for BRA and BRA.DIV. Same encoding as predicateField. 0x7 is PT.
+    // Other opcodes leave this as PT so the execute-time AND with the instruction predicate is a no-op.
+    std::uint32_t secondPredicateField;
+
     // Signed relative branch offset in 4-byte units for BRA, BRA.DIV, BSSY, and WARPSYNC.COLLECTIVE.
     std::int64_t branchOffset4ByteUnits;
 
@@ -1767,9 +1780,10 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // The descriptor contents are not read and do not take part in the address.
 
 // BRA.DIV URb, target
+// @Pg BRA.DIV Up, URb, target
 // Branch when the active lanes covered by the lane mask are divergent, meaning some covered active lane has a
 // different program counter. Otherwise fall through.
-// lo[11:0] = 0x947, opcode bits shared with BRA. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[11:0] = 0x947, opcode bits shared with BRA. lo[15:12] = instruction predicate field Pg (same encoding as EXIT).
 // lo[23:16] = low 8 bits of the signed relative offset measured in 4-byte units.
 // lo[29:24] = lane-mask uniform register, a 6-bit index from 0 to 63.
 // lo[30] = 1 inverts the lane mask, printed as ~URb.
@@ -1783,9 +1797,11 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // The dumped forms have hi[17:0] = 0. Flipping hi[0] through hi[17] changes the printed target.
 // hi[20:18] = 0 in the dumped forms.
 // hi[21] = 1 prints BRA.INC.DIV. hi[22] = 1 prints BRA.DEC.DIV. The dumped forms have hi[22:21] = 0.
-// hi[26:23] = predicate field printed before the lane mask, with the same encoding as the instruction predicate
-// field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// hi[26:23] = second predicate field Up printed before the lane mask, with the same encoding as the instruction
+// predicate field. 0x7 is PT and prints no predicate there. The lane takes BRA.DIV only when Pg and Up are both
+// true.
 // hi[27] = 1 in the dumped forms. hi[27] = 0 prints BRA.DIV without the lane-mask uniform register.
+// That hi[27] = 0 form is not interpreted here beyond the shared BRA/BRA.DIV decode path.
 // hi[31:28] = 0. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
 // When issue walks lanes one at a time, a sibling that already took the fall-through or taken target of this same
@@ -1895,6 +1911,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     const std::uint64_t hi         = loadInstructionWordHi(pBytes);
     const std::uint16_t opcodeBits = static_cast<std::uint16_t>(lo & 0x0fffU);
     decoded.predicateField         = static_cast<std::uint32_t>((lo >> 12) & 0xfU);
+    decoded.secondPredicateField   = 0x7U;
 
     if (opcodeBits == static_cast<std::uint16_t>(kOpcodeNop & 0x0fffU))
     {
@@ -1922,6 +1939,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.branchOffset4ByteUnits    = static_cast<std::int64_t>(rawOffset << 8) >> 8;
             decoded.branchMaskUniformRegister = static_cast<std::uint32_t>((lo >> 24) & 0x3fU);
             decoded.branchMaskInverted        = ((lo >> 30) & 0x1U) != 0U;
+            decoded.secondPredicateField      = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeMovImmediate & 0x0fffU))
@@ -2978,15 +2996,20 @@ inline void encodeImadWideImmediateInstruction(std::uint8_t* pOut,
 
 // Encode an ordinary BRA with a signed relative offset measured in 4-byte units.
 // A negative offset writes the sign extension into hi[17:0], matching compiler output.
-inline void encodeBraInstruction(std::uint8_t* pOut, std::int32_t offset4ByteUnits)
+// secondPredicateField uses the same encoding as the instruction predicate field; 0x7 is PT.
+inline void encodeBraInstruction(std::uint8_t* pOut,
+                                 std::int32_t  offset4ByteUnits,
+                                 std::uint32_t secondPredicateField = 0x7U)
 {
     const std::uint64_t raw    = static_cast<std::uint64_t>(static_cast<std::int64_t>(offset4ByteUnits));
     const std::uint64_t mid    = raw & 0xffULL;
     const std::uint64_t loHigh = (raw >> 8) & 0x3fffffffULL;
     const std::uint64_t hiExt  = (raw >> 38) & 0x3ffffULL;
     const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeBra) | (mid << 16) | (loHigh << 34);
+    const std::uint64_t hi     = (kBraInstructionHi & ~0x07800000ULL) |
+                             ((static_cast<std::uint64_t>(secondPredicateField) & 0xfULL) << 23) | hiExt;
 
-    storeInstructionWord(lo, kBraInstructionHi | hiExt, pOut);
+    storeInstructionWord(lo, hi, pOut);
 }
 
 // Build the shared hi half for an ISETP encode helper.
