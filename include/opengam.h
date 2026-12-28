@@ -164,6 +164,12 @@ typedef enum GAMresult_enum
     GAM_ERROR_ILLEGAL_STATE = 401,
 
     /**
+     * The instruction is illegal. Instruction execution returns this code when BRA.DIV names a lane-mask uniform
+     * register index from 80 through 254.
+     */
+    GAM_ERROR_ILLEGAL_INSTRUCTION = 715,
+
+    /**
      * The attempted operation is not permitted. ::gamGpuWriteBar returns this code when a page of the access is
      * mapped read-only, and a runlist doorbell write through ::gamGpuWriteRegister returns it when the serviced
      * channel writes to a read-only page. Reads of a read-only page succeed.

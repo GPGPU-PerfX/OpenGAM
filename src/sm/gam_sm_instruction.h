@@ -30,11 +30,11 @@ inline constexpr std::uint32_t kZeroRegisterIndex = 255U;
 // Number of general-purpose register indices, including the zero register index.
 inline constexpr std::uint32_t kGeneralPurposeRegisterCount = 256U;
 
-// Uniform zero register index. Reads return 0. Writes are discarded.
-inline constexpr std::uint32_t kUniformZeroRegisterIndex = 63U;
+// Uniform zero register index, printed as URZ. Reads return 0. Writes are discarded.
+inline constexpr std::uint32_t kUniformZeroRegisterIndex = 255U;
 
-// Number of uniform register indices, including the uniform zero register index.
-inline constexpr std::uint32_t kUniformRegisterCount = 64U;
+// Number of writable uniform registers, UR0 through UR79. The uniform zero register is not one of them.
+inline constexpr std::uint32_t kUniformRegisterCount = 80U;
 
 // Model-owned per-thread instruction step limit. Not a hardware field.
 inline constexpr std::uint32_t kMaxInstructionsPerThread = 256U;
@@ -54,9 +54,9 @@ inline constexpr std::uint32_t kConvergenceBarrierCount = 16U;
 // interpret them.
 //
 // Predicate field, lo[15:12] of every instruction word. The decoder compares only lo[11:0] against the opcode bits
-// and stores lo[15:12] as the predicate field. Values: 0x7 unpredicated (always execute), 0x0 through 0x6 for @P0
-// through @P6, 0x8 through 0xe for @!P0 through @!P6, and 0xf for @!PT (always skip). Opcode constants below keep
-// 0x7 in lo[15:12] as the unpredicated encoding used by the encode helpers.
+// and stores lo[15:12] as the predicate field. Values: 0x7 is the predicate true (PT), unpredicated and always
+// executed, 0x0 through 0x6 for @P0 through @P6, 0x8 through 0xe for @!P0 through @!P6, and 0xf for @!PT (always
+// skip). Opcode constants below keep 0x7 in lo[15:12] as the unpredicated encoding used by the encode helpers.
 //
 // Control bits in the high half. For every supported instruction, hi[40:32] is 0 in all dumps, and the decoder does
 // not interpret these bits. hi[45:41], hi[48:46], and hi[54:49] differ between dumps of the same instruction with the
@@ -473,7 +473,9 @@ inline constexpr std::uint16_t kOpcodeS2ur = 0x79c3U;
 // UMOV URd, imm32
 // Move a 32-bit immediate into a destination uniform register.
 // lo[15:0] = 0x7882 (lo[11:0] = 0x882, lo[15:12] = predicate field).
-// lo[23:16] = destination uniform register, a 6-bit index from 0 to 63 held in the low 6 bits of this byte.
+// lo[23:16] = destination uniform register, an 8-bit index. Indices 0 through 79 select UR0 through UR79, and index
+// 255 is the uniform zero register, printed as URZ. A destination index from 80 through 254 is an illegal
+// instruction.
 // lo[31:24] = 0 in every immediate UMOV dump.
 // lo[63:32] = 32-bit immediate.
 // hi[31:0] = 0 in every immediate UMOV dump. hi[40:32] = 0.
@@ -1304,8 +1306,9 @@ struct DecodedInstruction
     // Predicate field from lo[15:12].
     std::uint32_t predicateField;
 
-    // Second predicate field from hi[26:23] for BRA and BRA.DIV. Same encoding as predicateField. 0x7 is PT.
-    // Other opcodes leave this as PT so the execute-time AND with the instruction predicate is a no-op.
+    // Second predicate field from hi[26:23] for BRA and BRA.DIV. Same encoding as predicateField. 0x7 is the
+    // predicate true (PT). Other opcodes leave this as the predicate true (PT) so the execute-time AND with the
+    // instruction predicate is a no-op.
     std::uint32_t secondPredicateField;
 
     // Signed relative branch offset in 4-byte units for BRA, BRA.DIV, BSSY, and WARPSYNC.COLLECTIVE.
@@ -1443,10 +1446,14 @@ struct DecodedInstruction
     // SHFL.BFLY delta immediate.
     std::uint32_t shflDeltaImmediate;
 
-    // Uniform register holding the BRA.DIV lane mask.
+    // Uniform register holding the BRA.DIV lane mask, from lo[31:24]. Used when branchLaneMaskFromUniformRegister.
     std::uint32_t branchMaskUniformRegister;
 
-    // True when BRA.DIV inverts the lane mask.
+    // True when BRA.DIV takes its lane mask from a uniform register (hi[27] = 1). When false, BRA.DIV uses the
+    // lane mask 0xffffffff.
+    bool branchLaneMaskFromUniformRegister;
+
+    // True when BRA.DIV inverts the lane mask (hi[18] = 1). Used when branchLaneMaskFromUniformRegister.
     bool branchMaskInverted;
 
     // True when WARPSYNC uses the collective form (hi[22] = 1).
@@ -1781,13 +1788,15 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 
 // BRA.DIV URb, target
 // @Pg BRA.DIV Up, URb, target
+// BRA.DIV target
+// @Pg BRA.DIV Up, target
 // Branch when the active lanes covered by the lane mask are divergent, meaning some covered active lane has a
 // different program counter. Otherwise fall through.
 // lo[11:0] = 0x947, opcode bits shared with BRA. lo[15:12] = instruction predicate field Pg (same encoding as EXIT).
 // lo[23:16] = low 8 bits of the signed relative offset measured in 4-byte units.
-// lo[29:24] = lane-mask uniform register, a 6-bit index from 0 to 63.
-// lo[30] = 1 inverts the lane mask, printed as ~URb.
-// lo[31] = 0 in the dumped forms. Flipping lo[31] does not change the printed instruction.
+// lo[31:24] = lane-mask uniform register, an 8-bit index, when hi[27] = 1. Indices 0 through 79 select UR0 through
+// UR79. Index 255 is the uniform zero register, printed as URZ, and reads as 0. Indices 80 through 254 are illegal
+// instructions. When hi[27] = 0, lo[31:24] is not a lane-mask operand and is not read.
 // lo[33:32] = 2 selects BRA.DIV. lo[33:32] = 0 is ordinary BRA. Flipping lo[32] prints BRA.CONV, and flipping
 // lo[33] prints BRA.INVALID0.
 // lo[63:34] = upper bits of that same offset. The branch target is PC + 16 + offset_in_4byte_units * 4, the same
@@ -1795,15 +1804,20 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // hi[17:0] = further bits of that same offset: bit i of hi contributes offset bit (38 + i) in 4-byte units.
 // hi[17] is the sign bit of the full 56-bit offset formed by lo[23:16], lo[63:34], and hi[17:0].
 // The dumped forms have hi[17:0] = 0. Flipping hi[0] through hi[17] changes the printed target.
-// hi[20:18] = 0 in the dumped forms.
+// hi[18] = 1 inverts the lane mask, printed as ~URb, when hi[27] = 1. When hi[27] = 0, hi[18] is not a lane-mask
+// operand and does not change the branch.
+// hi[20:19] = 0 in the dumped forms.
 // hi[21] = 1 prints BRA.INC.DIV. hi[22] = 1 prints BRA.DEC.DIV. The dumped forms have hi[22:21] = 0.
 // hi[26:23] = second predicate field Up printed before the lane mask, with the same encoding as the instruction
-// predicate field. 0x7 is PT and prints no predicate there. The lane takes BRA.DIV only when Pg and Up are both
-// true.
-// hi[27] = 1 in the dumped forms. hi[27] = 0 prints BRA.DIV without the lane-mask uniform register.
-// That hi[27] = 0 form is not interpreted here beyond the shared BRA/BRA.DIV decode path.
+// predicate field. 0x7 is the predicate true (PT) and prints no predicate there. The lane takes BRA.DIV only when
+// Pg and Up are both true.
+// hi[27] selects the lane-mask form. hi[27] = 1 takes the lane mask from the uniform register named by lo[31:24],
+// inverted when hi[18] = 1. hi[27] = 0 prints BRA.DIV without a lane-mask uniform register and uses the lane mask
+// 0xffffffff.
 // hi[31:28] = 0. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// A covered lane that is inactive, including a lane that has executed EXIT, is not checked, so it does not count as
+// divergent.
 // When issue walks lanes one at a time, a sibling that already took the fall-through or taken target of this same
 // BRA.DIV in the current issue is not treated as pre-existing divergence.
 
@@ -1934,12 +1948,19 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             const std::uint64_t loHigh    = (lo >> 34) & 0x3fffffffULL;
             const std::uint64_t hiExt     = hi & 0x3ffffULL;
             const std::uint64_t rawOffset = mid | (loHigh << 8) | (hiExt << 38);
-            decoded.opcode                = (mode == 2U) ? DecodedOpcode::BraDiv : DecodedOpcode::Bra;
+
+            decoded.opcode = (mode == 2U) ? DecodedOpcode::BraDiv : DecodedOpcode::Bra;
             // Sign-extend the 56-bit offset; hi[17] is the architectural sign bit.
-            decoded.branchOffset4ByteUnits    = static_cast<std::int64_t>(rawOffset << 8) >> 8;
-            decoded.branchMaskUniformRegister = static_cast<std::uint32_t>((lo >> 24) & 0x3fU);
-            decoded.branchMaskInverted        = ((lo >> 30) & 0x1U) != 0U;
-            decoded.secondPredicateField      = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
+            decoded.branchOffset4ByteUnits = static_cast<std::int64_t>(rawOffset << 8) >> 8;
+            if (mode == 2U)
+            {
+                // BRA.DIV: hi[27] selects the uniform-register lane mask; hi[18] inverts it.
+                decoded.branchLaneMaskFromUniformRegister = ((hi >> 27) & 0x1ULL) != 0U;
+                decoded.branchMaskUniformRegister         = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+                decoded.branchMaskInverted                = ((hi >> 18) & 0x1ULL) != 0U;
+            }
+
+            decoded.secondPredicateField = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeMovImmediate & 0x0fffU))
@@ -2328,7 +2349,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     {
         decoded.opcode              = DecodedOpcode::Umov;
         decoded.umovSourceKind      = UmovSourceKind::Immediate;
-        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0x3fU);
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
         decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUmovRegister & 0x0fffU))
