@@ -329,9 +329,11 @@ inline constexpr std::uint16_t kOpcodeImadWideImmediate = 0x7825U;
 // lo[33:32] = 0 for ordinary BRA. Other values select forms this decoder does not admit.
 // lo[23:16] = low 8 bits of the signed relative offset measured in 4-byte units.
 // lo[31:24] = 0 in every dump of this form; the decoder does not interpret lo[31:24].
-// lo[63:34] = upper signed bits of that same offset. SignExtend30(lo[63:34]) is shifted left by 8 and added to
-// lo[23:16] to form the offset in 4-byte units. The branch target is PC + 16 + offset_in_4byte_units * 4.
-// hi[22:0] and the remaining hi control bits vary between dumps and are ignored.
+// lo[63:34] = next bits of that same offset. The branch target is PC + 16 + offset_in_4byte_units * 4.
+// hi[17:0] = further bits of that same offset: bit i of hi contributes offset bit (38 + i) in 4-byte units.
+// hi[17] is the sign bit of the full 56-bit offset formed by lo[23:16], lo[63:34], and hi[17:0].
+// A negative compiler BRA stores hi[17:0] = 0x3ffff, the sign extension of that negative offset.
+// hi[22:18] and the remaining hi control bits vary between dumps and are ignored.
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeBra = 0x7947U;
 
@@ -1776,8 +1778,9 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // lo[33] prints BRA.INVALID0.
 // lo[63:34] = upper bits of that same offset. The branch target is PC + 16 + offset_in_4byte_units * 4, the same
 // rule as BRA.
-// hi[17:0] = 0 in the dumped forms. Flipping hi[0] through hi[17] changes the printed target, so these bits extend
-// the offset, and hi[17] is the sign bit of that extension.
+// hi[17:0] = further bits of that same offset: bit i of hi contributes offset bit (38 + i) in 4-byte units.
+// hi[17] is the sign bit of the full 56-bit offset formed by lo[23:16], lo[63:34], and hi[17:0].
+// The dumped forms have hi[17:0] = 0. Flipping hi[0] through hi[17] changes the printed target.
 // hi[20:18] = 0 in the dumped forms.
 // hi[21] = 1 prints BRA.INC.DIV. hi[22] = 1 prints BRA.DEC.DIV. The dumped forms have hi[22:21] = 0.
 // hi[26:23] = predicate field printed before the lane mask, with the same encoding as the instruction predicate
@@ -1910,11 +1913,13 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         }
         else
         {
-            const std::int32_t  hipart = signExtend30(static_cast<std::uint32_t>(lo >> 34));
-            const std::uint32_t mid    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.opcode             = (mode == 2U) ? DecodedOpcode::BraDiv : DecodedOpcode::Bra;
-            // Combine in unsigned form so a negative hipart does not left-shift a signed value.
-            decoded.branchOffset4ByteUnits = static_cast<std::int32_t>((static_cast<std::uint32_t>(hipart) << 8) + mid);
+            const std::uint64_t mid       = (lo >> 16) & 0xffULL;
+            const std::uint64_t loHigh    = (lo >> 34) & 0x3fffffffULL;
+            const std::uint64_t hiExt     = hi & 0x3ffffULL;
+            const std::uint64_t rawOffset = mid | (loHigh << 8) | (hiExt << 38);
+            decoded.opcode                = (mode == 2U) ? DecodedOpcode::BraDiv : DecodedOpcode::Bra;
+            // Sign-extend the 56-bit offset; hi[17] is the architectural sign bit.
+            decoded.branchOffset4ByteUnits    = static_cast<std::int64_t>(rawOffset << 8) >> 8;
             decoded.branchMaskUniformRegister = static_cast<std::uint32_t>((lo >> 24) & 0x3fU);
             decoded.branchMaskInverted        = ((lo >> 30) & 0x1U) != 0U;
         }
@@ -2972,14 +2977,16 @@ inline void encodeImadWideImmediateInstruction(std::uint8_t* pOut,
 }
 
 // Encode an ordinary BRA with a signed relative offset measured in 4-byte units.
+// A negative offset writes the sign extension into hi[17:0], matching compiler output.
 inline void encodeBraInstruction(std::uint8_t* pOut, std::int32_t offset4ByteUnits)
 {
-    const std::uint32_t mid    = static_cast<std::uint32_t>(offset4ByteUnits) & 0xffU;
-    const std::int32_t  hipart = offset4ByteUnits >> 8;
-    const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeBra) | (static_cast<std::uint64_t>(mid) << 16) |
-                             ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(hipart) & 0x3fffffffU) << 34));
+    const std::uint64_t raw    = static_cast<std::uint64_t>(static_cast<std::int64_t>(offset4ByteUnits));
+    const std::uint64_t mid    = raw & 0xffULL;
+    const std::uint64_t loHigh = (raw >> 8) & 0x3fffffffULL;
+    const std::uint64_t hiExt  = (raw >> 38) & 0x3ffffULL;
+    const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeBra) | (mid << 16) | (loHigh << 34);
 
-    storeInstructionWord(lo, kBraInstructionHi, pOut);
+    storeInstructionWord(lo, kBraInstructionHi | hiExt, pOut);
 }
 
 // Build the shared hi half for an ISETP encode helper.

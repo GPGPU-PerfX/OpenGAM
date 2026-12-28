@@ -8929,6 +8929,109 @@ TEST_F(GamComputeEngineTest, WarpSyncCollectiveDecodesHiOffsetExtensionBits)
 }
 
 // =====================================================================================================================
+TEST_F(GamComputeEngineTest, BraAndBraDivDecodeHiOffsetExtensionBits)
+{
+    std::uint8_t bra[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeBraInstruction(bra, -4);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(bra);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bra);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, -4);
+    }
+
+    // Assembled dump: BRA 0x5d0 at program counter 0x540 uses offset 32.
+    // clang-format off
+    const std::uint8_t dumpBra[gam::sm::kInstructionWordBytes] = {
+        0x47, 0x79, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBra);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bra);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 32);
+    }
+
+    // Same ordinary BRA with hi[0] set. Bit patches show hi[0] extends the printed target by 1 << 38 four-byte units.
+    // clang-format off
+    const std::uint8_t dumpBraHi0[gam::sm::kInstructionWordBytes] = {
+        0x47, 0x79, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBraHi0);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bra);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 32 + (std::int64_t{1} << 38));
+    }
+
+    // Same ordinary BRA with hi[17] set. hi[17] is the sign bit of the full 56-bit offset.
+    // clang-format off
+    const std::uint8_t dumpBraHi17[gam::sm::kInstructionWordBytes] = {
+        0x47, 0x79, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x82, 0x03, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded      = gam::sm::decodeInstructionWord(dumpBraHi17);
+        const std::uint64_t               raw          = 32ULL | (1ULL << 55);
+        const std::int64_t                signedOffset = static_cast<std::int64_t>(raw << 8) >> 8;
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bra);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, signedOffset);
+        EXPECT_LT(decoded.branchOffset4ByteUnits, 0);
+    }
+
+    // Assembled dump: BRA 0x440 at program counter 0x440 uses offset -4, with hi[17:0] = 0x3ffff.
+    // clang-format off
+    const std::uint8_t dumpBraNegative[gam::sm::kInstructionWordBytes] = {
+        0x47, 0x79, 0xfc, 0x00, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0x83, 0x03, 0x00, 0xc0, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBraNegative);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bra);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, -4);
+    }
+
+    // Assembled dump: BRA.DIV UR4, 0x8b0 at program counter 0x5f0 uses offset 172.
+    // clang-format off
+    const std::uint8_t dumpBraDiv[gam::sm::kInstructionWordBytes] = {
+        0x47, 0x79, 0xac, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x0b, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBraDiv);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::BraDiv);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 172);
+        EXPECT_EQ(decoded.branchMaskUniformRegister, 4U);
+    }
+
+    // Same BRA.DIV with hi[0] set. Bit-flip logs show hi[0] extends the printed target by 1 << 38 four-byte units.
+    // clang-format off
+    const std::uint8_t dumpBraDivHi0[gam::sm::kInstructionWordBytes] = {
+        0x47, 0x79, 0xac, 0x04, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x80, 0x0b, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBraDivHi0);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::BraDiv);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, 172 + (std::int64_t{1} << 38));
+    }
+
+    // Same BRA.DIV with hi[17] set. hi[17] is the sign bit of the full 56-bit offset.
+    // clang-format off
+    const std::uint8_t dumpBraDivHi17[gam::sm::kInstructionWordBytes] = {
+        0x47, 0x79, 0xac, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x82, 0x0b, 0x00, 0xea, 0x0f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded      = gam::sm::decodeInstructionWord(dumpBraDivHi17);
+        const std::uint64_t               raw          = 172ULL | (1ULL << 55);
+        const std::int64_t                signedOffset = static_cast<std::int64_t>(raw << 8) >> 8;
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::BraDiv);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, signedOffset);
+        EXPECT_LT(decoded.branchOffset4ByteUnits, 0);
+    }
+}
+
+// =====================================================================================================================
 TEST_F(GamComputeEngineTest, ConvergenceSecondPredicateNonPtIsUnsupported)
 {
     std::uint8_t word[gam::sm::kInstructionWordBytes];
