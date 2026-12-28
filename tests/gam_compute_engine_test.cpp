@@ -8814,18 +8814,18 @@ TEST_F(GamComputeEngineTest, ConvergenceBarrierInstructionDecodeRoundTrip)
 {
     std::uint8_t word[gam::sm::kInstructionWordBytes];
 
-    gam::sm::encodeBssyInstruction(word, 2U, 0x74);
+    gam::sm::encodeBSsyInstruction(word, 2U, 0x74);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bssy);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::BSsy);
         EXPECT_EQ(decoded.barrierIndex, 2U);
         EXPECT_EQ(decoded.branchOffset4ByteUnits, 0x74);
     }
 
-    gam::sm::encodeBsyncInstruction(word, 1U);
+    gam::sm::encodeBSyncInstruction(word, 1U);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bsync);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::BSync);
         EXPECT_EQ(decoded.barrierIndex, 1U);
     }
 
@@ -8855,13 +8855,13 @@ TEST_F(GamComputeEngineTest, ConvergenceBarrierInstructionDecodeRoundTrip)
 
     // Assembled dump: BSSY B0, 0x270 at program counter 0x90 uses offset 116.
     // clang-format off
-    const std::uint8_t dumpBssy[gam::sm::kInstructionWordBytes] = {
+    const std::uint8_t dumpBSsy[gam::sm::kInstructionWordBytes] = {
         0x45, 0x79, 0x00, 0x00, 0xd0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xe2, 0x0f, 0x00,
     };
     // clang-format on
     {
-        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBssy);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Bssy);
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpBSsy);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::BSsy);
         EXPECT_EQ(decoded.barrierIndex, 0U);
         EXPECT_EQ(decoded.branchOffset4ByteUnits, 116);
     }
@@ -8882,7 +8882,81 @@ TEST_F(GamComputeEngineTest, ConvergenceBarrierInstructionDecodeRoundTrip)
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, BsyncJumpsToBssyReconvergenceTarget)
+TEST_F(GamComputeEngineTest, WarpSyncCollectiveDecodesHiOffsetExtensionBits)
+{
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+
+    // offset bit 38 lives in hi[0]. Encoding 8 + (1 << 38) must round-trip through the hi[17:0] extension.
+    const std::int64_t offsetWithHi0 = 8 + (std::int64_t{1} << 38);
+    gam::sm::encodeWarpSyncCollectiveInstruction(word, 7U, offsetWithHi0);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::WarpSync);
+        EXPECT_TRUE(decoded.warpSyncCollective);
+        EXPECT_EQ(decoded.sourceRegister, 7U);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, offsetWithHi0);
+    }
+
+    // Assembled dump base WARPSYNC.COLLECTIVE R7, offset 8 with hi[0] set. Bit-flip logs show hi[0] extends the
+    // printed target by 1 << 38 four-byte units; hi[17] is the sign of the full 56-bit offset.
+    // clang-format off
+    const std::uint8_t dumpWarpSyncCollectiveHi0[gam::sm::kInstructionWordBytes] = {
+        0x48, 0x73, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0xc0, 0x03, 0x00, 0xea, 0x5f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpWarpSyncCollectiveHi0);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::WarpSync);
+        EXPECT_TRUE(decoded.warpSyncCollective);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, offsetWithHi0);
+    }
+
+    // hi[17] alone yields a negative offset with only the sign bit of the 56-bit field set.
+    // clang-format off
+    const std::uint8_t dumpWarpSyncCollectiveHi17[gam::sm::kInstructionWordBytes] = {
+        0x48, 0x73, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc2, 0x03, 0x00, 0xea, 0x5f, 0x00,
+    };
+    // clang-format on
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpWarpSyncCollectiveHi17);
+        // raw = 8 | (1 << 55); sign-extend from bit 55.
+        const std::uint64_t raw          = 8ULL | (1ULL << 55);
+        const std::int64_t  signedOffset = static_cast<std::int64_t>(raw << 8) >> 8;
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::WarpSync);
+        EXPECT_EQ(decoded.branchOffset4ByteUnits, signedOffset);
+        EXPECT_LT(decoded.branchOffset4ByteUnits, 0);
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, ConvergenceSecondPredicateNonPtIsUnsupported)
+{
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+
+    auto clearSecondPredicatePtBit = [](std::uint8_t* pWord) {
+        // hi[23] is the low bit of hi[26:23]. Clearing it turns admitted PT (0x7) into P6 (0x6).
+        pWord[8 + 2] = static_cast<std::uint8_t>(pWord[8 + 2] & static_cast<std::uint8_t>(~0x80U));
+    };
+
+    gam::sm::encodeBSsyInstruction(word, 0U, 0x14);
+    clearSecondPredicatePtBit(word);
+    EXPECT_EQ(gam::sm::decodeInstructionWord(word).opcode, gam::sm::DecodedOpcode::Unsupported);
+
+    gam::sm::encodeBSyncInstruction(word, 0U);
+    clearSecondPredicatePtBit(word);
+    EXPECT_EQ(gam::sm::decodeInstructionWord(word).opcode, gam::sm::DecodedOpcode::Unsupported);
+
+    gam::sm::encodeWarpSyncCollectiveInstruction(word, 7U, 8);
+    clearSecondPredicatePtBit(word);
+    EXPECT_EQ(gam::sm::decodeInstructionWord(word).opcode, gam::sm::DecodedOpcode::Unsupported);
+
+    gam::sm::encodeEndCollectiveInstruction(word);
+    clearSecondPredicatePtBit(word);
+    EXPECT_EQ(gam::sm::decodeInstructionWord(word).opcode, gam::sm::DecodedOpcode::Unsupported);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, BSyncJumpsToBSsyReconvergenceTarget)
 {
     setupChannel(1);
 

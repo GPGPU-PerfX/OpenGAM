@@ -1226,10 +1226,10 @@ enum class DecodedOpcode : std::uint32_t
     BraDiv = 48,
 
     // Set a convergence barrier.
-    Bssy = 49,
+    BSsy = 49,
 
     // Sync a convergence barrier.
-    Bsync = 50,
+    BSync = 50,
 
     // Warp sync, including the collective form.
     WarpSync = 51,
@@ -1293,8 +1293,8 @@ struct DecodedInstruction
     // Predicate field from lo[15:12].
     std::uint32_t predicateField;
 
-    // Signed relative branch offset in 4-byte units for BRA.
-    std::int32_t branchOffset4ByteUnits;
+    // Signed relative branch offset in 4-byte units for BRA, BRA.DIV, BSSY, and WARPSYNC.COLLECTIVE.
+    std::int64_t branchOffset4ByteUnits;
 
     // Destination predicate index P0 through P6 for ISETP.
     std::uint32_t destinationPredicate;
@@ -1798,13 +1798,13 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // PC + 16 + offset * 4. lo[63] is the sign bit.
 // hi[22:0] = 0 in the dumped forms. Flipping any bit of hi[22:0] does not change the printed instruction.
 // hi[26:23] = predicate field printed before the barrier index, with the same encoding as the instruction predicate
-// field: 0x0 through 0x6 are P0 through P6, 0x7 is PT, 0x8 through 0xe are !P0 through !P6, and 0xf is !PT. The
-// dumped forms are 0x7 and print no predicate there. The decoder does not interpret hi[26:23].
+// field: 0x0 through 0x6 are P0 through P6, 0x7 is PT, 0x8 through 0xe are !P0 through !P6, and 0xf is !PT. Only
+// 0x7 (PT) is admitted; other values are rejected. How a non-PT value combines with lo[15:12] is not established.
 // hi[31:27] = 0. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
 // Execution records barrier index Bb and the reconvergence target on the warp, then advances to the next
 // instruction.
-inline constexpr std::uint16_t kOpcodeBssy = 0x7945U;
+inline constexpr std::uint16_t kOpcodeBSsy = 0x7945U;
 
 // BSYNC Bb
 // Wait for convergence barrier Bb.
@@ -1814,13 +1814,14 @@ inline constexpr std::uint16_t kOpcodeBssy = 0x7945U;
 // lo[63:24] = 0 in the dumped forms. Flipping any bit of lo[63:24] does not change the printed instruction.
 // hi[22:0] = 0 in the dumped forms. Flipping any bit of hi[22:0] does not change the printed instruction.
 // hi[26:23] = predicate field printed before the barrier index, with the same encoding as the instruction predicate
-// field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// field. Only 0x7 (PT) is admitted; other values are rejected. How a non-PT value combines with lo[15:12] is not
+// established.
 // hi[31:27] = 0. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
 // Execution waits until every active lane of the warp that participates in barrier Bb is at this instruction,
 // then sets each of those lanes' program counter to the reconvergence target recorded by BSSY and clears the
 // barrier slot. When no reconvergence target is recorded for Bb, execution advances to the next instruction.
-inline constexpr std::uint16_t kOpcodeBsync = 0x7941U;
+inline constexpr std::uint16_t kOpcodeBSync = 0x7941U;
 
 // WARPSYNC Ra
 // WARPSYNC.COLLECTIVE Ra, target
@@ -1831,13 +1832,15 @@ inline constexpr std::uint16_t kOpcodeBsync = 0x7941U;
 // lo[31:24] = lane-mask general-purpose register.
 // lo[33:32] = 0 in the dumped forms. Flipping either bit does not change the printed instruction.
 // lo[63:34] = next bits of that same offset. The target is PC + 16 + offset_in_4byte_units * 4.
-// hi[17:0] = further bits of that same offset. hi[17] is the sign bit.
+// hi[17:0] = further bits of that same offset: bit i of hi contributes offset bit (38 + i) in 4-byte units.
+// hi[17] is the sign bit of the full 56-bit offset formed by lo[23:16], lo[63:34], and hi[17:0].
 // hi[20:18] = 0 in the dumped forms.
 // hi[21] = 1 prints WARPSYNC.EXCLUSIVE on the non-collective form, and makes the disassembly reject the collective
-// form.
+// form. This decoder does not admit WARPSYNC.EXCLUSIVE.
 // hi[22] = 1 for the collective form. hi[22] = 0 is WARPSYNC Ra.
 // hi[26:23] = predicate field printed before the lane mask, with the same encoding as the instruction predicate
-// field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// field. Only 0x7 (PT) is admitted; other values are rejected. How a non-PT value combines with lo[15:12] is not
+// established.
 // hi[31:27] = 0. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
 // Execution reads the lane mask from Ra, records it on the warp, and waits until every active lane whose bit is
@@ -1851,7 +1854,8 @@ inline constexpr std::uint16_t kOpcodeWarpSync = 0x7348U;
 // lo[63:16] = 0 in the dumped forms. Flipping any bit of lo[63:16] does not change the printed instruction.
 // hi[22:0] = 0 in the dumped forms. Flipping any bit of hi[22:0] does not change the printed instruction.
 // hi[26:23] = predicate field printed after the instruction name, with the same encoding as the instruction
-// predicate field. 0x7 is PT and prints no predicate there. The decoder does not interpret hi[26:23].
+// predicate field. Only 0x7 (PT) is admitted; other values are rejected. How a non-PT value combines with lo[15:12]
+// is not established.
 // hi[31:27] = 0. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
 // Execution clears the warp's open collective region and advances to the next instruction.
@@ -2660,27 +2664,54 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.shflClampImmediate = static_cast<std::uint32_t>((lo >> 40) & 0x1fffU);
         }
     }
-    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBssy & 0x0fffU))
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBSsy & 0x0fffU))
     {
         // BSSY stores the reconvergence offset only in lo[63:34], not in the BRA mid/hi split.
-        decoded.opcode                 = DecodedOpcode::Bssy;
-        decoded.barrierIndex           = static_cast<std::uint32_t>((lo >> 16) & 0xfU);
-        decoded.branchOffset4ByteUnits = signExtend30(static_cast<std::uint32_t>(lo >> 34));
+        const std::uint32_t secondPredicate = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
+        if (secondPredicate != 0x7U)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode                 = DecodedOpcode::BSsy;
+            decoded.barrierIndex           = static_cast<std::uint32_t>((lo >> 16) & 0xfU);
+            decoded.branchOffset4ByteUnits = signExtend30(static_cast<std::uint32_t>(lo >> 34));
+        }
     }
-    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBsync & 0x0fffU))
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeBSync & 0x0fffU))
     {
-        decoded.opcode       = DecodedOpcode::Bsync;
-        decoded.barrierIndex = static_cast<std::uint32_t>((lo >> 16) & 0xfU);
+        const std::uint32_t secondPredicate = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
+        if (secondPredicate != 0x7U)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode       = DecodedOpcode::BSync;
+            decoded.barrierIndex = static_cast<std::uint32_t>((lo >> 16) & 0xfU);
+        }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeWarpSync & 0x0fffU))
     {
-        const std::int32_t  hipart = signExtend30(static_cast<std::uint32_t>(lo >> 34));
-        const std::uint32_t mid    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-        decoded.opcode             = DecodedOpcode::WarpSync;
-        decoded.sourceRegister     = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-        decoded.warpSyncCollective = ((hi >> 22) & 0x1U) != 0U;
-        // Combine in unsigned form so a negative hipart does not left-shift a signed value.
-        decoded.branchOffset4ByteUnits = static_cast<std::int32_t>((static_cast<std::uint32_t>(hipart) << 8) + mid);
+        const std::uint32_t secondPredicate = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
+        if (secondPredicate != 0x7U)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            const std::uint64_t mid       = (lo >> 16) & 0xffULL;
+            const std::uint64_t loHigh    = (lo >> 34) & 0x3fffffffULL;
+            const std::uint64_t hiExt     = hi & 0x3ffffULL;
+            const std::uint64_t rawOffset = mid | (loHigh << 8) | (hiExt << 38);
+
+            decoded.opcode             = DecodedOpcode::WarpSync;
+            decoded.sourceRegister     = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.warpSyncCollective = ((hi >> 22) & 0x1U) != 0U;
+            // Sign-extend the 56-bit offset; hi[17] is the architectural sign bit.
+            decoded.branchOffset4ByteUnits = static_cast<std::int64_t>(rawOffset << 8) >> 8;
+        }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUfloU32 & 0x0fffU))
     {
@@ -2690,7 +2721,15 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeEndCollective & 0x0fffU))
     {
-        decoded.opcode = DecodedOpcode::EndCollective;
+        const std::uint32_t secondPredicate = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
+        if (secondPredicate != 0x7U)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode = DecodedOpcode::EndCollective;
+        }
     }
     else
     {
@@ -3253,20 +3292,20 @@ inline void encodeMovImmediateInstruction(std::uint8_t* pOut,
 }
 
 // Encode BSSY Bb, target. offset4ByteUnits is the signed relative offset in 4-byte units from PC + 16.
-inline void encodeBssyInstruction(std::uint8_t* pOut, std::uint32_t barrierIndex, std::int32_t offset4ByteUnits)
+inline void encodeBSsyInstruction(std::uint8_t* pOut, std::uint32_t barrierIndex, std::int32_t offset4ByteUnits)
 {
     const std::uint64_t lo =
-        static_cast<std::uint64_t>(kOpcodeBssy) | ((static_cast<std::uint64_t>(barrierIndex) & 0xfULL) << 16) |
+        static_cast<std::uint64_t>(kOpcodeBSsy) | ((static_cast<std::uint64_t>(barrierIndex) & 0xfULL) << 16) |
         ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(offset4ByteUnits)) & 0x3fffffffULL) << 34);
 
     storeInstructionWord(lo, 0x000fe20003800000ULL, pOut);
 }
 
 // Encode BSYNC Bb.
-inline void encodeBsyncInstruction(std::uint8_t* pOut, std::uint32_t barrierIndex)
+inline void encodeBSyncInstruction(std::uint8_t* pOut, std::uint32_t barrierIndex)
 {
     const std::uint64_t lo =
-        static_cast<std::uint64_t>(kOpcodeBsync) | ((static_cast<std::uint64_t>(barrierIndex) & 0xfULL) << 16);
+        static_cast<std::uint64_t>(kOpcodeBSync) | ((static_cast<std::uint64_t>(barrierIndex) & 0xfULL) << 16);
 
     storeInstructionWord(lo, 0x000fea0003800000ULL, pOut);
 }
@@ -3281,18 +3320,21 @@ inline void encodeWarpSyncInstruction(std::uint8_t* pOut, std::uint32_t laneMask
 }
 
 // Encode WARPSYNC.COLLECTIVE Ra, target. offset4ByteUnits is the signed relative offset in 4-byte units from
-// PC + 16.
+// PC + 16, including the hi[17:0] extension bits.
 inline void encodeWarpSyncCollectiveInstruction(std::uint8_t* pOut,
                                                 std::uint32_t laneMaskRegister,
-                                                std::int32_t  offset4ByteUnits)
+                                                std::int64_t  offset4ByteUnits)
 {
-    const std::uint32_t mid    = static_cast<std::uint32_t>(offset4ByteUnits) & 0xffU;
-    const std::int32_t  hipart = offset4ByteUnits >> 8;
-    const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeWarpSync) | (static_cast<std::uint64_t>(mid) << 16) |
-                             ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24) |
-                             ((static_cast<std::uint64_t>(static_cast<std::uint32_t>(hipart)) & 0x3fffffffULL) << 34);
+    const std::uint64_t raw    = static_cast<std::uint64_t>(offset4ByteUnits);
+    const std::uint64_t mid    = raw & 0xffULL;
+    const std::uint64_t loHigh = (raw >> 8) & 0x3fffffffULL;
+    const std::uint64_t hiExt  = (raw >> 38) & 0x3ffffULL;
+    const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeWarpSync) | (mid << 16) |
+                             ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24) | (loHigh << 34);
+    // hi[22] selects COLLECTIVE; hi[17:0] carries the remaining signed offset bits.
+    const std::uint64_t hiWord = 0x000fea0003c00000ULL | hiExt;
 
-    storeInstructionWord(lo, 0x000fea0003c00000ULL, pOut);
+    storeInstructionWord(lo, hiWord, pOut);
 }
 
 // Encode ENDCOLLECTIVE.
