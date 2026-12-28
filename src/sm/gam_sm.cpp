@@ -50,7 +50,7 @@ void Sm::writeRegister(std::uint32_t* pRegisters, std::uint32_t index, std::uint
 // Read one uniform register. The uniform zero register always returns 0.
 std::uint32_t Sm::readUniformRegister(const std::uint32_t* pUniformRegisters, std::uint32_t index)
 {
-    if (index == kUniformZeroRegisterIndex)
+    if ((index == kUniformZeroRegisterIndex) || (index >= kUniformRegisterCount))
     {
         return 0U;
     }
@@ -62,7 +62,7 @@ std::uint32_t Sm::readUniformRegister(const std::uint32_t* pUniformRegisters, st
 // Write one uniform register. Writes to the uniform zero register are discarded.
 void Sm::writeUniformRegister(std::uint32_t* pUniformRegisters, std::uint32_t index, std::uint32_t value)
 {
-    if (index == kUniformZeroRegisterIndex)
+    if ((index == kUniformZeroRegisterIndex) || (index >= kUniformRegisterCount))
     {
         return;
     }
@@ -1051,6 +1051,19 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
     else if (decoded.opcode == DecodedOpcode::Umov)
     {
+        if ((decoded.umovSourceKind == UmovSourceKind::Immediate) &&
+            (decoded.destinationRegister >= kUniformRegisterCount) &&
+            (decoded.destinationRegister != kUniformZeroRegisterIndex))
+        {
+            result = GAM_ERROR_ILLEGAL_INSTRUCTION;
+            GAM_LOG_ERROR(
+                "failed to execute umov, illegal destination uniform register, destinationRegister=%u "
+                "result=%d",
+                decoded.destinationRegister,
+                result);
+            return result;
+        }
+
         std::uint32_t value = 0;
 
         if (decoded.umovSourceKind == UmovSourceKind::Immediate)
@@ -1479,15 +1492,28 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
     else if (decoded.opcode == DecodedOpcode::BraDiv)
     {
-        std::uint32_t mask = 0U;
-        if (decoded.branchMaskUniformRegister < kUniformRegisterCount)
+        // hi[27] = 0 names no lane-mask uniform register, so the lane mask is 0xffffffff.
+        std::uint32_t mask = 0xffffffffU;
+        if (decoded.branchLaneMaskFromUniformRegister)
         {
-            mask = pUniformRegisters[decoded.branchMaskUniformRegister];
-        }
+            const std::uint32_t maskRegister = decoded.branchMaskUniformRegister;
+            if ((maskRegister >= kUniformRegisterCount) && (maskRegister != kUniformZeroRegisterIndex))
+            {
+                result = GAM_ERROR_ILLEGAL_INSTRUCTION;
+                GAM_LOG_ERROR(
+                    "failed to execute bra.div, illegal lane-mask uniform register, maskRegister=%u "
+                    "result=%d",
+                    maskRegister,
+                    result);
+                return result;
+            }
 
-        if (decoded.branchMaskInverted)
-        {
-            mask = ~mask;
+            mask = Sm::readUniformRegister(pUniformRegisters, maskRegister);
+
+            if (decoded.branchMaskInverted)
+            {
+                mask = ~mask;
+            }
         }
 
         const std::uint64_t branchPc      = pThreadState->programCounter;
