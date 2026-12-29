@@ -640,7 +640,7 @@ protected:
         if (withSetObject)
         {
             words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, subchannel));
-            words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+            words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
         }
         words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_QMD_VERSION, 1, subchannel));
         words.push_back(0U);
@@ -684,7 +684,7 @@ TEST_F(GamComputeEngineTest, SetObjectBindsComputeClass)
     setupChannel(1);
     submitAndRing({
         makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-        GAM_COMPUTE_ENGINE_CLASS_ID,
+        GAM_COMPUTE_ENGINE_CLASS_ID_A,
     });
     EXPECT_FALSE(getChannel(1)->isFaulted());
     EXPECT_EQ(getChannel(1)->getSubchannelClass(0), gam::cp::SubchannelClass::Compute);
@@ -697,7 +697,7 @@ TEST_F(GamComputeEngineTest, CopyEngineAndUnboundSubchannelsStillWork)
     // Bind subchannel 0 to compute, leave 1 unbound, bind 2 to copy engine.
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 2));
     words.push_back(GAM_COPY_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, 1));
@@ -724,7 +724,7 @@ TEST_F(GamComputeEngineTest, SetObjectRejectsUnknownClassAndSoftwareSubchannel)
     setupChannel(2);
     EXPECT_EQ(submitAndRingExpect({
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 5),
-                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  GAM_COMPUTE_ENGINE_CLASS_ID_A,
               }),
               GAM_SUCCESS);
     EXPECT_TRUE(getChannel(2)->isFaulted());
@@ -964,7 +964,7 @@ TEST_F(GamComputeEngineTest, Inline384ThenScheduleMatchesMemoryQmd)
 
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
     words.push_back(
         GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_384) |
@@ -1000,7 +1000,7 @@ TEST_F(GamComputeEngineTest, Inline256AfterInline384ClearsInlineAddress)
     setupChannel(1);
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
     words.push_back(
         GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_384) |
@@ -1033,7 +1033,7 @@ TEST_F(GamComputeEngineTest, Inline256Rejected)
     setupChannel(1);
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
     words.push_back(
         GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_256));
@@ -1046,7 +1046,7 @@ TEST_F(GamComputeEngineTest, UnknownComputeMethodRejected)
     setupChannel(1);
     EXPECT_EQ(submitAndRingExpect({
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  GAM_COMPUTE_ENGINE_CLASS_ID_A,
                   makeNonIncrHeader(0x00000200U, 1, 0),
                   0U,
               }),
@@ -1059,7 +1059,7 @@ TEST_F(GamComputeEngineTest, SendPcasBRejected)
     setupChannel(1);
     EXPECT_EQ(submitAndRingExpect({
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  GAM_COMPUTE_ENGINE_CLASS_ID_A,
                   makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_PCAS_B, 1, 0),
                   0U,
               }),
@@ -1072,7 +1072,7 @@ TEST_F(GamComputeEngineTest, Pcas2NopWithoutAddressSucceeds)
     setupChannel(1);
     submitAndRing({
         makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-        GAM_COMPUTE_ENGINE_CLASS_ID,
+        GAM_COMPUTE_ENGINE_CLASS_ID_A,
         makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B, 1, 0),
         GAM_FIELD_SET(GAM_COMPUTE_SEND_SIGNALING_PCAS2_B_PCAS_ACTION, 0U, GAM_COMPUTE_PCAS_ACTION_NOP),
     });

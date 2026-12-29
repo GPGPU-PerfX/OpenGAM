@@ -2022,7 +2022,7 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
         {
             channel.setSubchannelClass(subchannel, SubchannelClass::CopyEngine);
         }
-        else if ((classId == GAM_COMPUTE_ENGINE_CLASS_ID) || (classId == GAM_COMPUTE_ENGINE_CLASS_ID_B))
+        else if ((classId == GAM_COMPUTE_ENGINE_CLASS_ID_A) || (classId == GAM_COMPUTE_ENGINE_CLASS_ID_B))
         {
             channel.setSubchannelClass(subchannel, SubchannelClass::Compute);
         }
