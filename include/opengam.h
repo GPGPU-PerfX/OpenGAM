@@ -76,7 +76,7 @@ extern "C" {
 #define GAM_MODEL_VERSION_MAJOR 0
 
 /** Compile-time minor version of this header and library. */
-#define GAM_MODEL_VERSION_MINOR 2
+#define GAM_MODEL_VERSION_MINOR 3
 
 /**
  * Packed compile-time version: (1000 * ::GAM_MODEL_VERSION_MAJOR + 10 * ::GAM_MODEL_VERSION_MINOR).

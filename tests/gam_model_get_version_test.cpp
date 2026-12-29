@@ -16,7 +16,7 @@ TEST(GamModelGetVersionTest, ValidPointerWritesPackedVersion)
 {
     int version = -1;
     ASSERT_EQ(gamModelGetVersion(&version), GAM_SUCCESS);
-    EXPECT_EQ(version, 20);
+    EXPECT_EQ(version, 30);
     EXPECT_EQ(version, GAM_MODEL_VERSION);
 }
 

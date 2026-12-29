@@ -662,7 +662,7 @@ The workflow:
 
 - `gamModelGetVersion` stays callable without `gamInit` and after `gamDeinit`.
 - It writes a packed version of `(1000 * major + 10 * minor)`.
-- The current model version is 0.2, which is 20.
+- The current model version is 0.3, which is 30.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.
 
 - Process settings come from catalog defaults, then `gamModelSettings.cfg`, then
