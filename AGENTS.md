@@ -570,8 +570,8 @@ The workflow:
     write marks the channel pending, even when it is unbound; CHANNEL_ID above 31 or a
     nonzero FUNCTION_ID is rejected. Pending survives submits and is cleared only by
     reset.
-  - `GAM_REG_MC_BOOT_0` fields are architecture (31:24), implementation
-    (23:16), major revision (15:8), and minor revision (7:0). The value is
+  - `GAM_REG_MC_BOOT_0` fields are architecture (28:24), implementation
+    (23:20), major revision (7:4), and minor revision (3:0). The value is
     fixed when the GPU is created and is not changed by reset.
   - Offsets are OpenGAM's own and are not the register layout of another GPU.
     New registers are added without changing the offset or the fields of an

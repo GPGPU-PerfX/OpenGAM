@@ -49,16 +49,16 @@
 #define GAM_REG_MC_BOOT_0 0x00000000U
 
 /** Minor revision of the chip implementation. */
-#define GAM_REG_MC_BOOT_0_MINOR_REVISION 7 : 0
+#define GAM_REG_MC_BOOT_0_MINOR_REVISION 3 : 0
 
 /** Major revision of the chip implementation. */
-#define GAM_REG_MC_BOOT_0_MAJOR_REVISION 15 : 8
+#define GAM_REG_MC_BOOT_0_MAJOR_REVISION 7 : 4
 
 /** Implementation of the architecture. */
-#define GAM_REG_MC_BOOT_0_IMPLEMENTATION 23 : 16
+#define GAM_REG_MC_BOOT_0_IMPLEMENTATION 23 : 20
 
 /** GPU architecture. */
-#define GAM_REG_MC_BOOT_0_ARCHITECTURE 31 : 24
+#define GAM_REG_MC_BOOT_0_ARCHITECTURE 28 : 24
 
 /** @} */
 
@@ -73,7 +73,7 @@
  * resets to 0 when the GPU is created and on ::gamGpuReset. `i` must be in the range 0 ..
  * ::GAM_REG_BUS_SW_SCRATCH__COUNT - 1.
  */
-#define GAM_REG_BUS_SW_SCRATCH(i) (0x00001100U + ((i) * 4U))
+#define GAM_REG_BUS_SW_SCRATCH(i) (0x00001100U + ((i)*4U))
 
 /** Number of software scratch registers. */
 #define GAM_REG_BUS_SW_SCRATCH__COUNT 64U
@@ -286,7 +286,7 @@
  * address mode: 0 is virtual and is the only accepted value. A write with bit 0 set returns ::GAM_ERROR_INVALID_VALUE
  * and leaves the register unchanged. Bits 31:12 hold bits 31:12 of the 4 KiB-aligned BAR2 virtual address.
  */
-#define GAM_REG_MMU_FAULT_BUFFER_LO(i) (0x00002100U + ((unsigned)(i) * 32U))
+#define GAM_REG_MMU_FAULT_BUFFER_LO(i) (0x00002100U + ((unsigned)(i)*32U))
 
 /** Address mode of the fault-buffer base. 0 is a BAR2 virtual address. 1 is rejected. */
 #define GAM_REG_MMU_FAULT_BUFFER_LO_ADDRESS_MODE 0 : 0
@@ -304,7 +304,7 @@
  * Fault-buffer base address, high word, for buffer index i. Read-write; resets to 0 when the GPU is created and on
  * ::gamGpuReset. Holds bits 63:32 of the BAR2 virtual address.
  */
-#define GAM_REG_MMU_FAULT_BUFFER_HI(i) (0x00002104U + ((unsigned)(i) * 32U))
+#define GAM_REG_MMU_FAULT_BUFFER_HI(i) (0x00002104U + ((unsigned)(i)*32U))
 
 /** Bits 63:32 of the BAR2 virtual address of the fault buffer. */
 #define GAM_REG_MMU_FAULT_BUFFER_HI_PTR 31 : 0
@@ -315,7 +315,7 @@
  * pointer field returns 0. Writing the register may clear ::GAM_REG_MMU_FAULT_BUFFER_GET_OVERFLOW when that bit is set
  * in the written value.
  */
-#define GAM_REG_MMU_FAULT_BUFFER_GET(i) (0x00002108U + ((unsigned)(i) * 32U))
+#define GAM_REG_MMU_FAULT_BUFFER_GET(i) (0x00002108U + ((unsigned)(i)*32U))
 
 /** Entry index of the next fault record software will consume. */
 #define GAM_REG_MMU_FAULT_BUFFER_GET_PTR 19 : 0
@@ -328,7 +328,7 @@
  * Bits 19:0 are the entry index where the model will write the next fault record. A write returns
  * ::GAM_ERROR_INVALID_VALUE.
  */
-#define GAM_REG_MMU_FAULT_BUFFER_PUT(i) (0x0000210CU + ((unsigned)(i) * 32U))
+#define GAM_REG_MMU_FAULT_BUFFER_PUT(i) (0x0000210CU + ((unsigned)(i)*32U))
 
 /** Entry index where the model will write the next fault record. */
 #define GAM_REG_MMU_FAULT_BUFFER_PUT_PTR 19 : 0
@@ -339,7 +339,7 @@
  * fewer than two entries returns ::GAM_ERROR_INVALID_VALUE. Disabling stops further writes and leaves entries already
  * stored in memory unchanged.
  */
-#define GAM_REG_MMU_FAULT_BUFFER_SIZE(i) (0x00002110U + ((unsigned)(i) * 32U))
+#define GAM_REG_MMU_FAULT_BUFFER_SIZE(i) (0x00002110U + ((unsigned)(i)*32U))
 
 /** Number of 32-byte entries in the fault buffer. */
 #define GAM_REG_MMU_FAULT_BUFFER_SIZE_VALUE 19 : 0
