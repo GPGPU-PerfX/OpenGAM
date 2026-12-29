@@ -699,7 +699,7 @@ TEST_F(GamComputeEngineTest, CopyEngineAndUnboundSubchannelsStillWork)
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
     words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 2));
-    words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+    words.push_back(GAM_COPY_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, 1));
     words.push_back(0U);
     words.push_back(makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, 2));

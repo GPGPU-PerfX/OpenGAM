@@ -18,10 +18,10 @@
 
 #include <cstdint>
 
-/** Class identifier accepted by SET_OBJECT for the modeled copy engine. */
-#define GAM_COPY_ENGINE_CLASS_ID 0x0000C9B5U
+/** Copy class A identifier accepted by SET_OBJECT for the modeled copy engine. */
+#define GAM_COPY_ENGINE_CLASS_ID_A 0x0000C9B5U
 
-/** Second copy class identifier accepted by SET_OBJECT for the modeled copy engine. */
+/** Copy class B identifier accepted by SET_OBJECT for the modeled copy engine. */
 #define GAM_COPY_ENGINE_CLASS_ID_B 0x0000CAB5U
 
 /** Copy-engine method: no operation. */

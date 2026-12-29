@@ -2018,7 +2018,7 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
 
         Channel&            channel = m_channels[channelId];
         const std::uint32_t classId = data & 0xFFFFU;
-        if ((classId == GAM_COPY_ENGINE_CLASS_ID) || (classId == GAM_COPY_ENGINE_CLASS_ID_B))
+        if ((classId == GAM_COPY_ENGINE_CLASS_ID_A) || (classId == GAM_COPY_ENGINE_CLASS_ID_B))
         {
             channel.setSubchannelClass(subchannel, SubchannelClass::CopyEngine);
         }

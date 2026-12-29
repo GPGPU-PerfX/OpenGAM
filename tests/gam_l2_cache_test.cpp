@@ -482,7 +482,7 @@ TEST_F(GamL2CacheGpuTest, SystemMemoryCopyIsVisibleOnHostWithoutFlush)
 
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 4));
-    words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+    words.push_back(GAM_COPY_ENGINE_CLASS_ID_A);
     words.push_back(makeIncrHeader(GAM_CE_METHOD_OFFSET_IN_UPPER, 4, 4));
     words.push_back(static_cast<std::uint32_t>(m_srcPage >> 32));
     words.push_back(static_cast<std::uint32_t>(m_srcPage));
