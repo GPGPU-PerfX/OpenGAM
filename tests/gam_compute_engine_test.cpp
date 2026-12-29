@@ -117,15 +117,15 @@ void encodeValidGridCtaQmd(std::uint32_t* pDwords, std::uint64_t programAddress)
     pDwords[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_CTA);
     pDwords[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MINOR_VERSION, 0U, 0U);
     pDwords[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MAJOR_VERSION, pDwords[14], 5U);
-    pDwords[39] = 1U;
-    pDwords[40] = 1U;
-    pDwords[41] = 1U;
-    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION0, 0U, 1U);
-    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION1, pDwords[34], 1U);
-    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_CTA_THREAD_DIMENSION2, 0U, 1U);
     pDwords[32] = static_cast<std::uint32_t>(programShifted4);
     pDwords[33] = GAM_FIELD_SET(
         GAM_QMD_DWORD_33_PROGRAM_ADDRESS_UPPER_SHIFTED4, 0U, static_cast<std::uint32_t>(programShifted4 >> 32));
+    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION0, 0U, 1U);
+    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION1, pDwords[34], 1U);
+    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_CTA_THREAD_DIMENSION2, 0U, 1U);
+    pDwords[39] = 1U;
+    pDwords[40] = 1U;
+    pDwords[41] = 1U;
 }
 
 void encodeGridCtaQmd(std::uint32_t* pDwords,
@@ -139,13 +139,13 @@ void encodeGridCtaQmd(std::uint32_t* pDwords,
                       std::uint32_t  registerCount = 0U)
 {
     encodeValidGridCtaQmd(pDwords, programAddress);
-    pDwords[39] = gridWidth;
-    pDwords[40] = gridHeight;
-    pDwords[41] = gridDepth;
     pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION0, 0U, ctaThreadDimension0);
     pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION1, pDwords[34], ctaThreadDimension1);
     pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_CTA_THREAD_DIMENSION2, 0U, ctaThreadDimension2);
     pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_REGISTER_COUNT, pDwords[35], registerCount);
+    pDwords[39] = gridWidth;
+    pDwords[40] = gridHeight;
+    pDwords[41] = gridDepth;
 }
 
 // =====================================================================================================================
@@ -160,13 +160,13 @@ void encodeSharedAndBarrierFields(std::uint32_t* pDwords,
     // The shared-memory size is stored shifted right by seven, so round the requested size up to 128 bytes.
     const std::uint32_t sharedMemoryShifted7 = (sharedMemorySize + 127U) >> 7;
 
+    pDwords[10] =
+        GAM_FIELD_SET(GAM_QMD_DWORD_10_SHARED_ALLOCATION_ENABLE, pDwords[10], sharedAllocationEnable ? 1U : 0U);
+    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_BARRIER_COUNT, pDwords[35], barrierCount);
     pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_SHARED_MEMORY_SIZE_SHIFTED7, pDwords[36], sharedMemoryShifted7);
     pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_MIN_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36], minEncoding);
     pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_MAX_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36], maxEncoding);
     pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36], targetEncoding);
-    pDwords[10] =
-        GAM_FIELD_SET(GAM_QMD_DWORD_10_SHARED_ALLOCATION_ENABLE, pDwords[10], sharedAllocationEnable ? 1U : 0U);
-    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_BARRIER_COUNT, pDwords[35], barrierCount);
 }
 
 void encodeValidGridNullQmd(std::uint32_t* pDwords)
@@ -228,8 +228,6 @@ void encodeConstantBufferSlot(std::uint32_t* pDwords,
                               std::uint64_t  address,
                               std::uint32_t  sizeBytes)
 {
-    pDwords[GAM_QMD_CONSTANT_BUFFER_VALID_DWORD] |= (1U << (4U * bank));
-
     const std::uint64_t addrShifted6 = address >> 6;
     const std::uint32_t sizeShifted4 = sizeBytes >> 4;
     const std::uint32_t baseDword = GAM_QMD_CONSTANT_BUFFER_BASE_DWORD + (bank * GAM_QMD_CONSTANT_BUFFER_DWORD_STRIDE);
@@ -239,6 +237,8 @@ void encodeConstantBufferSlot(std::uint32_t* pDwords,
         GAM_FIELD_SET(GAM_QMD_CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6, 0U, static_cast<std::uint32_t>(addrShifted6 >> 32));
     pDwords[baseDword + 1U] =
         GAM_FIELD_SET(GAM_QMD_CONSTANT_BUFFER_SIZE_SHIFTED4, pDwords[baseDword + 1U], sizeShifted4);
+
+    pDwords[GAM_QMD_CONSTANT_BUFFER_VALID_DWORD] |= (1U << (4U * bank));
 }
 
 struct CallbackThreadRecord
