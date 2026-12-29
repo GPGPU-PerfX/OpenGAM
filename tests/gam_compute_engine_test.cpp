@@ -10962,3 +10962,158 @@ TEST_F(GamComputeEngineTest, WarpSyncCollectiveRecordsLaneMaskAndEndsAtEndCollec
     ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
     EXPECT_EQ(result, 0xabcdu);
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, IndexedLdcuAddsUniformRegisterToConstantOffset)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x270];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint32_t valueAt258 = 0x25802580U;
+    const std::uint32_t valueAt25c = 0x25c025c0U;
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x258, &valueAt258, sizeof(valueAt258));
+    std::memcpy(constantBytes + 0x25c, &valueAt25c, sizeof(valueAt25c));
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    //   0 UMOV UR4, 4
+    //   1 LDCU UR4, c[0x0][UR4+0x258]
+    //   2 LDCU.64 UR6, c[0x0][0x208]
+    //   3 LDC R2, c[0x0][0x210]
+    //   4 IADD3 R0, RZ, 1, RZ
+    //   5 IMAD R7, R0, UR4, RZ
+    //   6 STG.E desc[UR6][R2], R7
+    //   7 EXIT
+    gam::sm::encodeUmovImmediateInstruction(program, 4U, 4U);
+    gam::sm::encodeLdcu32IndexedInstruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 4U, 0x258U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeIadd3ImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * 4U), 0U, gam::sm::kZeroRegisterIndex, 1U);
+    gam::sm::encodeImadUniformInstruction(
+        program + (gam::sm::kInstructionWordBytes * 5U), 7U, 0U, 4U, gam::sm::kZeroRegisterIndex, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 6U, 2U, 0, 7U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 7U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x270U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x5a5a5a5aU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t result = 0;
+    ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result, valueAt25c);
+
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeLdcu32IndexedInstruction(word, 4U, 0U, 4U, 0x258U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ldcu);
+        EXPECT_EQ(decoded.accessBytes, 4U);
+        EXPECT_EQ(decoded.destinationRegister, 4U);
+        EXPECT_TRUE(decoded.ldcuOffsetUsesUniformRegister);
+        EXPECT_EQ(decoded.ldcuOffsetUniformRegister, 4U);
+        EXPECT_EQ(decoded.constantOffset, 0x258U);
+    }
+
+    // The dumped indexed form is LDCU UR4, c[0x0][UR4+0x258].
+    const std::uint64_t dumpedLo  = 0x00004b00040477acULL;
+    const std::uint64_t dumpedHi  = 0x000e620008000800ULL;
+    std::uint64_t       encodedLo = 0;
+    std::uint64_t       encodedHi = 0;
+    std::memcpy(&encodedLo, word, sizeof(encodedLo));
+    std::memcpy(&encodedHi, word + 8, sizeof(encodedHi));
+    EXPECT_EQ(encodedLo, dumpedLo);
+    EXPECT_EQ(encodedHi, dumpedHi);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, Cs2r32CgaSizeAndR2urFeedIndexedLdcu)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x270];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint32_t valueAt258 = 0x11223344U;
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x258, &valueAt258, sizeof(valueAt258));
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 11U];
+    //   0 CS2R.32 R2, SR_CgaSize
+    //   1 IMAD R2, R2, -0xa0, RZ
+    //   2 R2UR UR4, R2
+    //   3 LDCU UR4, c[0x0][UR4+0x258]
+    //   4 LDCU.64 UR6, c[0x0][0x208]
+    //   5 LDC R2, c[0x0][0x210]
+    //   6 IADD3 R0, RZ, 1, RZ
+    //   7 IMAD R7, R0, UR4, RZ
+    //   8 STG.E desc[UR6][R2], R7
+    //   9 EXIT
+    gam::sm::encodeCs2r32CgaSizeInstruction(program, 2U);
+    gam::sm::encodeImadImmediateInstruction(program + gam::sm::kInstructionWordBytes,
+                                            2U,
+                                            2U,
+                                            static_cast<std::uint32_t>(-0xa0),
+                                            gam::sm::kZeroRegisterIndex,
+                                            false);
+    gam::sm::encodeR2urInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 4U, 2U);
+    gam::sm::encodeLdcu32IndexedInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 4U, 0U, 4U, 0x258U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 4U), 6U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeIadd3ImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * 6U), 0U, gam::sm::kZeroRegisterIndex, 1U);
+    gam::sm::encodeImadUniformInstruction(
+        program + (gam::sm::kInstructionWordBytes * 7U), 7U, 0U, 4U, gam::sm::kZeroRegisterIndex, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 6U, 2U, 0, 7U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 9U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x270U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5b5b5b5bU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x5b5b5b5bU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t result = 0;
+    ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result, valueAt258);
+
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeCs2r32CgaSizeInstruction(word, 2U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Cs2r);
+        EXPECT_EQ(decoded.destinationRegister, 2U);
+        EXPECT_EQ(decoded.specialRegisterIndex, gam::sm::kSpecialRegisterCgaSize);
+    }
+    gam::sm::encodeR2urInstruction(word, 4U, 2U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::R2ur);
+        EXPECT_EQ(decoded.destinationRegister, 4U);
+        EXPECT_EQ(decoded.sourceRegister, 2U);
+    }
+}

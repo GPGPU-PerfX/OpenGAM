@@ -124,7 +124,8 @@ inline constexpr std::uint16_t kOpcodeLdc = 0x7b82U;
 // The 32-bit form writes this register alone. The 64-bit form writes this register and the next one.
 // When the destination is the uniform zero register, the upper half is not written.
 // lo[31:24] = 0xff when the instruction uses a constant byte offset alone. Any other value names a uniform
-// register added to the offset. The decoder admits only the constant-offset form.
+// register added to the offset. The decoder admits the constant-offset form and the 32-bit indexed form.
+// The 64-bit indexed form is not admitted, because no dump of that form has been matched.
 // lo[36:32] = 0 in the dumped constant-offset forms.
 // lo[53:37] = constant-buffer byte offset.
 // lo[58:54] = constant-buffer bank.
@@ -593,6 +594,35 @@ inline constexpr std::uint64_t kLdcu32InstructionHi = 0x000e620008000800ULL;
 
 // Evidence control word stored in bytes 8 through 15 of a 64-bit LDCU instruction. See the LDCU bit layout above.
 inline constexpr std::uint64_t kLdcu64InstructionHi = 0x000e620008000a00ULL;
+
+// CS2R.32 Rd, SR_CgaSize
+// Move the Cooperative Group Array (CGA) size special register into a general-purpose register.
+// lo[11:0] = 0x805, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination general-purpose register.
+// lo[63:24] = 0 in the dumped form.
+// hi[7:0] = 0 in the dumped form. hi[15:8] = special register index 0x8a, printed as SR_CgaSize.
+// hi[23:16] = 0 and hi[31:24] = 0 in the dumped form.
+// The dumped control word is 0x000fca0000008a00.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeCs2r = 0x7805U;
+
+// Evidence control word stored in bytes 8 through 15 of CS2R.32 Rd, SR_CgaSize.
+inline constexpr std::uint64_t kCs2r32CgaSizeInstructionHi = 0x000fca0000008a00ULL;
+
+// Special register index printed as SR_CgaSize.
+inline constexpr std::uint32_t kSpecialRegisterCgaSize = 0x8aU;
+
+// R2UR URd, Ra
+// Move a general-purpose register into a uniform register.
+// lo[11:0] = 0x2ca, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination uniform register, an 8-bit index.
+// lo[31:24] = source general-purpose register.
+// The dumped control words are 0x000fdc00000e0000 and 0x000fc400000e0000.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeR2ur = 0x72caU;
+
+// Evidence control word stored in bytes 8 through 15 of R2UR, before control bits that vary between dumps.
+inline constexpr std::uint64_t kR2urInstructionHi = 0x000fdc00000e0000ULL;
 
 // Evidence control word stored in bytes 8 through 15 of a three-register IADD3 whose third source is the zero register.
 // See the IADD3 bit layout above.
@@ -1226,8 +1256,14 @@ enum class DecodedOpcode : std::uint32_t
     // Uniform find-leading-one.
     UfloU32 = 53,
 
+    // Move the Cooperative Group Array (CGA) size special register into a general-purpose register.
+    Cs2r = 54,
+
+    // Move a general-purpose register into a uniform register.
+    R2ur = 55,
+
     // Opcode outside the supported subset.
-    Unsupported = 54,
+    Unsupported = 56,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1434,6 +1470,12 @@ struct DecodedInstruction
 
     // True when the word is an instruction encoding that execution rejects as illegal.
     bool illegalInstructionEncoding;
+
+    // True when LDCU adds a uniform register to the constant-buffer byte offset.
+    bool ldcuOffsetUsesUniformRegister;
+
+    // Uniform register added to the LDCU constant-buffer byte offset when ldcuOffsetUsesUniformRegister is true.
+    std::uint32_t ldcuOffsetUniformRegister;
 };
 
 // Store one 16-byte instruction word from little-endian lo and hi halves.
@@ -1981,22 +2023,26 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLdcu & 0x0fffU))
     {
-        // Admit 32-bit and 64-bit LDCU whose offset is a constant byte offset.
-        // lo[31:24] = 0xff selects that form. Other values name a uniform register added to the offset.
+        // Admit 32-bit and 64-bit LDCU whose offset is a constant byte offset, and 32-bit LDCU whose offset adds a
+        // uniform register. lo[31:24] = 0xff selects the constant-offset form. Other values name that uniform register.
         const std::uint32_t sizeCode       = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
         const std::uint32_t offsetRegister = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-        if ((offsetRegister != 0xffU) || ((sizeCode != 0x8U) && (sizeCode != 0xaU)))
+        const bool          indexedOffset  = offsetRegister != 0xffU;
+        const bool          widthAdmitted  = (sizeCode == 0x8U) || ((sizeCode == 0xaU) && !indexedOffset);
+        if (!widthAdmitted)
         {
             decoded.opcode = DecodedOpcode::Unsupported;
         }
         else
         {
-            decoded.opcode              = DecodedOpcode::Ldcu;
-            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.uniformRegister     = decoded.destinationRegister;
-            decoded.constantOffset      = static_cast<std::uint32_t>((lo >> 37) & 0x1ffffU);
-            decoded.constantBank        = static_cast<std::uint32_t>((lo >> 54) & 0x1fU);
-            decoded.accessBytes         = (sizeCode == 0x8U) ? 4U : 8U;
+            decoded.opcode                        = DecodedOpcode::Ldcu;
+            decoded.destinationRegister           = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.uniformRegister               = decoded.destinationRegister;
+            decoded.constantOffset                = static_cast<std::uint32_t>((lo >> 37) & 0x1ffffU);
+            decoded.constantBank                  = static_cast<std::uint32_t>((lo >> 54) & 0x1fU);
+            decoded.accessBytes                   = (sizeCode == 0x8U) ? 4U : 8U;
+            decoded.ldcuOffsetUsesUniformRegister = indexedOffset;
+            decoded.ldcuOffsetUniformRegister     = offsetRegister;
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd3Register & 0x0fffU))
@@ -2099,6 +2145,27 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         {
             decoded.opcode = DecodedOpcode::Unsupported;
         }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeCs2r & 0x0fffU))
+    {
+        // Admit CS2R.32 whose special register index is SR_CgaSize.
+        const std::uint32_t specialRegisterIndex = static_cast<std::uint32_t>((hi >> 8) & 0xffU);
+        if (specialRegisterIndex != kSpecialRegisterCgaSize)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode               = DecodedOpcode::Cs2r;
+            decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.specialRegisterIndex = specialRegisterIndex;
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeR2ur & 0x0fffU))
+    {
+        decoded.opcode              = DecodedOpcode::R2ur;
+        decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeS2r & 0x0fffU))
     {
@@ -2812,6 +2879,43 @@ inline void encodeLdcu32Instruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(bank) & 0x1fULL) << 54);
 
     storeInstructionWord(lo, kLdcu32InstructionHi, pOut);
+}
+
+// Encode a 32-bit LDCU destinationUniformRegister, c[bank][offsetUniformRegister+offset] instruction word.
+inline void encodeLdcu32IndexedInstruction(std::uint8_t* pOut,
+                                           std::uint32_t destinationUniformRegister,
+                                           std::uint32_t bank,
+                                           std::uint32_t offsetUniformRegister,
+                                           std::uint32_t offset)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeLdcu) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(offsetUniformRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(offset) & 0x1ffffULL) << 37) |
+                             ((static_cast<std::uint64_t>(bank) & 0x1fULL) << 54);
+
+    storeInstructionWord(lo, kLdcu32InstructionHi, pOut);
+}
+
+// Encode CS2R.32 destinationRegister, SR_CgaSize.
+inline void encodeCs2r32CgaSizeInstruction(std::uint8_t* pOut, std::uint32_t destinationRegister)
+{
+    const std::uint64_t lo =
+        static_cast<std::uint64_t>(kOpcodeCs2r) | ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16);
+
+    storeInstructionWord(lo, kCs2r32CgaSizeInstructionHi, pOut);
+}
+
+// Encode R2UR destinationUniformRegister, sourceRegister.
+inline void encodeR2urInstruction(std::uint8_t* pOut,
+                                  std::uint32_t destinationUniformRegister,
+                                  std::uint32_t sourceRegister)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeR2ur) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24);
+
+    storeInstructionWord(lo, kR2urInstructionHi, pOut);
 }
 
 // Encode a LDCU.64 destinationUniformRegister, c[bank][offset] instruction word into 16 bytes.

@@ -84,6 +84,13 @@ bool Sm::decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& d
     switch (decoded.opcode)
     {
     case DecodedOpcode::Ldcu:
+        if (Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister))
+        {
+            return true;
+        }
+        return decoded.ldcuOffsetUsesUniformRegister &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.ldcuOffsetUniformRegister);
+    case DecodedOpcode::R2ur:
     case DecodedOpcode::S2ur:
     case DecodedOpcode::Redux:
         return Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister);
@@ -758,11 +765,26 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         std::uint8_t data[8];
         std::memset(data, 0, sizeof(data));
 
+        std::uint64_t constantOffset = decoded.constantOffset;
+        if (decoded.ldcuOffsetUsesUniformRegister)
+        {
+            // Read the offset register before the destination write, because the destination can name the same
+            // uniform register.
+            constantOffset += Sm::readUniformRegister(pUniformRegisters, decoded.ldcuOffsetUniformRegister);
+        }
+
+        if (constantOffset > 0xffffffffULL)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute ldcu, offset out of range, result=%d", result);
+            return result;
+        }
+
         result = readConstantBuffer(descriptor,
                                     pGmmu,
                                     pPhysicalMemory,
                                     decoded.constantBank,
-                                    decoded.constantOffset,
+                                    static_cast<std::uint32_t>(constantOffset),
                                     decoded.accessBytes,
                                     data,
                                     pMmuTranslationFault);
@@ -1041,6 +1063,18 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             Sm::writeRegister(pThreadState->registers, decoded.destinationRegister + 1U, resultHigh);
         }
 
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Cs2r)
+    {
+        // Observed non-cluster launches returned SR_CgaSize 0. Cluster launch is not modeled here.
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, 0U);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::R2ur)
+    {
+        const std::uint32_t value = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, value);
         pThreadState->programCounter += kInstructionWordBytes;
     }
     else if (decoded.opcode == DecodedOpcode::S2r)
