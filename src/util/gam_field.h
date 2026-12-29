@@ -7,7 +7,7 @@
  * @file gam_field.h
  * @brief Bit-field helpers for 32-bit register values.
  *
- * A register field is written as a `high:low` pair, such as `#define GAM_REG_MC_BOOT_0_ARCHITECTURE 31:24`. The
+ * A register field is written as a `high:low` pair, such as `#define GAM_REG_MC_BOOT_0_ARCHITECTURE 28:24`. The
  * expression `(1 ? field)` yields the high bit and `(0 ? field)` yields the low bit. The macros below expand a field
  * into those two bit positions and call the constexpr helpers in `gam::util`. Every helper requires
  * `low <= high <= 31`; other values yield an undefined result.

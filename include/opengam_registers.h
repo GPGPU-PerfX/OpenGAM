@@ -49,16 +49,16 @@
 #define GAM_REG_MC_BOOT_0 0x00000000U
 
 /** Minor revision of the chip implementation. */
-#define GAM_REG_MC_BOOT_0_MINOR_REVISION 7 : 0
+#define GAM_REG_MC_BOOT_0_MINOR_REVISION 3 : 0
 
 /** Major revision of the chip implementation. */
-#define GAM_REG_MC_BOOT_0_MAJOR_REVISION 15 : 8
+#define GAM_REG_MC_BOOT_0_MAJOR_REVISION 7 : 4
 
 /** Implementation of the architecture. */
-#define GAM_REG_MC_BOOT_0_IMPLEMENTATION 23 : 16
+#define GAM_REG_MC_BOOT_0_IMPLEMENTATION 23 : 20
 
 /** GPU architecture. */
-#define GAM_REG_MC_BOOT_0_ARCHITECTURE 31 : 24
+#define GAM_REG_MC_BOOT_0_ARCHITECTURE 28 : 24
 
 /** @} */
 

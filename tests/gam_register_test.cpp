@@ -36,7 +36,7 @@ constexpr char          kTestDeviceMemorySizeEnv[] = "268435456";
 constexpr std::uint32_t kSentinelValue             = 0x5A5A5A5AU;
 
 // Chip identity used by internal register-file tests. It differs from the GPU default in every field.
-constexpr gam::mmio::ChipIdentity kTestChipIdentity = {0x12, 0x34, 0x56, 0x78};
+constexpr gam::mmio::ChipIdentity kTestChipIdentity = {0x12, 0x03, 0x05, 0x06};
 
 // Offsets in the register space that do not name a register.
 constexpr std::uint32_t kUnimplementedOffsets[] = {
@@ -157,7 +157,7 @@ TEST_F(GamRegisterFileTest, Boot0ReportsTheChipIdentityInEachField)
 {
     std::uint32_t boot0 = kSentinelValue;
     ASSERT_EQ(m_pRegisterFile->read(GAM_REG_MC_BOOT_0, &boot0), GAM_SUCCESS);
-    EXPECT_EQ(boot0, 0x12345678U);
+    EXPECT_EQ(boot0, 0x12300056U);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MC_BOOT_0_ARCHITECTURE, boot0), kTestChipIdentity.architecture);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MC_BOOT_0_IMPLEMENTATION, boot0), kTestChipIdentity.implementation);
     EXPECT_EQ(GAM_FIELD_GET(GAM_REG_MC_BOOT_0_MAJOR_REVISION, boot0), kTestChipIdentity.majorRevision);
