@@ -556,7 +556,7 @@
  *
  * Software builds a runlist in device memory with ::gamGpuWritePhysicalMemory and submits it by writing
  * ::GAM_REG_RUNLIST_SUBMIT_BASE_LO, ::GAM_REG_RUNLIST_SUBMIT_BASE_HI, and then ::GAM_REG_RUNLIST_SUBMIT. A runlist is
- * an array of 16-byte entries that starts at a 4 KiB aligned address. Each entry is either a timeslice group (TSG)
+ * an array of 16-byte entries that starts at a 256-byte aligned address. Each entry is either a timeslice group (TSG)
  * header or a channel entry. A TSG header is followed by exactly `TSG_LENGTH` channel entries, which form that TSG:
  *
  *     Channel entry, byte 0x00, bit 0      : entry type, 0.
@@ -583,7 +583,7 @@
 /**
  * Runlist submit base register, low word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. A write
  * only stages its value; it does not submit a runlist. The runlist starts at physical address
- * `(SUBMIT_BASE_HI.PTR << 32) | (SUBMIT_BASE_LO.PTR << 12)`, so it is always 4 KiB aligned.
+ * `(SUBMIT_BASE_HI.PTR << 32) | (SUBMIT_BASE_LO.PTR << 8)`, so it is always 256-byte aligned.
  */
 #define GAM_REG_RUNLIST_SUBMIT_BASE_LO 0x00003000U
 
@@ -599,8 +599,8 @@
 /** The runlist is in non-coherent system memory. */
 #define GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE_SYSTEM_MEMORY_NONCOHERENT 3U
 
-/** Bits 31:12 of the 4 KiB aligned runlist physical address. */
-#define GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR 31 : 12
+/** Bits 31:8 of the 256-byte aligned runlist physical address. */
+#define GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR 31 : 8
 
 /**
  * Runlist submit base register, high word. Read-write; resets to 0 when the GPU is created and on ::gamGpuReset. A

@@ -209,7 +209,10 @@ protected:
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
         gpfifoBaseHi =
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
-        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, log2EntryCount);
+        std::uint32_t miscFetchState = 0;
+
+        miscFetchState = GAM_FIELD_SET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState, log2EntryCount);
+        ASSERT_EQ(writePhys(m_inst + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
 
@@ -806,7 +809,7 @@ TEST_F(GamMemoryOperationTest, CopyEngineSeesInvalidatedTranslation)
 
     std::vector<std::uint32_t> words = makeTlbInvalidate(m_root, true, 0, kCopySrcVirtBase);
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+    words.push_back(GAM_COPY_ENGINE_CLASS_ID_A);
     words.push_back(makeIncrHeader(GAM_CE_METHOD_OFFSET_IN_UPPER, 4, 0));
     words.push_back(static_cast<std::uint32_t>(kCopySrcVirtBase >> 32));
     words.push_back(static_cast<std::uint32_t>(kCopySrcVirtBase));
@@ -1447,7 +1450,7 @@ TEST_F(GamMemoryOperationTest, DriverShapedInvalidateCopyBarrierAndSemaphoreSequ
 
     // Copy from the remapped source page to the destination page.
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+    words.push_back(GAM_COPY_ENGINE_CLASS_ID_A);
     words.push_back(makeIncrHeader(GAM_CE_METHOD_OFFSET_IN_UPPER, 4, 0));
     words.push_back(static_cast<std::uint32_t>(kCopySrcVirtBase >> 32));
     words.push_back(static_cast<std::uint32_t>(kCopySrcVirtBase));

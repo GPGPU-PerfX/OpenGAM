@@ -18,8 +18,11 @@
 
 #include <cstdint>
 
-/** Class identifier accepted by SET_OBJECT for the modeled compute engine. */
-#define GAM_COMPUTE_ENGINE_CLASS_ID 0x0000CBC0U
+/** Compute class A identifier accepted by SET_OBJECT for the modeled compute engine. */
+#define GAM_COMPUTE_ENGINE_CLASS_ID_A 0x0000CDC0U
+
+/** Compute class B identifier accepted by SET_OBJECT for the modeled compute engine. */
+#define GAM_COMPUTE_ENGINE_CLASS_ID_B 0x0000CEC0U
 
 /** Compute-engine method: no operation. */
 #define GAM_COMPUTE_METHOD_NOP 0x00000100U

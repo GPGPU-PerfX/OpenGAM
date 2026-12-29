@@ -126,7 +126,7 @@ std::uint32_t GamTestRunlist::makeSubmitBaseLo(std::uint32_t aperture, std::uint
     std::uint32_t value = 0;
     value               = GAM_FIELD_SET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_APERTURE, value, aperture);
     value               = GAM_FIELD_SET(
-        GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, value, static_cast<std::uint32_t>((runlistPhysAddr >> 12) & 0xFFFFFU));
+        GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, value, static_cast<std::uint32_t>((runlistPhysAddr >> 8) & 0xFFFFFFU));
     return value;
 }
 

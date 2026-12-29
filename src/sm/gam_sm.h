@@ -141,9 +141,9 @@ public:
     std::uint32_t residentCtaCapacity(const compute::CtaLaunchDescriptor& descriptor) const;
 
     // Advance the resident Cooperative Thread Arrays (CTAs) by one Streaming Multiprocessor (SM) step. The Streaming
-    // Multiprocessor (SM) has four partitions, and each partition has its own warp scheduler. Warp w of a resident
-    // Cooperative Thread Array (CTA) belongs to partition w % 4, where w is the warp index within its own Cooperative
-    // Thread Array (CTA). Each partition scheduler selects at most one warp from the warps of its partition across all
+    // Multiprocessor (SM) has four partitions, and each partition has its own warp scheduler. A resident warp belongs
+    // to partition s % 4, where s is the warp slot of this Streaming Multiprocessor (SM) that holds the warp. Each
+    // partition scheduler selects at most one warp from the warps of its partition across all
     // resident Cooperative Thread Arrays (CTAs) by round-robin, considering only warps that could issue at the start of
     // the step, and that warp issues one instruction for the active threads that share the lowest program counter. The
     // selected warps issue in partition order 0 to 3. A Cooperative Thread Array (CTA) whose warps have all reached
@@ -208,6 +208,12 @@ private:
 
     // Write one uniform register. Writes to the uniform zero register are discarded.
     static void writeUniformRegister(std::uint32_t* pUniformRegisters, std::uint32_t index, std::uint32_t value);
+
+    // True when a uniform-register operand names an index from 80 through 254.
+    static bool uniformRegisterIndexIsIllegal(std::uint32_t index);
+
+    // True when a decoded instruction names an illegal uniform-register index.
+    static bool decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& decoded);
 
     // Read accessBytes from constant-buffer bank at offset into pDst.
     GAMresult readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
@@ -278,10 +284,15 @@ private:
         // True when this warp has arrived at a BAR.SYNC and is waiting for the remaining warps.
         bool waitingAtBarrier;
 
+        // Warp slot of this Streaming Multiprocessor (SM) that holds this warp while its Cooperative Thread Array
+        // (CTA) is resident. Warp slots are numbered from 0 across the Streaming Multiprocessor (SM). The slot is
+        // assigned when the Cooperative Thread Array (CTA) is installed and becomes free when that Cooperative Thread
+        // Array (CTA) leaves.
+        std::uint32_t warpSlotIndex;
+
         // Partition of the Streaming Multiprocessor (SM) that this warp belongs to while the Cooperative Thread Array
-        // (CTA) is resident. Each partition has its own warp scheduler. The partition is the warp index within the
-        // Cooperative Thread Array (CTA) modulo the partition count, assigned when the Cooperative Thread Array (CTA)
-        // is installed.
+        // (CTA) is resident. Each partition has its own warp scheduler. The partition is the warp slot of this warp
+        // modulo the partition count, assigned when the Cooperative Thread Array (CTA) is installed.
         std::uint32_t partitionIndex;
 
         // Convergence-barrier slots for BSSY and BSYNC.
@@ -538,16 +549,23 @@ private:
                                       std::uint32_t  capacityBytes,
                                       std::uint32_t* pBase) const;
 
+    // Return true when a warp of a resident Cooperative Thread Array (CTA) holds warpSlotIndex.
+    bool isWarpSlotOccupied(std::uint32_t warpSlotIndex) const;
+
+    // Find the lowest warp slot at which warpCount consecutive warp slots are free, and write it to *pBase. Return
+    // false when no such run of warp slots exists. A warp count of zero always fits at 0.
+    bool findFreeConsecutiveWarpSlotBase(std::uint32_t warpCount, std::uint32_t* pBase) const;
+
     // Number of partitions of one Streaming Multiprocessor (SM). Each partition has its own warp scheduler, and each
     // scheduler issues at most one warp instruction per Streaming Multiprocessor (SM) step.
     static constexpr std::uint32_t kSmPartitionCount = 4U;
 
     // Maximum number of Cooperative Thread Arrays (CTAs) resident on one Streaming Multiprocessor (SM) at the same
     // time.
-    static constexpr std::uint32_t kMaxResidentCtasPerSm = 32U;
+    static constexpr std::uint32_t kMaxResidentCtasPerSm = 24U;
 
     // Maximum number of warps resident on one Streaming Multiprocessor (SM) at the same time.
-    static constexpr std::uint32_t kMaxResidentWarpsPerSm = 64U;
+    static constexpr std::uint32_t kMaxResidentWarpsPerSm = 48U;
 
     // Number of 32-bit registers in the register file of one Streaming Multiprocessor (SM).
     static constexpr std::uint32_t kSmRegisterFileSize = 65536U;

@@ -112,17 +112,20 @@ std::uint32_t makeGpfifoWord1(std::uint64_t pbVirtAddr, std::uint32_t lengthDwor
 void encodeValidGridCtaQmd(std::uint32_t* pDwords, std::uint64_t programAddress)
 {
     std::memset(pDwords, 0, GAM_QMD_SIZE_BYTES);
-    pDwords[0]  = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_CTA);
-    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MINOR_VERSION, 0U, 0U);
-    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18], 4U);
-    pDwords[32] = 1U;
-    pDwords[33] = 1U;
-    pDwords[34] = 1U;
-    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, 0U, 1U);
-    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36], 1U);
-    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, 0U, 1U);
-    pDwords[38] = static_cast<std::uint32_t>(programAddress);
-    pDwords[39] = static_cast<std::uint32_t>(programAddress >> 32);
+    const std::uint64_t programShifted4 = programAddress >> 4;
+
+    pDwords[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_CTA);
+    pDwords[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MINOR_VERSION, 0U, 0U);
+    pDwords[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MAJOR_VERSION, pDwords[14], 5U);
+    pDwords[32] = static_cast<std::uint32_t>(programShifted4);
+    pDwords[33] = GAM_FIELD_SET(
+        GAM_QMD_DWORD_33_PROGRAM_ADDRESS_UPPER_SHIFTED4, 0U, static_cast<std::uint32_t>(programShifted4 >> 32));
+    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION0, 0U, 1U);
+    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION1, pDwords[34], 1U);
+    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_CTA_THREAD_DIMENSION2, 0U, 1U);
+    pDwords[39] = 1U;
+    pDwords[40] = 1U;
+    pDwords[41] = 1U;
 }
 
 void encodeGridCtaQmd(std::uint32_t* pDwords,
@@ -136,13 +139,13 @@ void encodeGridCtaQmd(std::uint32_t* pDwords,
                       std::uint32_t  registerCount = 0U)
 {
     encodeValidGridCtaQmd(pDwords, programAddress);
-    pDwords[32] = gridWidth;
-    pDwords[33] = gridHeight;
-    pDwords[34] = gridDepth;
-    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, 0U, ctaThreadDimension0);
-    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36], ctaThreadDimension1);
-    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, 0U, ctaThreadDimension2);
-    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_REGISTER_COUNT, pDwords[37], registerCount);
+    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION0, 0U, ctaThreadDimension0);
+    pDwords[34] = GAM_FIELD_SET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION1, pDwords[34], ctaThreadDimension1);
+    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_CTA_THREAD_DIMENSION2, 0U, ctaThreadDimension2);
+    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_REGISTER_COUNT, pDwords[35], registerCount);
+    pDwords[39] = gridWidth;
+    pDwords[40] = gridHeight;
+    pDwords[41] = gridDepth;
 }
 
 // =====================================================================================================================
@@ -154,21 +157,24 @@ void encodeSharedAndBarrierFields(std::uint32_t* pDwords,
                                   std::uint32_t  targetEncoding         = 0U,
                                   bool           sharedAllocationEnable = false)
 {
-    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE, pDwords[18], sharedMemorySize);
-    pDwords[19] = GAM_FIELD_SET(GAM_QMD_DWORD_19_MIN_SM_CONFIG_SHARED_MEM_SIZE, 0U, minEncoding);
-    pDwords[19] = GAM_FIELD_SET(GAM_QMD_DWORD_19_MAX_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19], maxEncoding);
-    pDwords[19] = GAM_FIELD_SET(GAM_QMD_DWORD_19_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19], targetEncoding);
-    pDwords[19] =
-        GAM_FIELD_SET(GAM_QMD_DWORD_19_SHARED_ALLOCATION_ENABLE, pDwords[19], sharedAllocationEnable ? 1U : 0U);
-    pDwords[37] = GAM_FIELD_SET(GAM_QMD_DWORD_37_BARRIER_COUNT, pDwords[37], barrierCount);
+    // The shared-memory size is stored shifted right by seven, so round the requested size up to 128 bytes.
+    const std::uint32_t sharedMemoryShifted7 = (sharedMemorySize + 127U) >> 7;
+
+    pDwords[10] =
+        GAM_FIELD_SET(GAM_QMD_DWORD_10_SHARED_ALLOCATION_ENABLE, pDwords[10], sharedAllocationEnable ? 1U : 0U);
+    pDwords[35] = GAM_FIELD_SET(GAM_QMD_DWORD_35_BARRIER_COUNT, pDwords[35], barrierCount);
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_SHARED_MEMORY_SIZE_SHIFTED7, pDwords[36], sharedMemoryShifted7);
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_MIN_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36], minEncoding);
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_MAX_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36], maxEncoding);
+    pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36], targetEncoding);
 }
 
 void encodeValidGridNullQmd(std::uint32_t* pDwords)
 {
     std::memset(pDwords, 0, GAM_QMD_SIZE_BYTES);
-    pDwords[0]  = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_NULL);
-    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MINOR_VERSION, 0U, 0U);
-    pDwords[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18], 4U);
+    pDwords[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, 0U, GAM_QMD_TYPE_GRID_NULL);
+    pDwords[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MINOR_VERSION, 0U, 0U);
+    pDwords[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MAJOR_VERSION, pDwords[14], 5U);
 }
 
 void encodeReleaseSlot(std::uint32_t* pDwords,
@@ -190,19 +196,25 @@ void encodeReleaseSlot(std::uint32_t* pDwords,
 
     if (slotIndex == 0U)
     {
-        pDwords[10] = (pDwords[10] & 0xFFFF0000U) | (info & 0xFFFFU);
+        pDwords[GAM_QMD_RELEASE_INFO_DWORD] = (pDwords[GAM_QMD_RELEASE_INFO_DWORD] & 0xFFFF0000U) | (info & 0xFFFFU);
     }
     else if (slotIndex == 1U)
     {
-        pDwords[10] = (pDwords[10] & 0x0000FFFFU) | ((info & 0xFFFFU) << 16);
+        pDwords[GAM_QMD_RELEASE_INFO_DWORD] =
+            (pDwords[GAM_QMD_RELEASE_INFO_DWORD] & 0x0000FFFFU) | ((info & 0xFFFFU) << 16);
     }
     else
     {
-        pDwords[11] = (pDwords[11] & 0xFFFF0000U) | (info & 0xFFFFU);
+        pDwords[GAM_QMD_RELEASE_2_INFO_DWORD] =
+            (pDwords[GAM_QMD_RELEASE_2_INFO_DWORD] & 0xFFFF0000U) | (info & 0xFFFFU);
     }
 
-    const std::uint32_t baseDword =
-        GAM_QMD_RELEASE_SEMAPHORE_BASE_DWORD + (slotIndex * GAM_QMD_RELEASE_SEMAPHORE_DWORD_STRIDE);
+    const std::uint32_t releaseBaseDwords[GAM_QMD_RELEASE_COUNT] = {
+        GAM_QMD_RELEASE_SEMAPHORE_0_BASE_DWORD,
+        GAM_QMD_RELEASE_SEMAPHORE_1_BASE_DWORD,
+        GAM_QMD_RELEASE_SEMAPHORE_2_BASE_DWORD,
+    };
+    const std::uint32_t baseDword = releaseBaseDwords[slotIndex];
 
     pDwords[baseDword] = static_cast<std::uint32_t>(address);
     pDwords[baseDword + 1U] =
@@ -216,8 +228,6 @@ void encodeConstantBufferSlot(std::uint32_t* pDwords,
                               std::uint64_t  address,
                               std::uint32_t  sizeBytes)
 {
-    pDwords[13] |= (1U << (4U * bank));
-
     const std::uint64_t addrShifted6 = address >> 6;
     const std::uint32_t sizeShifted4 = sizeBytes >> 4;
     const std::uint32_t baseDword = GAM_QMD_CONSTANT_BUFFER_BASE_DWORD + (bank * GAM_QMD_CONSTANT_BUFFER_DWORD_STRIDE);
@@ -227,6 +237,8 @@ void encodeConstantBufferSlot(std::uint32_t* pDwords,
         GAM_FIELD_SET(GAM_QMD_CONSTANT_BUFFER_ADDR_UPPER_SHIFTED6, 0U, static_cast<std::uint32_t>(addrShifted6 >> 32));
     pDwords[baseDword + 1U] =
         GAM_FIELD_SET(GAM_QMD_CONSTANT_BUFFER_SIZE_SHIFTED4, pDwords[baseDword + 1U], sizeShifted4);
+
+    pDwords[GAM_QMD_CONSTANT_BUFFER_VALID_DWORD] |= (1U << (4U * bank));
 }
 
 struct CallbackThreadRecord
@@ -348,7 +360,10 @@ protected:
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
         gpfifoBaseHi =
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
-        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 3U);
+        std::uint32_t miscFetchState = 0;
+
+        miscFetchState = GAM_FIELD_SET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState, 3U);
+        ASSERT_EQ(writePhys(m_inst + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
 
@@ -491,7 +506,10 @@ protected:
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kMarkerGpfifoVirtBase >> 3));
         std::uint32_t gpfifoBaseHi =
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kMarkerGpfifoVirtBase >> 32));
-        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 3U);
+        std::uint32_t miscFetchState = 0;
+
+        miscFetchState = GAM_FIELD_SET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState, 3U);
+        ASSERT_EQ(writePhys(inst + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
         const std::uint32_t zero = 0;
@@ -622,7 +640,7 @@ protected:
         if (withSetObject)
         {
             words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, subchannel));
-            words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+            words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
         }
         words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_QMD_VERSION, 1, subchannel));
         words.push_back(0U);
@@ -666,7 +684,7 @@ TEST_F(GamComputeEngineTest, SetObjectBindsComputeClass)
     setupChannel(1);
     submitAndRing({
         makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-        GAM_COMPUTE_ENGINE_CLASS_ID,
+        GAM_COMPUTE_ENGINE_CLASS_ID_A,
     });
     EXPECT_FALSE(getChannel(1)->isFaulted());
     EXPECT_EQ(getChannel(1)->getSubchannelClass(0), gam::cp::SubchannelClass::Compute);
@@ -679,9 +697,9 @@ TEST_F(GamComputeEngineTest, CopyEngineAndUnboundSubchannelsStillWork)
     // Bind subchannel 0 to compute, leave 1 unbound, bind 2 to copy engine.
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 2));
-    words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+    words.push_back(GAM_COPY_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, 1));
     words.push_back(0U);
     words.push_back(makeNonIncrHeader(GAM_CE_METHOD_NOP, 1, 2));
@@ -706,7 +724,7 @@ TEST_F(GamComputeEngineTest, SetObjectRejectsUnknownClassAndSoftwareSubchannel)
     setupChannel(2);
     EXPECT_EQ(submitAndRingExpect({
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 5),
-                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  GAM_COMPUTE_ENGINE_CLASS_ID_A,
               }),
               GAM_SUCCESS);
     EXPECT_TRUE(getChannel(2)->isFaulted());
@@ -750,7 +768,7 @@ TEST_F(GamComputeEngineTest, ScheduleValidGridCtaSucceeds)
     EXPECT_TRUE(state.lastDecodedQmdValid);
     EXPECT_EQ(state.lastDecodedQmd.qmdType, GAM_QMD_TYPE_GRID_CTA);
     EXPECT_EQ(state.lastDecodedQmd.programAddress, kProgramVirtBase);
-    EXPECT_EQ(state.lastDecodedQmd.qmdMajorVersion, 4U);
+    EXPECT_EQ(state.lastDecodedQmd.qmdMajorVersion, 5U);
     EXPECT_EQ(state.lastDecodedQmd.qmdMinorVersion, 0U);
 
     const gam::sm::CtaLaunchResult& launch = getLaunchSm()->lastLaunchResult();
@@ -791,39 +809,49 @@ TEST_F(GamComputeEngineTest, ValidationRejectsBadFields)
         setupChannel(m_channelId + 1U);
     };
 
-    expectReject([](std::uint32_t* q) { q[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MAJOR_VERSION, q[18], 3U); }, "major");
-    expectReject([](std::uint32_t* q) { q[18] = GAM_FIELD_SET(GAM_QMD_DWORD_18_MINOR_VERSION, q[18], 1U); }, "minor");
-    expectReject([](std::uint32_t* q) { q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, q[0], GAM_QMD_TYPE_QUEUE); },
+    expectReject([](std::uint32_t* q) { q[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MAJOR_VERSION, q[14], 4U); }, "major");
+    expectReject([](std::uint32_t* q) { q[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MINOR_VERSION, q[14], 1U); }, "minor");
+    expectReject([](std::uint32_t* q) { q[4] = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, q[4], GAM_QMD_TYPE_QUEUE); },
                  "queue");
     expectReject(
-        [](std::uint32_t* q) { q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_QMD_TYPE, q[0], GAM_QMD_TYPE_GRID_GPC_CGA); },
+        [](std::uint32_t* q) { q[4] = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, q[4], GAM_QMD_TYPE_GRID_GPC_CGA); },
         "cga");
     expectReject(
         [](std::uint32_t* q) {
-            q[38] = 0;
-            q[39] = 0;
+            q[32] = 0;
+            q[33] = 0;
         },
         "cta-zero-program");
     expectReject(
         [](std::uint32_t* q) {
             encodeValidGridNullQmd(q);
-            q[38] = 0x100U;
+            q[32] = 0x100U;
         },
         "null-nonzero-program");
-    expectReject([](std::uint32_t* q) { q[16] = 15U; }, "local-low-align");
-    expectReject([](std::uint32_t* q) { q[16] = (512U * 1024U) + 16U; }, "local-low-limit");
-    expectReject([](std::uint32_t* q) { q[17] = 8U; }, "local-high-align");
-    expectReject([](std::uint32_t* q) { q[17] = (512U * 1024U) + 16U; }, "local-high-limit");
+    // The local-memory sizes are stored shifted right by four, so every decoded size is a multiple of 16 bytes.
+    // A stored value of ((512 KiB) / 16) + 1 decodes to 512 KiB + 16 bytes, above the limit.
     expectReject(
         [](std::uint32_t* q) {
-            q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_DEPENDENCE_COUNTER, q[0], 1U);
-            q[0] = GAM_FIELD_SET(GAM_QMD_DWORD_0_REQUIRE_SCHEDULING_PCAS, q[0], 0U);
+            q[37] =
+                GAM_FIELD_SET(GAM_QMD_DWORD_37_SHADER_LOCAL_MEMORY_LOW_SIZE_SHIFTED4, q[37], (512U * 1024U / 16U) + 1U);
+        },
+        "local-low-limit");
+    expectReject(
+        [](std::uint32_t* q) {
+            q[37] = GAM_FIELD_SET(
+                GAM_QMD_DWORD_37_SHADER_LOCAL_MEMORY_HIGH_SIZE_SHIFTED4, q[37], (512U * 1024U / 16U) + 1U);
+        },
+        "local-high-limit");
+    expectReject(
+        [](std::uint32_t* q) {
+            q[4] = GAM_FIELD_SET(GAM_QMD_DWORD_4_DEPENDENCE_COUNTER, q[4], 1U);
+            q[4] = GAM_FIELD_SET(GAM_QMD_DWORD_4_REQUIRE_SCHEDULING_PCAS, q[4], 0U);
         },
         "dependence");
     expectReject(
         [](std::uint32_t* q) {
-            q[11] = GAM_FIELD_SET(GAM_QMD_DWORD_11_SELF_COPY_ON_COMPLETION, q[11], 1U);
-            q[0]  = GAM_FIELD_SET(GAM_QMD_DWORD_0_REQUIRE_SCHEDULING_PCAS, q[0], 0U);
+            q[10] = GAM_FIELD_SET(GAM_QMD_DWORD_10_SELF_COPY_ON_COMPLETION, q[10], 1U);
+            q[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_REQUIRE_SCHEDULING_PCAS, q[4], 0U);
         },
         "self-copy");
 }
@@ -868,7 +896,10 @@ TEST_F(GamComputeEngineTest, UnmappedQmdFaultsChannelAndLeavesSiblingPending)
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
         std::uint32_t gpfifoBaseHi =
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
-        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 3U);
+        std::uint32_t miscFetchState = 0;
+
+        miscFetchState = GAM_FIELD_SET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState, 3U);
+        ASSERT_EQ(writePhys(inst + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
         const std::uint32_t zero = 0;
@@ -933,7 +964,7 @@ TEST_F(GamComputeEngineTest, Inline384ThenScheduleMatchesMemoryQmd)
 
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
     words.push_back(
         GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_384) |
@@ -969,7 +1000,7 @@ TEST_F(GamComputeEngineTest, Inline256AfterInline384ClearsInlineAddress)
     setupChannel(1);
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
     words.push_back(
         GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_384) |
@@ -1002,7 +1033,7 @@ TEST_F(GamComputeEngineTest, Inline256Rejected)
     setupChannel(1);
     std::vector<std::uint32_t> words;
     words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0));
-    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID);
+    words.push_back(GAM_COMPUTE_ENGINE_CLASS_ID_A);
     words.push_back(makeNonIncrHeader(GAM_COMPUTE_METHOD_SET_INLINE_QMD_ADDRESS_A, 1, 0));
     words.push_back(
         GAM_FIELD_SET(GAM_COMPUTE_SET_INLINE_QMD_ADDRESS_A_INLINE_SIZE, 0U, GAM_COMPUTE_INLINE_QMD_SIZE_256));
@@ -1015,7 +1046,7 @@ TEST_F(GamComputeEngineTest, UnknownComputeMethodRejected)
     setupChannel(1);
     EXPECT_EQ(submitAndRingExpect({
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  GAM_COMPUTE_ENGINE_CLASS_ID_A,
                   makeNonIncrHeader(0x00000200U, 1, 0),
                   0U,
               }),
@@ -1028,7 +1059,7 @@ TEST_F(GamComputeEngineTest, SendPcasBRejected)
     setupChannel(1);
     EXPECT_EQ(submitAndRingExpect({
                   makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-                  GAM_COMPUTE_ENGINE_CLASS_ID,
+                  GAM_COMPUTE_ENGINE_CLASS_ID_A,
                   makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_PCAS_B, 1, 0),
                   0U,
               }),
@@ -1041,7 +1072,7 @@ TEST_F(GamComputeEngineTest, Pcas2NopWithoutAddressSucceeds)
     setupChannel(1);
     submitAndRing({
         makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 0),
-        GAM_COMPUTE_ENGINE_CLASS_ID,
+        GAM_COMPUTE_ENGINE_CLASS_ID_A,
         makeNonIncrHeader(GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B, 1, 0),
         GAM_FIELD_SET(GAM_COMPUTE_SEND_SIGNALING_PCAS2_B_PCAS_ACTION, 0U, GAM_COMPUTE_PCAS_ACTION_NOP),
     });
@@ -1167,7 +1198,7 @@ TEST_F(GamComputeEngineTest, ZeroGridDimensionCompletesWithoutThreads)
     encodeValidGridCtaQmd(qmd, kProgramVirtBase);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x11111111U, 0U);
-    qmd[32] = 0U;
+    qmd[39] = 0U;
     writeQmdAtVirt(kQmdVirtBase, qmd);
     submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
     ASSERT_TRUE(waitForSemaphoreDword(0, 0x11111111U));
@@ -1742,7 +1773,11 @@ TEST_F(GamComputeEngineTest, OtherChannelHostReleaseCompletesAcquireWithoutDoorb
         std::uint32_t gpfifoBaseHi = 0;
         gpfifoBaseLo = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(gpfifoVirt >> 3));
         gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(gpfifoVirt >> 32));
-        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 3U);
+        std::uint32_t miscFetchState = 0;
+
+        miscFetchState = GAM_FIELD_SET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState, 3U);
+        ASSERT_EQ(writePhys(instPhys + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState)),
+                  GAM_SUCCESS);
         ASSERT_EQ(writePhys(instPhys + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(instPhys + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
         const std::uint32_t zero = 0;
@@ -2211,7 +2246,7 @@ TEST_F(GamComputeEngineTest, ScheduleLdcIadd3StgWritesGlobalMemory)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 8U];
     gam::sm::encodeLdcInstruction(program, 4U, 0U, 0x218U, 8U);
-    gam::sm::encodeUldc64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 2U, 0U, 0x210U, 8U);
     gam::sm::encodeIadd3RegisterInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 5U, 5U, 4U);
     gam::sm::encodeIadd3ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 7U, 4U, 0x12345U);
@@ -2262,10 +2297,10 @@ TEST_F(GamComputeEngineTest, ScheduleIadd3UniformSourceWritesGlobalMemory)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
     gam::sm::encodeLdcInstruction(program, 2U, 0U, 0x218U, 4U);
-    gam::sm::encodeUldc64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 4U, 0U, 0x210U, 8U);
-    // ULDC.32 is not admitted; load the 32-bit addend into UR6 with a 64-bit ULDC covering [0x220].
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 0U, 0x220U);
+    // LDCU.32 is not admitted; load the 32-bit addend into UR6 with a 64-bit LDCU covering [0x220].
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 0U, 0x220U);
     gam::sm::encodeIadd3UniformInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 7U, 2U, 6U);
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 4U, 0, 7U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 6U));
@@ -2355,7 +2390,7 @@ TEST_F(GamComputeEngineTest, UnmappedGlobalStoreFaultsChannel)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 5U];
     gam::sm::encodeLdcInstruction(program, 4U, 0U, 0x218U, 4U);
-    gam::sm::encodeUldc64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 2U, 0U, 0x210U, 8U);
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 4U, 2U, 0, 4U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 4U));
@@ -2393,7 +2428,7 @@ TEST_F(GamComputeEngineTest, ScheduleLdgIadd3StgWritesGlobalMemory)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 8U, 0U, 0x218U, 8U);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 4U, 2U, 0, 4U);
@@ -2438,7 +2473,7 @@ TEST_F(GamComputeEngineTest, ScheduleLdg64WritesTwoRegisters)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 8U, 0U, 0x218U, 8U);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 4U, 4U, 2U, 0, 8U);
@@ -2484,7 +2519,7 @@ TEST_F(GamComputeEngineTest, ScheduleLdgImmediateOffsetReadsNeighbor)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 6U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 8U, 0U, 0x218U, 8U);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 4U, 2U, 8, 4U);
@@ -2532,7 +2567,7 @@ TEST_F(GamComputeEngineTest, ScheduleS2rTidIndexesPerThreadStores)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 12U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 8U, 0U, 0x218U, 8U);
     gam::sm::encodeS2rInstruction(
@@ -2580,7 +2615,7 @@ TEST_F(GamComputeEngineTest, ScheduleS2rTidYZWritesCoordinates)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 17U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 5U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -2645,7 +2680,7 @@ TEST_F(GamCtaScheduling2x2x1Test, ScheduleS2rCtaIdWritesAcrossGrid)
 
     // Grid 3x1x1. Each CTA stores (ctaX, ctaY, ctaZ) at out[ctaX * 3 + 0/1/2].
     std::uint8_t program[gam::sm::kInstructionWordBytes * 14U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 5U, gam::sm::kSpecialRegisterCtaIndexX);
@@ -2700,7 +2735,7 @@ TEST_F(GamComputeEngineTest, UnmappedGlobalLoadFaultsChannel)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 4U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 4U, 2U, 0, 4U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
@@ -2736,7 +2771,7 @@ TEST_F(GamComputeEngineTest, MisalignedGlobalLoadFaultsChannel)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 4U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 4U, 2U, 2, 4U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
@@ -2867,7 +2902,7 @@ TEST_F(GamComputeEngineTest, MisalignedGlobalLoad64FaultsChannel)
 
     // Offset 4 is aligned for a 32-bit load but not for a 64-bit load, which needs 8-byte alignment.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 4U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 4U, 2U, 4, 8U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
@@ -2906,10 +2941,10 @@ TEST_F(GamComputeEngineTest, PerWarpUniformRegistersDoNotCarryAcrossThreads)
     std::memcpy(constantBytes + 0x220, &uniformVal, sizeof(uniformVal));
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
-    // Each thread reads UR6 before ULDC loads it, then stores the pre-load value at out[tid].
+    // Each thread reads UR6 before LDCU loads it, then stores the pre-load value at out[tid].
     // Correct lockstep/per-warp behavior yields 0 for every thread.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -2917,7 +2952,7 @@ TEST_F(GamComputeEngineTest, PerWarpUniformRegistersDoNotCarryAcrossThreads)
     gam::sm::encodeIadd3RegisterInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 10U, 10U, 10U);
     gam::sm::encodeIadd3RegisterInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 2U, 2U, 10U);
     gam::sm::encodeIadd3UniformInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 5U, 255U, 6U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 7U), 6U, 0U, 0x220U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 7U), 6U, 0U, 0x220U);
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 4U, 2U, 0, 5U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 9U));
     writeProgramBytes(0, program, sizeof(program));
@@ -2941,7 +2976,7 @@ TEST_F(GamComputeEngineTest, PerWarpUniformRegistersDoNotCarryAcrossThreads)
     }
 }
 
-TEST_F(GamComputeEngineTest, Uldc64DestinationUsesSixBitUniformIndex)
+TEST_F(GamComputeEngineTest, Ldcu64DestinationUsesEightBitUniformIndex)
 {
     setupChannel(1);
 
@@ -2960,16 +2995,16 @@ TEST_F(GamComputeEngineTest, Uldc64DestinationUsesSixBitUniformIndex)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
     gam::sm::encodeLdcInstruction(program, 2U, 0U, 0x218U, 4U);
-    gam::sm::encodeUldc64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 4U, 0U, 0x210U, 8U);
-    // Set lo[23:22] of the ULDC.64 destination byte, so the byte is 0x46 while lo[21:16] still names UR6.
-    std::uint8_t* pUldc = program + (gam::sm::kInstructionWordBytes * 3U);
-    gam::sm::encodeUldc64Instruction(pUldc, 6U, 0U, 0x220U);
-    pUldc[2] = static_cast<std::uint8_t>(pUldc[2] | 0x40U);
+    // Set lo[22] of the LDCU.64 destination byte, so the byte is 0x46 and names UR70.
+    std::uint8_t* pLdcu = program + (gam::sm::kInstructionWordBytes * 3U);
+    gam::sm::encodeLdcu64Instruction(pLdcu, 6U, 0U, 0x220U);
+    pLdcu[2] = static_cast<std::uint8_t>(pLdcu[2] | 0x40U);
     {
-        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(pUldc);
-        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Uldc);
-        EXPECT_EQ(decoded.destinationRegister, 6U);
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(pLdcu);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ldcu);
+        EXPECT_EQ(decoded.destinationRegister, 70U);
     }
     gam::sm::encodeIadd3UniformInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 7U, 2U, 6U);
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 4U, 0, 7U);
@@ -2989,10 +3024,10 @@ TEST_F(GamComputeEngineTest, Uldc64DestinationUsesSixBitUniformIndex)
 
     std::uint32_t result = 0;
     ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
-    EXPECT_EQ(result, 42U);
+    EXPECT_EQ(result, 10U);
 }
 
-TEST_F(GamComputeEngineTest, Iadd3UniformSourceUsesSixBitUniformIndex)
+TEST_F(GamComputeEngineTest, Iadd3UniformSourceUsesEightBitUniformIndex)
 {
     setupChannel(1);
 
@@ -3011,17 +3046,17 @@ TEST_F(GamComputeEngineTest, Iadd3UniformSourceUsesSixBitUniformIndex)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
     gam::sm::encodeLdcInstruction(program, 2U, 0U, 0x218U, 4U);
-    gam::sm::encodeUldc64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 4U, 0U, 0x210U, 8U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 0U, 0x220U);
-    // Set lo[39:38] of the IADD3 uniform-source byte, so the byte is 0x86 while lo[37:32] still names UR6.
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 0U, 0x220U);
+    // Set lo[39] of the IADD3 uniform-source byte, so the byte is 0x86 and names UR134.
     std::uint8_t* pIadd3 = program + (gam::sm::kInstructionWordBytes * 4U);
     gam::sm::encodeIadd3UniformInstruction(pIadd3, 7U, 2U, 6U);
     pIadd3[4] = static_cast<std::uint8_t>(pIadd3[4] | 0x80U);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(pIadd3);
         ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Iadd3);
-        EXPECT_EQ(decoded.uniformRegister, 6U);
+        EXPECT_EQ(decoded.uniformRegister, 134U);
     }
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 4U, 0, 7U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 6U));
@@ -3034,16 +3069,11 @@ TEST_F(GamComputeEngineTest, Iadd3UniformSourceUsesSixBitUniformIndex)
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x40404040U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
-    ASSERT_TRUE(waitForSemaphoreDword(0, 0x40404040U));
-    EXPECT_FALSE(getChannel(1)->isFaulted());
-
-    std::uint32_t result = 0;
-    ASSERT_EQ(readPhys(resultPage, &result, sizeof(result)), GAM_SUCCESS);
-    EXPECT_EQ(result, 42U);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
 }
 
-TEST_F(GamComputeEngineTest, LdgAndStgDescriptorsUseSixBitUniformIndex)
+TEST_F(GamComputeEngineTest, LdgAndStgDescriptorsUseEightBitUniformIndex)
 {
     // The descriptor contents are not read, so check the decoded descriptor index only.
     std::uint8_t word[gam::sm::kInstructionWordBytes];
@@ -3054,7 +3084,7 @@ TEST_F(GamComputeEngineTest, LdgAndStgDescriptorsUseSixBitUniformIndex)
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ldg);
         EXPECT_EQ(decoded.accessBytes, 4U);
-        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.uniformRegister, 196U);
     }
 
     gam::sm::encodeLdgEDescriptorInstruction(word, 2U, 4U, 2U, 0, 8U);
@@ -3063,7 +3093,7 @@ TEST_F(GamComputeEngineTest, LdgAndStgDescriptorsUseSixBitUniformIndex)
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ldg);
         EXPECT_EQ(decoded.accessBytes, 8U);
-        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.uniformRegister, 196U);
     }
 
     gam::sm::encodeStgE32DescriptorInstruction(word, 4U, 4U, 0, 7U);
@@ -3071,7 +3101,7 @@ TEST_F(GamComputeEngineTest, LdgAndStgDescriptorsUseSixBitUniformIndex)
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Stg);
-        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.uniformRegister, 196U);
     }
 }
 
@@ -3089,7 +3119,7 @@ TEST_F(GamComputeEngineTest, ScheduleImadWideU32IndexesPerThreadStores)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -3142,7 +3172,7 @@ TEST_F(GamComputeEngineTest, ScheduleImadWideLdgIdxRoundTrip)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 8U, 0U, 0x218U, 8U);
     gam::sm::encodeS2rInstruction(
@@ -3192,9 +3222,9 @@ TEST_F(GamComputeEngineTest, ScheduleImadLinearIndexFromBlockDim)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc32Instruction(program, 4U, 0U, 0x0U);
-    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 5U, 0U, 0x4U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 0U, 0x208U);
+    gam::sm::encodeLdcu32Instruction(program, 4U, 0U, 0x0U);
+    gam::sm::encodeLdcu32Instruction(program + gam::sm::kInstructionWordBytes, 5U, 0U, 0x4U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 0U, 0x208U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 3U), 0U, gam::sm::kSpecialRegisterThreadIndexX);
     gam::sm::encodeS2rInstruction(
@@ -3243,7 +3273,7 @@ TEST_F(GamComputeEngineTest, ScheduleImadImmediateTidlinStores)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 0U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -3293,7 +3323,7 @@ TEST_F(GamComputeEngineTest, ScheduleStg64AndLdg64RoundTrip)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 6U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 8U, 0U, 0x218U, 8U);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 6U, 4U, 2U, 0, 8U);
@@ -3334,7 +3364,7 @@ TEST_F(GamComputeEngineTest, MisalignedStg64FaultsChannel)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 5U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeMovInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, gam::sm::kZeroRegisterIndex);
     gam::sm::encodeStgE64DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 4U, 2U, 4, 6U);
@@ -3367,7 +3397,7 @@ TEST_F(GamComputeEngineTest, UnmappedStg64FaultsChannel)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 5U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeMovInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, gam::sm::kZeroRegisterIndex);
     gam::sm::encodeStgE64DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 4U, 2U, 0, 6U);
@@ -3501,7 +3531,7 @@ TEST_F(GamComputeEngineTest, PredicatedImadDecodesWithPredicateField)
     }
 }
 
-TEST_F(GamComputeEngineTest, Uldc32WritesSingleUniformRegister)
+TEST_F(GamComputeEngineTest, Ldcu32WritesSingleUniformRegister)
 {
     setupChannel(1);
 
@@ -3519,9 +3549,9 @@ TEST_F(GamComputeEngineTest, Uldc32WritesSingleUniformRegister)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 8U];
-    gam::sm::encodeUldc32Instruction(program, 4U, 0U, 0x0U);
-    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 5U, 0U, 0x4U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 0U, 0x208U);
+    gam::sm::encodeLdcu32Instruction(program, 4U, 0U, 0x0U);
+    gam::sm::encodeLdcu32Instruction(program + gam::sm::kInstructionWordBytes, 5U, 0U, 0x4U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 2U), 6U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 2U, 0U, 0x210U, 8U);
     gam::sm::encodeIadd3ImmediateInstruction(
         program + (gam::sm::kInstructionWordBytes * 4U), 0U, gam::sm::kZeroRegisterIndex, 1U);
@@ -3547,31 +3577,31 @@ TEST_F(GamComputeEngineTest, Uldc32WritesSingleUniformRegister)
     EXPECT_EQ(result, valueAt0);
 
     std::uint8_t word[gam::sm::kInstructionWordBytes];
-    gam::sm::encodeUldc32Instruction(word, 4U, 0U, 0x0U);
+    gam::sm::encodeLdcu32Instruction(word, 4U, 0U, 0x0U);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
-        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Uldc);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ldcu);
         EXPECT_EQ(decoded.accessBytes, 4U);
         EXPECT_EQ(decoded.destinationRegister, 4U);
     }
 
-    // The ULDC destination field is still decoded as 6 bits, so destination index 255 is decoded as 63.
-    gam::sm::encodeUldc32Instruction(word, gam::sm::kUniformZeroRegisterIndex, 0U, 0x0U);
+    // The LDCU destination field is an 8-bit index, so destination index 255 is the uniform zero register.
+    gam::sm::encodeLdcu32Instruction(word, gam::sm::kUniformZeroRegisterIndex, 0U, 0x0U);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
-        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Uldc);
-        EXPECT_EQ(decoded.destinationRegister, 63U);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ldcu);
+        EXPECT_EQ(decoded.destinationRegister, 255U);
     }
 }
 
-TEST_F(GamComputeEngineTest, UnsupportedUldcWidthNineFaultsChannel)
+TEST_F(GamComputeEngineTest, UnsupportedLdcuWidthNineFaultsChannel)
 {
     setupChannel(1);
     setupMarkerChannel();
     fillSemaphorePage(0x00);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes];
-    gam::sm::encodeUldc32Instruction(program, 4U, 0U, 0x0U);
+    gam::sm::encodeLdcu32Instruction(program, 4U, 0U, 0x0U);
     program[9] = static_cast<std::uint8_t>((program[9] & 0xf0U) | 0x09U);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(program);
@@ -3587,7 +3617,7 @@ TEST_F(GamComputeEngineTest, UnsupportedUldcWidthNineFaultsChannel)
     EXPECT_TRUE(getChannel(1)->isFaulted());
 }
 
-TEST_F(GamComputeEngineTest, ImadUniformSourceUsesSixBitUniformIndex)
+TEST_F(GamComputeEngineTest, ImadUniformSourceUsesEightBitUniformIndex)
 {
     std::uint8_t word[gam::sm::kInstructionWordBytes];
     gam::sm::encodeImadUniformInstruction(word, 0U, 5U, 4U, 6U, false);
@@ -3595,7 +3625,7 @@ TEST_F(GamComputeEngineTest, ImadUniformSourceUsesSixBitUniformIndex)
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Imad);
-        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.uniformRegister, 196U);
         EXPECT_FALSE(decoded.imadUnsigned);
         EXPECT_EQ(decoded.imadSecondSourceKind, gam::sm::ImadSecondSourceKind::UniformRegister);
     }
@@ -3631,7 +3661,7 @@ TEST_F(GamComputeEngineTest, PredicateSkipLeavesDestinationUnchanged)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 5U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -3696,13 +3726,13 @@ TEST_F(GamComputeEngineTest, SchedulePredKernelCopiesWhenTidLessThanN)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 12U];
     gam::sm::encodeS2rInstruction(program, 7U, gam::sm::kSpecialRegisterThreadIndexX);
-    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
+    gam::sm::encodeLdcu32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
     gam::sm::encodeIsetpUniformInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 0U, 7U, 7U, 4U, 6U, 0x2U, true, 0U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
     gam::sm::setInstructionPredicateField(program + (gam::sm::kInstructionWordBytes * 3U), 0x0U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 2U, 0U, 0x210U, 8U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 4U, 0U, 0x218U, 8U);
     gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 2U, 7U, 4U, 2U, false);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 3U, 4U, 2U, 0, 4U);
@@ -3752,7 +3782,7 @@ TEST_F(GamComputeEngineTest, IsetpCompareLtSelectsTid)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -3803,7 +3833,7 @@ TEST_F(GamComputeEngineTest, IsetpNeOrWithPbP0)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -3854,7 +3884,7 @@ TEST_F(GamComputeEngineTest, BraForwardSkipsMov)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 7U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeMovInstruction(program + (gam::sm::kInstructionWordBytes * 2U), 5U, gam::sm::kZeroRegisterIndex);
     gam::sm::encodeBraInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 4);
@@ -3898,7 +3928,7 @@ TEST_F(GamComputeEngineTest, BraBackwardLoopThenExit)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 8U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeIadd3ImmediateInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 5U, gam::sm::kZeroRegisterIndex, 3U);
@@ -3952,12 +3982,12 @@ TEST_F(GamComputeEngineTest, DivergentPredicatedExitContinuesSiblingThreads)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
     gam::sm::encodeS2rInstruction(program, 7U, gam::sm::kSpecialRegisterThreadIndexX);
-    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
+    gam::sm::encodeLdcu32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
     gam::sm::encodeIsetpUniformInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 0U, 7U, 7U, 4U, 6U, 0x2U, true, 0U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
     gam::sm::setInstructionPredicateField(program + (gam::sm::kInstructionWordBytes * 3U), 0x0U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 4U), 6U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 4U), 6U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 2U, 0U, 0x210U, 8U);
     gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 2U, 7U, 4U, 2U, false);
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 6U, 2U, 0, 7U);
@@ -4158,7 +4188,7 @@ TEST_F(GamComputeEngineTest, TwoWarpCtaIssuesBothWarpsAndCountsIssues)
 
     // Every thread stores its own thread index at out[tid].
     std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -4217,11 +4247,11 @@ TEST_F(GamComputeEngineTest, TwoWarpsWritingOneAddressFollowPartitionIssueOrder)
     ASSERT_EQ(writePhys(resultPage, &poisoned, sizeof(poisoned)), GAM_SUCCESS);
 
     // Warp 0 (tid < 32) stores 1 and then 2 to out[0]. Warp 1 stores 3 to out[0].
-    //   0 ULDC.64 UR4   1 LDC R2   2 S2R R7, tid.x   3 ISETP.LT P0, R7, 32   4 @P0 BRA 7
+    //   0 LDCU.64 UR4   1 LDC R2   2 S2R R7, tid.x   3 ISETP.LT P0, R7, 32   4 @P0 BRA 7
     //   5 MOV R5, 3     6 STG [R2], R5              7 EXIT
     //   8 MOV R5, 1     9 STG [R2], R5             10 MOV R5, 2            11 STG [R2], R5   12 EXIT
     std::uint8_t program[gam::sm::kInstructionWordBytes * 13U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -4297,17 +4327,17 @@ TEST_F(GamComputeEngineTest, DivergentProgramCountersIssueSeparateWarpInstructio
 
     // Threads with tid >= n branch to EXIT at instruction 9. Threads with tid < n store tid at out[tid] and exit at
     // instruction 8.
-    //   0 S2R R7, tid.x   1 ULDC.32 UR4, n   2 ISETP.GE P0, R7, UR4   3 @P0 BRA 9
-    //   4 ULDC.64 UR6     5 LDC R2           6 IMAD.WIDE R2, R7, 4, R2
+    //   0 S2R R7, tid.x   1 LDCU.32 UR4, n   2 ISETP.GE P0, R7, UR4   3 @P0 BRA 9
+    //   4 LDCU.64 UR6     5 LDC R2           6 IMAD.WIDE R2, R7, 4, R2
     //   7 STG [R2], R7    8 EXIT             9 EXIT
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
     gam::sm::encodeS2rInstruction(program, 7U, gam::sm::kSpecialRegisterThreadIndexX);
-    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
+    gam::sm::encodeLdcu32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
     gam::sm::encodeIsetpUniformInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 0U, 7U, 7U, 4U, 6U, 0x2U, true, 0U);
     gam::sm::encodeBraInstruction(program + (gam::sm::kInstructionWordBytes * 3U), 20);
     gam::sm::setInstructionPredicateField(program + (gam::sm::kInstructionWordBytes * 3U), 0x0U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 4U), 6U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 4U), 6U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 5U), 2U, 0U, 0x210U, 8U);
     gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 2U, 7U, 4U, 2U, false);
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 6U, 2U, 0, 7U);
@@ -4387,13 +4417,13 @@ TEST_F(GamComputeEngineTest, PredKernelIssueAndCycleCountsMatchProgramCounterGro
     // Same program as SchedulePredKernelCopiesWhenTidLessThanN. Threads with tid >= n take @P0 EXIT at instruction 3.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 12U];
     gam::sm::encodeS2rInstruction(program, 7U, gam::sm::kSpecialRegisterThreadIndexX);
-    gam::sm::encodeUldc32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
+    gam::sm::encodeLdcu32Instruction(program + gam::sm::kInstructionWordBytes, 4U, 0U, 0x220U);
     gam::sm::encodeIsetpUniformInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 0U, 7U, 7U, 4U, 6U, 0x2U, true, 0U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 3U));
     gam::sm::setInstructionPredicateField(program + (gam::sm::kInstructionWordBytes * 3U), 0x0U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 4U), 2U, 0U, 0x210U, 8U);
-    gam::sm::encodeUldc64Instruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * 5U), 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * 6U), 4U, 0U, 0x218U, 8U);
     gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * 7U), 2U, 7U, 4U, 2U, false);
     gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * 8U), 3U, 4U, 2U, 0, 4U);
@@ -4480,7 +4510,7 @@ TEST_F(GamComputeEngineTest, SharedStsLds32RoundTrip)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -4528,7 +4558,7 @@ TEST_F(GamComputeEngineTest, SharedStsLds64UniformBase)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 12U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -4576,9 +4606,11 @@ TEST_F(GamComputeEngineTest, SharedOutOfSharedMemoryAllocationFaultsChannel)
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 2U));
     writeProgramBytes(0, program, sizeof(program));
 
+    // The shared-memory size is stored in units of 128 bytes, so 0 is the smallest allocation that leaves the store at
+    // offset 0x10 outside the allocation.
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
     encodeValidGridCtaQmd(qmd, kProgramVirtBase);
-    encodeSharedAndBarrierFields(qmd, 8U, 0U);
+    encodeSharedAndBarrierFields(qmd, 0U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
     EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
     runMarkerGridAndWait(64, 0x33333333U);
@@ -4628,7 +4660,7 @@ TEST_F(GamComputeEngineTest, TwoWarpBarSyncBroadcast)
 
     // 64 threads / 2 warps: each stores tid at [tid*4], barriers, then all load shared[0] (value 0).
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -4686,7 +4718,7 @@ TEST_F(GamComputeEngineTest, SharedWindowSetupAndUprmtLocalRank)
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
     std::uint8_t program[gam::sm::kInstructionWordBytes * 15U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 9U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -4746,11 +4778,11 @@ TEST_F(GamComputeEngineTest, BarSyncReleasesWhenOtherWarpAlreadyExited)
 
     // 64 threads / 2 warps. Warp 1 (tid >= 32) exits before the barrier. Warp 0 stores tid at [tid*4], reaches
     // BAR.SYNC alone, then loads shared[4] and stores it to out[tid].
-    //   0 ULDC.64 UR4   1 LDC R2   2 S2R R7, tid.x   3 ISETP.LT P0, R7, 32   4 @P0 BRA 6
+    //   0 LDCU.64 UR4   1 LDC R2   2 S2R R7, tid.x   3 ISETP.LT P0, R7, 32   4 @P0 BRA 6
     //   5 EXIT          6 LEA R5, R7, 0, 2           7 STS [R5], R7          8 BAR.SYNC.DEFER_BLOCKING 0
     //   9 LDS R6, [RZ+4] 10 IMAD.WIDE R8, R7, 4, R2  11 STG [R8], R6         12 EXIT
     std::uint8_t program[gam::sm::kInstructionWordBytes * 13U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -4793,18 +4825,17 @@ TEST_F(GamComputeEngineTest, BarSyncReleasesWhenOtherWarpAlreadyExited)
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, SharedUniformIndexesUseSixBits)
+TEST_F(GamComputeEngineTest, SharedUniformIndexesUseEightBits)
 {
     std::uint8_t word[gam::sm::kInstructionWordBytes];
 
-    // Set the top two bits of every uniform-register byte, so byte value 0xc0 | index still names the same uniform
-    // register.
+    // Set the top two bits of every uniform-register byte. The whole byte is the uniform-register index.
     gam::sm::encodeS2urInstruction(word, 5U, gam::sm::kSpecialRegisterCgaCtaId);
     word[2] = static_cast<std::uint8_t>(word[2] | 0xc0U);
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::S2ur);
-        EXPECT_EQ(decoded.destinationRegister, 5U);
+        EXPECT_EQ(decoded.destinationRegister, 197U);
     }
 
     gam::sm::encodeUmovRegisterInstruction(word, 4U, 6U);
@@ -4813,8 +4844,8 @@ TEST_F(GamComputeEngineTest, SharedUniformIndexesUseSixBits)
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Umov);
-        EXPECT_EQ(decoded.destinationRegister, 4U);
-        EXPECT_EQ(decoded.uniformRegister, 6U);
+        EXPECT_EQ(decoded.destinationRegister, 196U);
+        EXPECT_EQ(decoded.uniformRegister, 198U);
     }
 
     gam::sm::encodeUleaInstruction(word, 4U, 5U, 6U, 0x18U);
@@ -4824,9 +4855,9 @@ TEST_F(GamComputeEngineTest, SharedUniformIndexesUseSixBits)
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Ulea);
-        EXPECT_EQ(decoded.destinationRegister, 4U);
-        EXPECT_EQ(decoded.sourceRegister, 5U);
-        EXPECT_EQ(decoded.uniformRegister, 6U);
+        EXPECT_EQ(decoded.destinationRegister, 196U);
+        EXPECT_EQ(decoded.sourceRegister, 197U);
+        EXPECT_EQ(decoded.uniformRegister, 198U);
     }
 
     gam::sm::encodeLeaUniformInstruction(word, 5U, 9U, 6U, 2U);
@@ -4836,7 +4867,7 @@ TEST_F(GamComputeEngineTest, SharedUniformIndexesUseSixBits)
         EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Lea);
         EXPECT_EQ(decoded.destinationRegister, 5U);
         EXPECT_EQ(decoded.sourceRegister, 9U);
-        EXPECT_EQ(decoded.uniformRegister, 6U);
+        EXPECT_EQ(decoded.uniformRegister, 198U);
     }
 
     gam::sm::encodeUprmtInstruction(word, 4U, 8U, 0x654U, 6U);
@@ -4846,9 +4877,9 @@ TEST_F(GamComputeEngineTest, SharedUniformIndexesUseSixBits)
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Uprmt);
-        EXPECT_EQ(decoded.destinationRegister, 4U);
-        EXPECT_EQ(decoded.sourceRegister, 8U);
-        EXPECT_EQ(decoded.uniformRegister, 6U);
+        EXPECT_EQ(decoded.destinationRegister, 196U);
+        EXPECT_EQ(decoded.sourceRegister, 200U);
+        EXPECT_EQ(decoded.uniformRegister, 198U);
     }
 
     gam::sm::encodeStsInstruction(word, 5U, 9U, 0, 4U, true, 6U);
@@ -4857,7 +4888,7 @@ TEST_F(GamComputeEngineTest, SharedUniformIndexesUseSixBits)
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Sts);
         EXPECT_TRUE(decoded.memoryHasUniformBase);
-        EXPECT_EQ(decoded.uniformRegister, 6U);
+        EXPECT_EQ(decoded.uniformRegister, 198U);
     }
 
     gam::sm::encodeLdsInstruction(word, 7U, 5U, 0, 4U, true, 6U);
@@ -4866,7 +4897,7 @@ TEST_F(GamComputeEngineTest, SharedUniformIndexesUseSixBits)
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
         EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Lds);
         EXPECT_TRUE(decoded.memoryHasUniformBase);
-        EXPECT_EQ(decoded.uniformRegister, 6U);
+        EXPECT_EQ(decoded.uniformRegister, 198U);
     }
 }
 
@@ -4989,7 +5020,7 @@ TEST_F(GamComputeEngineTest, FourWarpCtaIssuesFourPartitionsInOneStep)
 
     // Every thread stores its own thread index at out[tid].
     std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -5048,13 +5079,13 @@ TEST_F(GamComputeEngineTest, FiveWarpCtaRoundRobinsWarpsWithinOnePartition)
 
     // 160 threads / 5 warps. Warp 0 (tid < 32) stores 1 and then 2 to out[0]. Warp 4 (tid >= 128) stores 3 to out[0].
     // Warps 1, 2, and 3 exit without storing.
-    //    0 ULDC.64 UR4   1 LDC R2   2 S2R R7, tid.x   3 ISETP.LT P0, R7, 32    4 @P0 BRA 9
+    //    0 LDCU.64 UR4   1 LDC R2   2 S2R R7, tid.x   3 ISETP.LT P0, R7, 32    4 @P0 BRA 9
     //    5 ISETP.GE P1, R7, 128     6 @P1 BRA 14      7 NOP                    8 EXIT
     //    9 MOV R5, 1    10 STG [R2], R5              11 NOP                   12 NOP
     //   13 MOV R5, 2    14 STG [R2], R5              15 EXIT
     //   16 MOV R5, 3    17 STG [R2], R5              18 EXIT
     std::uint8_t program[gam::sm::kInstructionWordBytes * 19U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -5132,7 +5163,7 @@ TEST_F(GamGridSync2SmTest, CooperativeLaunchRejectsWhenCtaCountExceedsResidentCa
     const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
     const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
 
-    std::uint8_t constantBytes[0x220];
+    std::uint8_t constantBytes[0x260];
     std::memset(constantBytes, 0, sizeof(constantBytes));
     const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
     const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
@@ -5152,10 +5183,10 @@ TEST_F(GamGridSync2SmTest, CooperativeLaunchRejectsWhenCtaCountExceedsResidentCa
 
     fillSemaphorePage(0x00);
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
-    // Two Streaming Multiprocessors (SMs) hold at most 32 Cooperative Thread Arrays (CTAs) of one thread each, so 65
+    // Two Streaming Multiprocessors (SMs) hold at most 48 Cooperative Thread Arrays (CTAs) of one thread each, so 65
     // Cooperative Thread Arrays (CTAs) exceed the resident capacity.
     encodeGridCtaQmd(qmd, kProgramVirtBase, 65U, 1U, 1U, 1U, 1U, 1U);
-    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc0c0c0c0U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
@@ -5179,7 +5210,7 @@ TEST_F(GamGridSync2SmTest, CooperativeTwoCtasCompletePhaseBarrier)
     const std::uint64_t     resultPage         = mapFreshPage(m_root, kResultVirtBase);
     const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
 
-    std::uint8_t constantBytes[0x220];
+    std::uint8_t constantBytes[0x260];
     std::memset(constantBytes, 0, sizeof(constantBytes));
     const std::uint64_t resultVirt    = kResultVirtBase;
     const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
@@ -5221,22 +5252,22 @@ TEST_F(GamGridSync2SmTest, CooperativeTwoCtasCompletePhaseBarrier)
         0x19, 0x79, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x6e, 0x0e, 0x00,
         // 0020: LDC.64 R2, c[0x0][0x210]
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xa2, 0x0e, 0x00,
-        // 0030: ULDC UR4, c[0x0][0x0]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
-        // 0040: ULDC UR6, c[0x0][0x48]
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0030: LDCU UR4, c[0x0][0x0]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: LDCU UR6, c[0x0][0x258]
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x4b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: S2R R7, SR_TID.X
         0x19, 0x79, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
         // 0060: ISETP.NE.U32.AND P0, PT, RZ, UR6, PT
         0x0c, 0x7c, 0x00, 0xff, 0x06, 0x00, 0x00, 0x00, 0x70, 0x50, 0xf0, 0x0b, 0x00, 0xe2, 0x0f, 0x00,
-        // 0070: ULDC UR7, c[0x0][0x44]
-        0xb9, 0x7a, 0x07, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 0070: LDCU UR7, c[0x0][0x254]
+        0xac, 0x77, 0x07, 0xff, 0x80, 0x4a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 0080: ISETP.NE.AND.EX P0, PT, RZ, UR7, PT, P0
         0x0c, 0x7c, 0x00, 0xff, 0x07, 0x00, 0x00, 0x00, 0x00, 0x53, 0xf0, 0x0b, 0x00, 0xe2, 0x0f, 0x00,
         // 0090: IMAD R5, R4, UR4, R7
         0x24, 0x7c, 0x05, 0x04, 0x04, 0x00, 0x00, 0x00, 0x07, 0x02, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
-        // 00a0: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 00a0: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 00b0: IMAD.WIDE R2, R5, 0x4, R2
         0x25, 0x78, 0x02, 0x05, 0x04, 0x00, 0x00, 0x00, 0x02, 0x02, 0x8e, 0x07, 0x00, 0xca, 0x4f, 0x00,
         // 00c0: STG.E desc[UR4][R2.64], R5
@@ -5261,8 +5292,8 @@ TEST_F(GamGridSync2SmTest, CooperativeTwoCtasCompletePhaseBarrier)
         0x47, 0x09, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0160: S2R R7, SR_CTAID.Y
         0x19, 0x79, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
-        // 0170: ULDC UR8, c[0x0][0x10]
-        0xb9, 0x7a, 0x08, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0170: LDCU UR8, c[0x0][0x10]
+        0xac, 0x77, 0x08, 0xff, 0x00, 0x02, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0180: LDC R5, c[0x0][0x14]
         0x82, 0x7b, 0x05, 0xff, 0x00, 0x05, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
         // 0190: VOTEU.ANY UR9, UPT, PT
@@ -5316,7 +5347,7 @@ TEST_F(GamGridSync2SmTest, CooperativeTwoCtasCompletePhaseBarrier)
         // 0310: @P1 CGAERRBAR
         0xab, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xec, 0x0f, 0x00,
         // 0320: @P1 ATOM.E.ADD.STRONG.GPU PT, R7, desc[UR4][R4.64+0x4], R7
-        0x8a, 0x19, 0x07, 0x04, 0x07, 0x04, 0x00, 0x00, 0xc4, 0xe1, 0x1e, 0x08, 0x00, 0xa2, 0x0e, 0x00,
+        0x8a, 0x19, 0x07, 0x04, 0x07, 0x04, 0x00, 0x00, 0x04, 0xe1, 0x1e, 0x08, 0x00, 0xa2, 0x0e, 0x00,
         // 0330: S2R R6, SR_LTMASK
         0x19, 0x79, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x39, 0x00, 0x00, 0x00, 0x24, 0x0e, 0x00,
         // 0340: LOP3.LUT R6, R6, UR9, RZ, 0xc0, !PT
@@ -5383,7 +5414,7 @@ TEST_F(GamGridSync2SmTest, CooperativeTwoCtasCompletePhaseBarrier)
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
     encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 1U, 1U, 1U);
     encodeSharedAndBarrierFields(qmd, 0U, 1U);
-    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xd1d1d1d1U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
@@ -5438,22 +5469,22 @@ TEST_F(GamGridSync2SmTest, CooperativeWorkspacePointerZeroReachesTrap)
         0x19, 0x79, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x6e, 0x0e, 0x00,
         // 0020: LDC.64 R2, c[0x0][0x210]
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xa2, 0x0e, 0x00,
-        // 0030: ULDC UR4, c[0x0][0x0]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
-        // 0040: ULDC UR6, c[0x0][0x48]
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0030: LDCU UR4, c[0x0][0x0]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: LDCU UR6, c[0x0][0x258]
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x4b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: S2R R7, SR_TID.X
         0x19, 0x79, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
         // 0060: ISETP.NE.U32.AND P0, PT, RZ, UR6, PT
         0x0c, 0x7c, 0x00, 0xff, 0x06, 0x00, 0x00, 0x00, 0x70, 0x50, 0xf0, 0x0b, 0x00, 0xe2, 0x0f, 0x00,
-        // 0070: ULDC UR7, c[0x0][0x44]
-        0xb9, 0x7a, 0x07, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 0070: LDCU UR7, c[0x0][0x254]
+        0xac, 0x77, 0x07, 0xff, 0x80, 0x4a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 0080: ISETP.NE.AND.EX P0, PT, RZ, UR7, PT, P0
         0x0c, 0x7c, 0x00, 0xff, 0x07, 0x00, 0x00, 0x00, 0x00, 0x53, 0xf0, 0x0b, 0x00, 0xe2, 0x0f, 0x00,
         // 0090: IMAD R5, R4, UR4, R7
         0x24, 0x7c, 0x05, 0x04, 0x04, 0x00, 0x00, 0x00, 0x07, 0x02, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
-        // 00a0: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 00a0: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 00b0: IMAD.WIDE R2, R5, 0x4, R2
         0x25, 0x78, 0x02, 0x05, 0x04, 0x00, 0x00, 0x00, 0x02, 0x02, 0x8e, 0x07, 0x00, 0xca, 0x4f, 0x00,
         // 00c0: STG.E desc[UR4][R2.64], R5
@@ -5478,8 +5509,8 @@ TEST_F(GamGridSync2SmTest, CooperativeWorkspacePointerZeroReachesTrap)
         0x47, 0x09, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0160: S2R R7, SR_CTAID.Y
         0x19, 0x79, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
-        // 0170: ULDC UR8, c[0x0][0x10]
-        0xb9, 0x7a, 0x08, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0170: LDCU UR8, c[0x0][0x10]
+        0xac, 0x77, 0x08, 0xff, 0x00, 0x02, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0180: LDC R5, c[0x0][0x14]
         0x82, 0x7b, 0x05, 0xff, 0x00, 0x05, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
         // 0190: VOTEU.ANY UR9, UPT, PT
@@ -5533,7 +5564,7 @@ TEST_F(GamGridSync2SmTest, CooperativeWorkspacePointerZeroReachesTrap)
         // 0310: @P1 CGAERRBAR
         0xab, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xec, 0x0f, 0x00,
         // 0320: @P1 ATOM.E.ADD.STRONG.GPU PT, R7, desc[UR4][R4.64+0x4], R7
-        0x8a, 0x19, 0x07, 0x04, 0x07, 0x04, 0x00, 0x00, 0xc4, 0xe1, 0x1e, 0x08, 0x00, 0xa2, 0x0e, 0x00,
+        0x8a, 0x19, 0x07, 0x04, 0x07, 0x04, 0x00, 0x00, 0x04, 0xe1, 0x1e, 0x08, 0x00, 0xa2, 0x0e, 0x00,
         // 0330: S2R R6, SR_LTMASK
         0x19, 0x79, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x39, 0x00, 0x00, 0x00, 0x24, 0x0e, 0x00,
         // 0340: LOP3.LUT R6, R6, UR9, RZ, 0xc0, !PT
@@ -5662,8 +5693,8 @@ TEST_F(GamMultiCtaResidency1SmTest, TwoNonCooperativeCtasOnOneSmCompleteGlobalFl
         0xc3, 0x79, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x24, 0x0e, 0x00,
         // 0020: ISETP.NE.AND P0, PT, RZ, UR4, PT
         0x0c, 0x7c, 0x00, 0xff, 0x04, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x0b, 0x00, 0xe2, 0x1f, 0x00,
-        // 0030: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xd8, 0x0f, 0x00,
+        // 0030: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xd8, 0x0f, 0x00,
         // 0040: @!P0 BRA 0xc0
         0x47, 0x89, 0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0050: LDC.64 R2, c[0x0][0x210]
@@ -5790,10 +5821,10 @@ TEST_F(GamMultiCtaResidency1SmTest, TwoCtasOnOneSmKeepDisjointSharedMemoryAlloca
         0xc3, 0x79, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x88, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
         // 0030: UMOV UR4, 0x400
         0x82, 0x78, 0x04, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
-        // 0040: ULDC.64 UR6, c[0x0][0x208]
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: LDCU.64 UR6, c[0x0][0x208]
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: ULEA UR4, UR5, UR4, 0x18
-        0x91, 0x72, 0x04, 0x05, 0x04, 0x00, 0x00, 0x00, 0x3f, 0xc0, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
+        0x91, 0x72, 0x04, 0x05, 0x04, 0x00, 0x00, 0x00, 0xff, 0xc0, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
         // 0060: ISETP.NE.AND P0, PT, R0, RZ, PT
         0x0c, 0x72, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x70, 0x52, 0xf0, 0x03, 0x00, 0xd0, 0x1f, 0x00,
         // 0070: STS [UR4], R0
@@ -5895,7 +5926,7 @@ TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchWithMoreCtasThanSmsSucceeds
     const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
     const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
 
-    std::uint8_t constantBytes[0x220];
+    std::uint8_t constantBytes[0x260];
     std::memset(constantBytes, 0, sizeof(constantBytes));
     const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
     const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
@@ -5915,10 +5946,10 @@ TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchWithMoreCtasThanSmsSucceeds
 
     fillSemaphorePage(0x00);
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
-    // Four Cooperative Thread Arrays (CTAs) of one thread each. One Streaming Multiprocessor (SM) holds up to 32 of
-    // them, limited by the 32 Cooperative Thread Array (CTA) slots.
+    // Four Cooperative Thread Arrays (CTAs) of one thread each. One Streaming Multiprocessor (SM) holds up to 24 of
+    // them, limited by the 24 Cooperative Thread Array (CTA) slots.
     encodeGridCtaQmd(qmd, kProgramVirtBase, 4U, 1U, 1U, 1U, 1U, 1U);
-    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe3e3e3e3U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
@@ -5928,6 +5959,176 @@ TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchWithMoreCtasThanSmsSucceeds
     EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 4U);
 }
 
+TEST_F(GamMultiCtaResidency1SmTest, FourOneWarpCtasOnOneSmIssueFromFourPartitions)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x260];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    // Every warp executes eight NOP instructions and EXIT, nine issued warp instructions in total.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    for (std::uint32_t instructionIndex = 0; instructionIndex < 8U; ++instructionIndex)
+    {
+        gam::sm::encodeNopInstruction(program + (gam::sm::kInstructionWordBytes * instructionIndex));
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // A cooperative launch places every Cooperative Thread Array (CTA) before the first issue, so all of them are
+    // resident on the one Streaming Multiprocessor (SM) when the first instruction issues.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 4U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc1c1c1c1U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc1c1c1c1U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const gam::sm::CtaLaunchResult& launch = getSmFlat(0)->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedCtaCount, 4U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 36U);
+    // The four one-warp Cooperative Thread Arrays (CTAs) hold four consecutive warp slots of the Streaming
+    // Multiprocessor (SM), so their warps belong to partitions 0, 1, 2, and 3. Each partition issues one of the nine
+    // warp instructions of its warp per step, and the grid takes nine Streaming Multiprocessor (SM) steps. If every
+    // warp 0 belonged to partition 0, that partition would issue all 36 warp instructions one per step.
+    EXPECT_EQ(launch.cycleCount, 9U);
+}
+
+// =====================================================================================================================
+TEST_F(GamMultiCtaResidency1SmTest, FiveOneWarpCtasOnOneSmShareOnePartition)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x260];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    // Every warp executes eight NOP instructions and EXIT, nine issued warp instructions in total.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    for (std::uint32_t instructionIndex = 0; instructionIndex < 8U; ++instructionIndex)
+    {
+        gam::sm::encodeNopInstruction(program + (gam::sm::kInstructionWordBytes * instructionIndex));
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // A cooperative launch places every Cooperative Thread Array (CTA) before the first issue, so all of them are
+    // resident on the one Streaming Multiprocessor (SM) when the first instruction issues.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 5U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc2c2c2c2U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc2c2c2c2U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const gam::sm::CtaLaunchResult& launch = getSmFlat(0)->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedCtaCount, 5U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 45U);
+    // The five one-warp Cooperative Thread Arrays (CTAs) hold five consecutive warp slots, so their warps belong to
+    // partitions 0, 1, 2, 3, and 0. Partition 0 issues its two warps in turn, 18 warp instructions one per step, while
+    // the other partitions issue nine each. The grid therefore takes 18 Streaming Multiprocessor (SM) steps.
+    EXPECT_EQ(launch.cycleCount, 18U);
+}
+
+// =====================================================================================================================
+TEST_F(GamMultiCtaResidency1SmTest, TwoTwoWarpCtasOnOneSmUseConsecutivePartitions)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x260];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    // Every warp executes eight NOP instructions and EXIT, nine issued warp instructions in total.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    for (std::uint32_t instructionIndex = 0; instructionIndex < 8U; ++instructionIndex)
+    {
+        gam::sm::encodeNopInstruction(program + (gam::sm::kInstructionWordBytes * instructionIndex));
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // A cooperative launch places every Cooperative Thread Array (CTA) before the first issue, so all of them are
+    // resident on the one Streaming Multiprocessor (SM) when the first instruction issues.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 64U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc3c3c3c3U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc3c3c3c3U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const gam::sm::CtaLaunchResult& launch = getSmFlat(0)->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedCtaCount, 2U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 36U);
+    // The first Cooperative Thread Array (CTA) holds warp slots 0 and 1, and the second holds warp slots 2 and 3, so
+    // the four warps belong to partitions 0, 1, 2, and 3. Each partition issues nine warp instructions, one per step,
+    // and the grid takes nine Streaming Multiprocessor (SM) steps. If each Cooperative Thread Array (CTA) restarted
+    // the partition assignment at its own warp 0, partitions 0 and 1 would each hold two warps and take 18 steps.
+    EXPECT_EQ(launch.cycleCount, 9U);
+}
+
+// =====================================================================================================================
 TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchBeyondCtaSlotCapacityFaultsChannel)
 {
     ASSERT_EQ(smCount(), 1);
@@ -5937,7 +6138,7 @@ TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchBeyondCtaSlotCapacityFaults
     const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
     const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
 
-    std::uint8_t constantBytes[0x220];
+    std::uint8_t constantBytes[0x260];
     std::memset(constantBytes, 0, sizeof(constantBytes));
     const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
     const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
@@ -5957,10 +6158,10 @@ TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchBeyondCtaSlotCapacityFaults
 
     fillSemaphorePage(0x00);
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
-    // 33 Cooperative Thread Arrays (CTAs) of one thread exceed the 32 Cooperative Thread Array (CTA) slots of the one
+    // 33 Cooperative Thread Arrays (CTAs) of one thread exceed the 24 Cooperative Thread Array (CTA) slots of the one
     // Streaming Multiprocessor (SM).
     encodeGridCtaQmd(qmd, kProgramVirtBase, 33U, 1U, 1U, 1U, 1U, 1U);
-    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe4e4e4e4U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
@@ -5983,7 +6184,7 @@ TEST_F(GamGridSync2SmTest, CooperativeLaunchBeyondSharedMemoryCapacityFaultsChan
     const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
     const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
 
-    std::uint8_t constantBytes[0x220];
+    std::uint8_t constantBytes[0x260];
     std::memset(constantBytes, 0, sizeof(constantBytes));
     const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
     const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
@@ -6008,7 +6209,7 @@ TEST_F(GamGridSync2SmTest, CooperativeLaunchBeyondSharedMemoryCapacityFaultsChan
     // Multiprocessors (SMs).
     encodeGridCtaQmd(qmd, kProgramVirtBase, 3U, 1U, 1U, 1U, 1U, 1U);
     encodeSharedAndBarrierFields(qmd, 120U * 1024U, 0U);
-    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
     encodeReleaseSlot(
         qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xe5e5e5e5U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
@@ -6124,8 +6325,8 @@ TEST_F(GamComputeEngineTest, LdcReadsEnvironmentRegisterConstantBank0Image)
         0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xf0, 0x0f, 0x00,
         // 0010: LDC R5, c[0x0][0x40]
         0x82, 0x7b, 0x05, 0xff, 0x00, 0x10, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
-        // 0020: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xce, 0x0f, 0x00,
+        // 0020: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xce, 0x0f, 0x00,
         // 0030: LDC.64 R2, c[0x0][0x210]
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x30, 0x0e, 0x00,
         // 0040: LDC R7, c[0x0][0x44]
@@ -6309,10 +6510,8 @@ TEST_F(GamComputeEngineTest, LdcReadsEnvironmentRegisterConstantBank0Image)
     EXPECT_EQ(observedBefore, beforeImage);
     EXPECT_EQ(observedAfter, afterImage);
 
-    EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase + gam::compute::kEnvironmentRegisterBytes,
-              gam::compute::kGridWorkspacePointerConstantOffsetHigh);
-    EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase + (2U * gam::compute::kEnvironmentRegisterBytes),
-              gam::compute::kGridWorkspacePointerConstantOffsetLow);
+    EXPECT_EQ(gam::compute::kGridWorkspacePointerConstantOffsetHigh, 0x254U);
+    EXPECT_EQ(gam::compute::kGridWorkspacePointerConstantOffsetLow, 0x258U);
     EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase + (11U * gam::compute::kEnvironmentRegisterBytes),
               0x6cU);
     EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase +
@@ -6320,7 +6519,7 @@ TEST_F(GamComputeEngineTest, LdcReadsEnvironmentRegisterConstantBank0Image)
               0xbcU);
 }
 
-TEST_F(GamComputeEngineTest, UldcReadsEnvironmentRegisterConstantBank0Image)
+TEST_F(GamComputeEngineTest, LdcuReadsEnvironmentRegisterConstantBank0Image)
 {
     setupChannel(1);
 
@@ -6358,198 +6557,198 @@ TEST_F(GamComputeEngineTest, UldcReadsEnvironmentRegisterConstantBank0Image)
     const std::uint8_t program[] = {
         // 0000: LDC R1, c[0x0][0x28]
         0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xf0, 0x0f, 0x00,
-        // 0010: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xce, 0x0f, 0x00,
+        // 0010: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xce, 0x0f, 0x00,
         // 0020: LDC.64 R2, c[0x0][0x210]
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x30, 0x0e, 0x00,
-        // 0030: ULDC UR5, c[0x0][0x40]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0030: LDCU UR5, c[0x0][0x40]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0040: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: STG.E desc[UR4][R2.64], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x00, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x11, 0x00,
-        // 0060: ULDC UR5, c[0x0][0x44]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0060: LDCU UR5, c[0x0][0x44]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0070: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0080: STG.E desc[UR4][R2.64+0x4], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x04, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x23, 0x00,
-        // 0090: ULDC UR5, c[0x0][0x48]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0090: LDCU UR5, c[0x0][0x48]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x09, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 00a0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 00b0: STG.E desc[UR4][R2.64+0x8], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x08, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x45, 0x00,
-        // 00c0: ULDC UR5, c[0x0][0x4c]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x13, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 00c0: LDCU UR5, c[0x0][0x4c]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x09, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 00d0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 00e0: STG.E desc[UR4][R2.64+0xc], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x0c, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x87, 0x00,
-        // 00f0: ULDC UR5, c[0x0][0x50]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 00f0: LDCU UR5, c[0x0][0x50]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0100: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0110: STG.E desc[UR4][R2.64+0x10], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x10, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x09, 0x01,
-        // 0120: ULDC UR5, c[0x0][0x54]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x15, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0120: LDCU UR5, c[0x0][0x54]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0130: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0140: STG.E desc[UR4][R2.64+0x14], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x14, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe8, 0x0b, 0x02,
-        // 0150: ULDC UR5, c[0x0][0x58]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0150: LDCU UR5, c[0x0][0x58]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0160: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0170: STG.E desc[UR4][R2.64+0x18], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x18, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe6, 0x11, 0x00,
-        // 0180: ULDC UR5, c[0x0][0x5c]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0180: LDCU UR5, c[0x0][0x5c]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x0b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0190: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 01a0: STG.E desc[UR4][R2.64+0x1c], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x1c, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x23, 0x00,
-        // 01b0: ULDC UR5, c[0x0][0x60]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 01b0: LDCU UR5, c[0x0][0x60]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 01c0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 01d0: STG.E desc[UR4][R2.64+0x20], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x20, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x45, 0x00,
-        // 01e0: ULDC UR5, c[0x0][0x64]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x19, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 01e0: LDCU UR5, c[0x0][0x64]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x0c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 01f0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0200: STG.E desc[UR4][R2.64+0x24], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x24, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x8f, 0x00,
-        // 0210: ULDC UR5, c[0x0][0x68]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0210: LDCU UR5, c[0x0][0x68]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0220: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0230: STG.E desc[UR4][R2.64+0x28], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x28, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x0f, 0x01,
-        // 0240: ULDC UR5, c[0x0][0x6c]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0240: LDCU UR5, c[0x0][0x6c]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x0d, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0250: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0260: STG.E desc[UR4][R2.64+0x2c], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x2c, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x0f, 0x02,
-        // 0270: ULDC UR5, c[0x0][0x70]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0270: LDCU UR5, c[0x0][0x70]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x0e, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0280: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0290: STG.E desc[UR4][R2.64+0x30], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x30, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x1f, 0x00,
-        // 02a0: ULDC UR5, c[0x0][0x74]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x1d, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 02a0: LDCU UR5, c[0x0][0x74]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x0e, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 02b0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 02c0: STG.E desc[UR4][R2.64+0x34], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x34, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x8f, 0x00,
-        // 02d0: ULDC UR5, c[0x0][0x78]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 02d0: LDCU UR5, c[0x0][0x78]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 02e0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 02f0: STG.E desc[UR4][R2.64+0x38], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x38, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x0f, 0x01,
-        // 0300: ULDC UR5, c[0x0][0x7c]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0300: LDCU UR5, c[0x0][0x7c]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x0f, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0310: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0320: STG.E desc[UR4][R2.64+0x3c], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x3c, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x0f, 0x02,
-        // 0330: ULDC UR5, c[0x0][0x80]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0330: LDCU UR5, c[0x0][0x80]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x10, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0340: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0350: STG.E desc[UR4][R2.64+0x40], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x40, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x1f, 0x00,
-        // 0360: ULDC UR5, c[0x0][0x84]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x21, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0360: LDCU UR5, c[0x0][0x84]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x10, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0370: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0380: STG.E desc[UR4][R2.64+0x44], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x44, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x8f, 0x00,
-        // 0390: ULDC UR5, c[0x0][0x88]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0390: LDCU UR5, c[0x0][0x88]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x11, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 03a0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 03b0: STG.E desc[UR4][R2.64+0x48], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x48, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x2f, 0x00,
-        // 03c0: ULDC UR5, c[0x0][0x8c]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 03c0: LDCU UR5, c[0x0][0x8c]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x11, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 03d0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 03e0: STG.E desc[UR4][R2.64+0x4c], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x4c, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x4f, 0x00,
-        // 03f0: ULDC UR5, c[0x0][0x90]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x24, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 03f0: LDCU UR5, c[0x0][0x90]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x12, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0400: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0410: STG.E desc[UR4][R2.64+0x50], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x50, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x1f, 0x00,
-        // 0420: ULDC UR5, c[0x0][0x94]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0420: LDCU UR5, c[0x0][0x94]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x12, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0430: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0440: STG.E desc[UR4][R2.64+0x54], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x54, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x8f, 0x00,
-        // 0450: ULDC UR5, c[0x0][0x98]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0450: LDCU UR5, c[0x0][0x98]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x13, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0460: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0470: STG.E desc[UR4][R2.64+0x58], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x58, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x2f, 0x00,
-        // 0480: ULDC UR5, c[0x0][0x9c]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x27, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0480: LDCU UR5, c[0x0][0x9c]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x13, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0490: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 04a0: STG.E desc[UR4][R2.64+0x5c], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x5c, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x4f, 0x00,
-        // 04b0: ULDC UR5, c[0x0][0xa0]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 04b0: LDCU UR5, c[0x0][0xa0]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 04c0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 04d0: STG.E desc[UR4][R2.64+0x60], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x60, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x1f, 0x00,
-        // 04e0: ULDC UR5, c[0x0][0xa4]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x29, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 04e0: LDCU UR5, c[0x0][0xa4]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 04f0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0500: STG.E desc[UR4][R2.64+0x64], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x64, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x8f, 0x00,
-        // 0510: ULDC UR5, c[0x0][0xa8]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0510: LDCU UR5, c[0x0][0xa8]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x15, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0520: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0530: STG.E desc[UR4][R2.64+0x68], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x68, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x2f, 0x00,
-        // 0540: ULDC UR5, c[0x0][0xac]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x2b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0540: LDCU UR5, c[0x0][0xac]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x15, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0550: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0560: STG.E desc[UR4][R2.64+0x6c], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x6c, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xee, 0x4f, 0x00,
-        // 0570: ULDC UR5, c[0x0][0xb0]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0570: LDCU UR5, c[0x0][0xb0]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x16, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0580: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0590: STG.E desc[UR4][R2.64+0x70], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x70, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe8, 0x1f, 0x00,
-        // 05a0: ULDC UR5, c[0x0][0xb4]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x2d, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 05a0: LDCU UR5, c[0x0][0xb4]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x16, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 05b0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 05c0: STG.E desc[UR4][R2.64+0x74], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x74, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe8, 0x8f, 0x00,
-        // 05d0: ULDC UR5, c[0x0][0xb8]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x2e, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 05d0: LDCU UR5, c[0x0][0xb8]
+        0xac, 0x77, 0x05, 0xff, 0x00, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 05e0: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 05f0: STG.E desc[UR4][R2.64+0x78], R5
         0x86, 0x79, 0x00, 0x02, 0x05, 0x78, 0x00, 0x00, 0x04, 0x19, 0x10, 0x0c, 0x00, 0xe8, 0x2f, 0x00,
-        // 0600: ULDC UR5, c[0x0][0xbc]
-        0xb9, 0x7a, 0x05, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0600: LDCU UR5, c[0x0][0xbc]
+        0xac, 0x77, 0x05, 0xff, 0x80, 0x17, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0610: MOV R5, UR5
         0x02, 0x7c, 0x05, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0620: STG.E desc[UR4][R2.64+0x7c], R5
@@ -6585,10 +6784,8 @@ TEST_F(GamComputeEngineTest, UldcReadsEnvironmentRegisterConstantBank0Image)
     EXPECT_EQ(observedBefore, beforeImage);
     EXPECT_EQ(observedAfter, afterImage);
 
-    EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase + gam::compute::kEnvironmentRegisterBytes,
-              gam::compute::kGridWorkspacePointerConstantOffsetHigh);
-    EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase + (2U * gam::compute::kEnvironmentRegisterBytes),
-              gam::compute::kGridWorkspacePointerConstantOffsetLow);
+    EXPECT_EQ(gam::compute::kGridWorkspacePointerConstantOffsetHigh, 0x254U);
+    EXPECT_EQ(gam::compute::kGridWorkspacePointerConstantOffsetLow, 0x258U);
     EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase + (11U * gam::compute::kEnvironmentRegisterBytes),
               0x6cU);
     EXPECT_EQ(gam::compute::kEnvironmentRegisterConstantOffsetBase +
@@ -6636,16 +6833,16 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0010: S2R R3, SR_TID.Z ; /* 0x0000000000037919 */
         0x19, 0x79, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
-        // 0020: ULDC UR4, c[0x0][0x4] ; /* 0x0000010000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xcc, 0x0f, 0x00,
+        // 0020: LDCU UR4, c[0x0][0x4] ; /* 0x00000080ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xcc, 0x0f, 0x00,
         // 0030: LDC R9, c[0x0][0x6c] ; /* 0x00001b00ff097b82 */
         0x82, 0x7b, 0x09, 0xff, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xa2, 0x0e, 0x00,
         // 0040: IMAD.MOV.U32 R5, RZ, RZ, 0x1 ; /* 0x00000001ff057424 */
         0x24, 0x74, 0x05, 0xff, 0x01, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x07, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: S2R R2, SR_TID.Y ; /* 0x0000000000027919 */
         0x19, 0x79, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
-        // 0060: ULDC.64 UR6, c[0x0][0x208] ; /* 0x0000820000067ab9 */
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0060: LDCU.64 UR6, c[0x0][0x208] ; /* 0x00004100ff0677ac */
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0070: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
         // 0080: S2R R0, SR_TID.X ; /* 0x0000000000007919 */
@@ -6658,8 +6855,8 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         0x19, 0x79, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x22, 0x0f, 0x00,
         // 00c0: IMAD R3, R3, UR4, R2 ; /* 0x0000000403037c24 */
         0x24, 0x7c, 0x03, 0x03, 0x04, 0x00, 0x00, 0x00, 0x02, 0x02, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
-        // 00d0: ULDC UR4, c[0x0][0x0] ; /* 0x0000000000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 00d0: LDCU UR4, c[0x0][0x0] ; /* 0x00000000ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 00e0: IMAD R4, R3, UR4, R0 ; /* 0x0000000403047c24 */
         0x24, 0x7c, 0x04, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x8e, 0x0f, 0x00, 0xca, 0x8f, 0x00,
         // 00f0: LOP3.LUT P0, R2, R4, 0x1f, RZ, 0xc0, !PT ; /* 0x0000001f04027812 */
@@ -6707,7 +6904,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         // 0240: @P2 MEMBAR.ALL.CTA ; /* 0x0000000000002992 */
         0x92, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 0250: @P2 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R9 ; /* 0x0000000902ff298a */
-        0x8a, 0x29, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
+        0x8a, 0x29, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
         // 0260: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0270: BAR.SYNC.DEFER_BLOCKING 0x0 ; /* 0x0000000000007b1d */
@@ -6749,7 +6946,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         // 0390: @P1 MEMBAR.ALL.CTA ; /* 0x0000000000001992 */
         0x92, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 03a0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R7 ; /* 0x0000000702ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x07, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x07, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
         // 03b0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 03c0: NOP ; /* 0x0000000000007918 */
@@ -6769,7 +6966,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         // 0430: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x03, 0x00,
         // 0440: ATOM.E.OR.STRONG.SM PT, R7, desc[UR6][R2.64], R5 ; /* 0x000000050207798a */
-        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x2e, 0x00,
+        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x2e, 0x00,
         // 0450: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0460: LOP3.LUT R7, R6, R7, R5, 0xe0, !PT ; /* 0x0000000706077212 */
@@ -6817,7 +7014,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         // 05b0: ISETP.EQ.U32.AND P1, PT, R8, UR4, PT ; /* 0x0000000408007c0c */
         0x0c, 0x7c, 0x00, 0x08, 0x04, 0x00, 0x00, 0x00, 0x70, 0x20, 0xf2, 0x0b, 0x00, 0xda, 0x2f, 0x00,
         // 05c0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R9 ; /* 0x0000000902ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
         // 05d0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 05e0: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -6843,7 +7040,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         // 0680: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x03, 0x00,
         // 0690: ATOM.E.OR.STRONG.SM PT, R7, desc[UR6][R2.64], R5 ; /* 0x000000050207798a */
-        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xe4, 0x2e, 0x00,
+        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xe4, 0x2e, 0x00,
         // 06a0: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x8f, 0x00,
         // 06b0: LOP3.LUT R7, R6, R7, R5, 0xe0, !PT ; /* 0x0000000706077212 */
@@ -6891,7 +7088,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile64_sync)
         // 0800: IMAD.U32 R5, RZ, RZ, UR5 ; /* 0x00000005ff057e24 */
         0x24, 0x7e, 0x05, 0xff, 0x05, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x0f, 0x00, 0xd8, 0x8f, 0x00,
         // 0810: @P0 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R5 ; /* 0x0000000502ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x05, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x07, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x07, 0x00,
         // 0820: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0830: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -7034,16 +7231,16 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0010: S2R R3, SR_TID.Z ; /* 0x0000000000037919 */
         0x19, 0x79, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
-        // 0020: ULDC UR4, c[0x0][0x4] ; /* 0x0000010000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xcc, 0x0f, 0x00,
+        // 0020: LDCU UR4, c[0x0][0x4] ; /* 0x00000080ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xcc, 0x0f, 0x00,
         // 0030: LDC R9, c[0x0][0x6c] ; /* 0x00001b00ff097b82 */
         0x82, 0x7b, 0x09, 0xff, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xa2, 0x0e, 0x00,
         // 0040: IMAD.MOV.U32 R5, RZ, RZ, 0x1 ; /* 0x00000001ff057424 */
         0x24, 0x74, 0x05, 0xff, 0x01, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x07, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: S2R R2, SR_TID.Y ; /* 0x0000000000027919 */
         0x19, 0x79, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
-        // 0060: ULDC.64 UR6, c[0x0][0x208] ; /* 0x0000820000067ab9 */
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0060: LDCU.64 UR6, c[0x0][0x208] ; /* 0x00004100ff0677ac */
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0070: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
         // 0080: S2R R0, SR_TID.X ; /* 0x0000000000007919 */
@@ -7056,8 +7253,8 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         0x19, 0x79, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x22, 0x0f, 0x00,
         // 00c0: IMAD R3, R3, UR4, R2 ; /* 0x0000000403037c24 */
         0x24, 0x7c, 0x03, 0x03, 0x04, 0x00, 0x00, 0x00, 0x02, 0x02, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
-        // 00d0: ULDC UR4, c[0x0][0x0] ; /* 0x0000000000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 00d0: LDCU UR4, c[0x0][0x0] ; /* 0x00000000ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 00e0: IMAD R4, R3, UR4, R0 ; /* 0x0000000403047c24 */
         0x24, 0x7c, 0x04, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x8e, 0x0f, 0x00, 0xca, 0x8f, 0x00,
         // 00f0: LOP3.LUT P0, R2, R4, 0x1f, RZ, 0xc0, !PT ; /* 0x0000001f04027812 */
@@ -7105,7 +7302,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         // 0240: @P2 MEMBAR.ALL.CTA ; /* 0x0000000000002992 */
         0x92, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 0250: @P2 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R9 ; /* 0x0000000902ff298a */
-        0x8a, 0x29, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
+        0x8a, 0x29, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
         // 0260: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0270: BAR.SYNC.DEFER_BLOCKING 0x0 ; /* 0x0000000000007b1d */
@@ -7147,7 +7344,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         // 0390: @P1 MEMBAR.ALL.CTA ; /* 0x0000000000001992 */
         0x92, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 03a0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R7 ; /* 0x0000000702ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x07, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x07, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
         // 03b0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 03c0: NOP ; /* 0x0000000000007918 */
@@ -7167,7 +7364,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         // 0430: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x03, 0x00,
         // 0440: ATOM.E.OR.STRONG.SM PT, R7, desc[UR6][R2.64], R5 ; /* 0x000000050207798a */
-        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x2e, 0x00,
+        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x2e, 0x00,
         // 0450: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0460: LOP3.LUT R7, R6, R7, R5, 0xe0, !PT ; /* 0x0000000706077212 */
@@ -7215,7 +7412,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         // 05b0: ISETP.EQ.U32.AND P1, PT, R8, UR4, PT ; /* 0x0000000408007c0c */
         0x0c, 0x7c, 0x00, 0x08, 0x04, 0x00, 0x00, 0x00, 0x70, 0x20, 0xf2, 0x0b, 0x00, 0xda, 0x2f, 0x00,
         // 05c0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R9 ; /* 0x0000000902ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x09, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
         // 05d0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 05e0: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -7241,7 +7438,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         // 0680: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x03, 0x00,
         // 0690: ATOM.E.OR.STRONG.SM PT, R7, desc[UR6][R2.64], R5 ; /* 0x000000050207798a */
-        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xe4, 0x2e, 0x00,
+        0x8a, 0x79, 0x07, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xe4, 0x2e, 0x00,
         // 06a0: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x8f, 0x00,
         // 06b0: LOP3.LUT R7, R6, R7, R5, 0xe0, !PT ; /* 0x0000000706077212 */
@@ -7289,7 +7486,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_block_with_scratch)
         // 0800: IMAD.U32 R5, RZ, RZ, UR5 ; /* 0x00000005ff057e24 */
         0x24, 0x7e, 0x05, 0xff, 0x05, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x0f, 0x00, 0xd8, 0x8f, 0x00,
         // 0810: @P0 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64], R5 ; /* 0x0000000502ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x05, 0x00, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x07, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x05, 0x00, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x07, 0x00,
         // 0820: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0830: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -7431,12 +7628,12 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0010: S2R R3, SR_TID.Z ; /* 0x0000000000037919 */
         0x19, 0x79, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
-        // 0020: ULDC UR4, c[0x0][0x4] ; /* 0x0000010000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xcc, 0x0f, 0x00,
+        // 0020: LDCU UR4, c[0x0][0x4] ; /* 0x00000080ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xcc, 0x0f, 0x00,
         // 0030: LDC R11, c[0x0][0x6c] ; /* 0x00001b00ff0b7b82 */
         0x82, 0x7b, 0x0b, 0xff, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xa2, 0x0e, 0x00,
-        // 0040: ULDC.64 UR6, c[0x0][0x208] ; /* 0x0000820000067ab9 */
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: LDCU.64 UR6, c[0x0][0x208] ; /* 0x00004100ff0677ac */
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: S2R R2, SR_TID.Y ; /* 0x0000000000027919 */
         0x19, 0x79, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
         // 0060: NOP ; /* 0x0000000000007918 */
@@ -7451,8 +7648,8 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         0x19, 0x79, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x22, 0x0f, 0x00,
         // 00b0: IMAD R3, R3, UR4, R2 ; /* 0x0000000403037c24 */
         0x24, 0x7c, 0x03, 0x03, 0x04, 0x00, 0x00, 0x00, 0x02, 0x02, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
-        // 00c0: ULDC UR4, c[0x0][0x0] ; /* 0x0000000000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 00c0: LDCU UR4, c[0x0][0x0] ; /* 0x00000000ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 00d0: IMAD R8, R3, UR4, R0 ; /* 0x0000000403087c24 */
         0x24, 0x7c, 0x08, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x8e, 0x0f, 0x00, 0xca, 0x8f, 0x00,
         // 00e0: LOP3.LUT P0, R2, R8, 0x1f, RZ, 0xc0, !PT ; /* 0x0000001f08027812 */
@@ -7502,7 +7699,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         // 0240: @P2 MEMBAR.ALL.CTA ; /* 0x0000000000002992 */
         0x92, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 0250: @P2 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x4], R11 ; /* 0x0000040b02ff298a */
-        0x8a, 0x29, 0xff, 0x02, 0x0b, 0x04, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
+        0x8a, 0x29, 0xff, 0x02, 0x0b, 0x04, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
         // 0260: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0270: BAR.SYNC.DEFER_BLOCKING 0x0 ; /* 0x0000000000007b1d */
@@ -7544,7 +7741,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         // 0390: @P1 MEMBAR.ALL.CTA ; /* 0x0000000000001992 */
         0x92, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 03a0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x4], R11 ; /* 0x0000040b02ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x0b, 0x04, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x0b, 0x04, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
         // 03b0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 03c0: NOP ; /* 0x0000000000007918 */
@@ -7564,7 +7761,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         // 0430: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x05, 0x00,
         // 0440: ATOM.E.OR.STRONG.SM PT, R4, desc[UR6][R2.64+0x4], R9 ; /* 0x000004090204798a */
-        0x8a, 0x79, 0x04, 0x02, 0x09, 0x04, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x4e, 0x00,
+        0x8a, 0x79, 0x04, 0x02, 0x09, 0x04, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x4e, 0x00,
         // 0450: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0460: LOP3.LUT R11, R6, R4, R9, 0xe0, !PT ; /* 0x00000004060b7212 */
@@ -7612,7 +7809,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         // 05b0: ISETP.EQ.U32.AND P1, PT, R10, UR4, PT ; /* 0x000000040a007c0c */
         0x0c, 0x7c, 0x00, 0x0a, 0x04, 0x00, 0x00, 0x00, 0x70, 0x20, 0xf2, 0x0b, 0x00, 0xda, 0x1f, 0x00,
         // 05c0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x4], R11 ; /* 0x0000040b02ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x0b, 0x04, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x0b, 0x04, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
         // 05d0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 05e0: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -7648,7 +7845,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         // 06d0: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x03, 0x00,
         // 06e0: ATOM.E.OR.STRONG.SM PT, R10, desc[UR6][R2.64+0x4], R9 ; /* 0x00000409020a798a */
-        0x8a, 0x79, 0x0a, 0x02, 0x09, 0x04, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x22, 0x00,
+        0x8a, 0x79, 0x0a, 0x02, 0x09, 0x04, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x22, 0x00,
         // 06f0: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0700: WARPSYNC.ALL ; /* 0x0000000000007948 */
@@ -7756,7 +7953,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile128_reduce)
         // 0a30: @P0 MEMBAR.ALL.CTA ; /* 0x0000000000000992 */
         0x92, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x07, 0x00,
         // 0a40: @P0 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x4], R7 ; /* 0x0000040702ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x07, 0x04, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x87, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x07, 0x04, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x87, 0x00,
         // 0a50: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0a60: LD.E R5, desc[UR6][R4.64+0x20] ; /* 0x0000200604057980 */
@@ -7908,10 +8105,10 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0010: S2R R3, SR_TID.Z ; /* 0x0000000000037919 */
         0x19, 0x79, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
-        // 0020: ULDC UR4, c[0x0][0x4] ; /* 0x0000010000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
-        // 0030: ULDC.64 UR6, c[0x0][0x208] ; /* 0x0000820000067ab9 */
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0020: LDCU UR4, c[0x0][0x4] ; /* 0x00000080ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
+        // 0030: LDCU.64 UR6, c[0x0][0x208] ; /* 0x00004100ff0677ac */
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0040: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: S2R R2, SR_TID.Y ; /* 0x0000000000027919 */
@@ -7926,8 +8123,8 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         0x19, 0x79, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0xe2, 0x0e, 0x00,
         // 00a0: IMAD R3, R3, UR4, R2 ; /* 0x0000000403037c24 */
         0x24, 0x7c, 0x03, 0x03, 0x04, 0x00, 0x00, 0x00, 0x02, 0x02, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
-        // 00b0: ULDC UR4, c[0x0][0x0] ; /* 0x0000000000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 00b0: LDCU UR4, c[0x0][0x0] ; /* 0x00000000ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 00c0: LDC R2, c[0x0][0x6c] ; /* 0x00001b00ff027b82 */
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x64, 0x0e, 0x00,
         // 00d0: IMAD R6, R3, UR4, R0 ; /* 0x0000000403067c24 */
@@ -7979,7 +8176,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         // 0240: @P2 MEMBAR.ALL.CTA ; /* 0x0000000000002992 */
         0x92, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 0250: @P2 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x8], R7 ; /* 0x0000080702ff298a */
-        0x8a, 0x29, 0xff, 0x02, 0x07, 0x08, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
+        0x8a, 0x29, 0xff, 0x02, 0x07, 0x08, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
         // 0260: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0270: BAR.SYNC.DEFER_BLOCKING 0x0 ; /* 0x0000000000007b1d */
@@ -8021,7 +8218,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         // 0390: @P1 MEMBAR.ALL.CTA ; /* 0x0000000000001992 */
         0x92, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 03a0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x8], R7 ; /* 0x0000080702ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x07, 0x08, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x07, 0x08, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
         // 03b0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 03c0: NOP ; /* 0x0000000000007918 */
@@ -8041,7 +8238,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         // 0430: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 0440: ATOM.E.OR.STRONG.SM PT, R7, desc[UR6][R2.64+0x8], R5 ; /* 0x000008050207798a */
-        0x8a, 0x79, 0x07, 0x02, 0x05, 0x08, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x3e, 0x00,
+        0x8a, 0x79, 0x07, 0x02, 0x05, 0x08, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x3e, 0x00,
         // 0450: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0460: LOP3.LUT R7, R4, R7, R5, 0xe0, !PT ; /* 0x0000000704077212 */
@@ -8089,7 +8286,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         // 05b0: ISETP.EQ.U32.AND P1, PT, R10, UR4, PT ; /* 0x000000040a007c0c */
         0x0c, 0x7c, 0x00, 0x0a, 0x04, 0x00, 0x00, 0x00, 0x70, 0x20, 0xf2, 0x0b, 0x00, 0xda, 0x1f, 0x00,
         // 05c0: @P1 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x8], R11 ; /* 0x0000080b02ff198a */
-        0x8a, 0x19, 0xff, 0x02, 0x0b, 0x08, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
+        0x8a, 0x19, 0xff, 0x02, 0x0b, 0x08, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
         // 05d0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 05e0: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -8159,7 +8356,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         // 07e0: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 07f0: ATOM.E.OR.STRONG.SM PT, R6, desc[UR6][R2.64+0x8], R5 ; /* 0x000008050206798a */
-        0x8a, 0x79, 0x06, 0x02, 0x05, 0x08, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x1e, 0x00,
+        0x8a, 0x79, 0x06, 0x02, 0x05, 0x08, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x1e, 0x00,
         // 0800: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0810: LOP3.LUT R9, R4, R6, R5, 0xe0, !PT ; /* 0x0000000604097212 */
@@ -8207,7 +8404,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         // 0960: IMAD.U32 R5, RZ, RZ, UR5 ; /* 0x00000005ff057e24 */
         0x24, 0x7e, 0x05, 0xff, 0x05, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x0f, 0x00, 0xd8, 0x2f, 0x00,
         // 0970: @P0 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0x8], R5 ; /* 0x0000080502ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x05, 0x08, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x03, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x05, 0x08, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x03, 0x00,
         // 0980: BSYNC B1 ; /* 0x0000000000017941 */
         0x41, 0x79, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0990: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -8257,7 +8454,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile256_shfl)
         // 0af0: @P0 MEMBAR.ALL.CTA ; /* 0x0000000000000992 */
         0x92, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x03, 0x00,
         // 0b00: @P0 ATOM.E.OR.STRONG.SM PT, RZ, desc[UR6][R2.64+0x8], R9 ; /* 0x0000080902ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x09, 0x08, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xe4, 0x23, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x09, 0x08, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xe4, 0x23, 0x00,
         // 0b10: BSYNC B1 ; /* 0x0000000000017941 */
         0x41, 0x79, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0b20: LD.E R7, desc[UR6][R6.64+0x20] ; /* 0x0000200606077980 */
@@ -8432,12 +8629,12 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         0x82, 0x7b, 0x01, 0xff, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0010: S2R R3, SR_TID.Z ; /* 0x0000000000037919 */
         0x19, 0x79, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
-        // 0020: ULDC UR4, c[0x0][0x4] ; /* 0x0000010000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xcc, 0x0f, 0x00,
+        // 0020: LDCU UR4, c[0x0][0x4] ; /* 0x00000080ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xcc, 0x0f, 0x00,
         // 0030: LDC R11, c[0x0][0x6c] ; /* 0x00001b00ff0b7b82 */
         0x82, 0x7b, 0x0b, 0xff, 0x00, 0x1b, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xa2, 0x0e, 0x00,
-        // 0040: ULDC.64 UR6, c[0x0][0x208] ; /* 0x0000820000067ab9 */
-        0xb9, 0x7a, 0x06, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0040: LDCU.64 UR6, c[0x0][0x208] ; /* 0x00004100ff0677ac */
+        0xac, 0x77, 0x06, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0050: S2R R2, SR_TID.Y ; /* 0x0000000000027919 */
         0x19, 0x79, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x62, 0x0e, 0x00,
         // 0060: NOP ; /* 0x0000000000007918 */
@@ -8452,8 +8649,8 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         0x19, 0x79, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x22, 0x0f, 0x00,
         // 00b0: IMAD R3, R3, UR4, R2 ; /* 0x0000000403037c24 */
         0x24, 0x7c, 0x03, 0x03, 0x04, 0x00, 0x00, 0x00, 0x02, 0x02, 0x8e, 0x0f, 0x00, 0xe2, 0x2f, 0x00,
-        // 00c0: ULDC UR4, c[0x0][0x0] ; /* 0x0000000000047ab9 */
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0xc6, 0x0f, 0x00,
+        // 00c0: LDCU UR4, c[0x0][0x0] ; /* 0x00000000ff0477ac */
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x08, 0x00, 0xc6, 0x0f, 0x00,
         // 00d0: IMAD R8, R3, UR4, R0 ; /* 0x0000000403087c24 */
         0x24, 0x7c, 0x08, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x8e, 0x0f, 0x00, 0xca, 0x8f, 0x00,
         // 00e0: LOP3.LUT P1, R2, R8, 0x1f, RZ, 0xc0, !PT ; /* 0x0000001f08027812 */
@@ -8503,7 +8700,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         // 0240: @P2 MEMBAR.ALL.CTA ; /* 0x0000000000002992 */
         0x92, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 0250: @P2 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0xc], R11 ; /* 0x00000c0b02ff298a */
-        0x8a, 0x29, 0xff, 0x02, 0x0b, 0x0c, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
+        0x8a, 0x29, 0xff, 0x02, 0x0b, 0x0c, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x11, 0x00,
         // 0260: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 0270: BAR.SYNC.DEFER_BLOCKING 0x0 ; /* 0x0000000000007b1d */
@@ -8545,7 +8742,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         // 0390: @P0 MEMBAR.ALL.CTA ; /* 0x0000000000000992 */
         0x92, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 03a0: @P0 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0xc], R9 ; /* 0x00000c0902ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x09, 0x0c, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x09, 0x0c, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x13, 0x00,
         // 03b0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 03c0: NOP ; /* 0x0000000000007918 */
@@ -8565,7 +8762,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         // 0430: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x05, 0x00,
         // 0440: ATOM.E.OR.STRONG.SM PT, R4, desc[UR6][R2.64+0xc], R7 ; /* 0x00000c070204798a */
-        0x8a, 0x79, 0x04, 0x02, 0x07, 0x0c, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x4e, 0x00,
+        0x8a, 0x79, 0x04, 0x02, 0x07, 0x0c, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x4e, 0x00,
         // 0450: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0460: LOP3.LUT R9, R10, R4, R7, 0xe0, !PT ; /* 0x000000040a097212 */
@@ -8613,7 +8810,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         // 05b0: IMAD.U32 R9, RZ, RZ, UR5 ; /* 0x00000005ff097e24 */
         0x24, 0x7e, 0x09, 0xff, 0x05, 0x00, 0x00, 0x00, 0xff, 0x00, 0x8e, 0x0f, 0x00, 0xd8, 0x4f, 0x00,
         // 05c0: @P0 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0xc], R9 ; /* 0x00000c0902ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x09, 0x0c, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x09, 0x0c, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x05, 0x00,
         // 05d0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 05e0: UMOV UR4, 0xffffffff ; /* 0xffffffff00047882 */
@@ -8651,7 +8848,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         // 06e0: MEMBAR.ALL.CTA ; /* 0x0000000000007992 */
         0x92, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x03, 0x00,
         // 06f0: ATOM.E.OR.STRONG.SM PT, R11, desc[UR6][R2.64+0xc], R7 ; /* 0x00000c07020b798a */
-        0x8a, 0x79, 0x0b, 0x02, 0x07, 0x0c, 0x00, 0x00, 0xc6, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x22, 0x00,
+        0x8a, 0x79, 0x0b, 0x02, 0x07, 0x0c, 0x00, 0x00, 0x06, 0xa1, 0x1e, 0x0b, 0x00, 0xa4, 0x22, 0x00,
         // 0700: NOP ; /* 0x0000000000007918 */
         0x18, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x00,
         // 0710: WARPSYNC.ALL ; /* 0x0000000000007948 */
@@ -8743,7 +8940,7 @@ TEST_F(GamComputeEngineTest, MultiWarpScratch_tile512_any)
         // 09c0: @P0 MEMBAR.ALL.CTA ; /* 0x0000000000000992 */
         0x92, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0xec, 0x01, 0x00,
         // 09d0: @P0 ATOM.E.AND.STRONG.SM PT, RZ, desc[UR6][R2.64+0xc], R7 ; /* 0x00000c0702ff098a */
-        0x8a, 0x09, 0xff, 0x02, 0x07, 0x0c, 0x00, 0x00, 0xc6, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x15, 0x00,
+        0x8a, 0x09, 0xff, 0x02, 0x07, 0x0c, 0x00, 0x00, 0x06, 0xa1, 0x9e, 0x0a, 0x00, 0xe4, 0x15, 0x00,
         // 09e0: BSYNC B0 ; /* 0x0000000000007941 */
         0x41, 0x79, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x03, 0x00, 0xea, 0x0f, 0x00,
         // 09f0: LD.E R5, desc[UR6][R4.64+0x20] ; /* 0x0000200604057980 */
@@ -9138,7 +9335,7 @@ TEST_F(GamComputeEngineTest, BraSecondPredicateAndWithInstructionPredicate)
     //   EXIT;
     // Expected: every lane stores 7 because P0 is false.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9205,7 +9402,7 @@ TEST_F(GamComputeEngineTest, BraSecondPredicateTakenWhenBothTrue)
     //   EXIT;
     // Expected: every lane stores 0.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9265,7 +9462,7 @@ TEST_F(GamComputeEngineTest, BraInvertedSecondPredicateAnd)
     //   EXIT;
     // Expected: every lane stores 9.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 10U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9326,7 +9523,7 @@ TEST_F(GamComputeEngineTest, BraInstructionPredicateFalseSecondPredicateTrueFall
     //   EXIT;
     // Expected: every lane stores 11.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 11U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9395,7 +9592,7 @@ TEST_F(GamComputeEngineTest, BraDivSecondPredicateFalseFallsThroughWhenDivergent
     //   EXIT;
     // Expected: lane 0 stores 2; lanes 1 through 3 store 1.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9476,7 +9673,7 @@ TEST_F(GamComputeEngineTest, BraDivSecondPredicateTrueTakesDivergentBranch)
     //   EXIT;
     // Expected: lane 0 stores 2; lanes 1 through 3 store 0.
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9555,7 +9752,7 @@ TEST_F(GamComputeEngineTest, BraDivWithoutUniformLaneMaskTakesDivergentBranch)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9642,7 +9839,7 @@ TEST_F(GamComputeEngineTest, BraDivWithoutUniformLaneMaskFallsThroughWhenNotDive
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9727,7 +9924,7 @@ TEST_F(GamComputeEngineTest, BraDivUniformLaneMaskUr63TakesDivergentBranch)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9815,7 +10012,7 @@ TEST_F(GamComputeEngineTest, BraDivUniformLaneMaskUr64TakesDivergentBranch)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9903,7 +10100,7 @@ TEST_F(GamComputeEngineTest, BraDivUniformLaneMaskUr79TakesDivergentBranch)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -9990,7 +10187,7 @@ TEST_F(GamComputeEngineTest, BraDivUniformLaneMaskUr79PartialTakesDivergentBranc
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -10071,7 +10268,7 @@ TEST_F(GamComputeEngineTest, BraDivInvertedUniformLaneMaskFallsThrough)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -10159,7 +10356,7 @@ TEST_F(GamComputeEngineTest, BraDivInvertedPartialUniformLaneMaskFallsThrough)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -10241,7 +10438,7 @@ TEST_F(GamComputeEngineTest, BraDivUniformZeroRegisterFallsThrough)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -10327,7 +10524,7 @@ TEST_F(GamComputeEngineTest, BraDivInvertedUniformZeroRegisterTakesDivergentBran
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -10415,7 +10612,7 @@ TEST_F(GamComputeEngineTest, BraDivUniformLaneMaskUr80IsIllegalInstruction)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -10494,7 +10691,7 @@ TEST_F(GamComputeEngineTest, BraDivUniformLaneMaskUr254IsIllegalInstruction)
     //   STG [out], R5;
     //   EXIT;
     std::uint8_t program[gam::sm::kInstructionWordBytes * 16U];
-    gam::sm::encodeUldc64Instruction(program, 4U, 0U, 0x208U);
+    gam::sm::encodeLdcu64Instruction(program, 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + gam::sm::kInstructionWordBytes, 2U, 0U, 0x210U, 8U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * 2U), 7U, gam::sm::kSpecialRegisterThreadIndexX);
@@ -10598,8 +10795,8 @@ TEST_F(GamComputeEngineTest, BSyncJumpsToBSsyReconvergenceTarget)
     // }
     // clang-format off
     const std::uint8_t program[] = {
-        // 0000: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0000: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0010: LDC.64 R2, c[0x0][0x210]
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0020: BSSY B0, 0x60
@@ -10663,8 +10860,8 @@ TEST_F(GamComputeEngineTest, NestedConvergenceBarriersJumpToOwnTargets)
     // }
     // clang-format off
     const std::uint8_t program[] = {
-        // 0000: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0000: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0010: LDC.64 R2, c[0x0][0x210]
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0020: BSSY B0, 0x80
@@ -10730,8 +10927,8 @@ TEST_F(GamComputeEngineTest, WarpSyncCollectiveRecordsLaneMaskAndEndsAtEndCollec
     // }
     // clang-format off
     const std::uint8_t program[] = {
-        // 0000: ULDC.64 UR4, c[0x0][0x208]
-        0xb9, 0x7a, 0x04, 0x00, 0x00, 0x82, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00,
+        // 0000: LDCU.64 UR4, c[0x0][0x208]
+        0xac, 0x77, 0x04, 0xff, 0x00, 0x41, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x08, 0x00, 0xe2, 0x0f, 0x00,
         // 0010: LDC.64 R2, c[0x0][0x210]
         0x82, 0x7b, 0x02, 0xff, 0x00, 0x84, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x22, 0x0e, 0x00,
         // 0020: MOV R7, 0xffffffff

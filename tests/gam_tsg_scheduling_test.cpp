@@ -217,7 +217,10 @@ protected:
         std::uint32_t gpfifoBaseHi = 0;
         gpfifoBaseLo = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(gpfifoVirt >> 3));
         gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(gpfifoVirt >> 32));
-        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, log2EntryCount);
+        std::uint32_t miscFetchState = 0;
+        miscFetchState = GAM_FIELD_SET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState, log2EntryCount);
+        ASSERT_EQ(writePhys(m_insts[channelIndex] + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState)),
+                  GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_insts[channelIndex] + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)),
                   GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_insts[channelIndex] + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)),

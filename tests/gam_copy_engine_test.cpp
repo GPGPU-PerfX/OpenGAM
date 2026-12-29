@@ -190,7 +190,10 @@ protected:
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_LO_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 3));
         gpfifoBaseHi =
             GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_ADDR, 0U, static_cast<std::uint32_t>(kGpfifoVirtBase >> 32));
-        gpfifoBaseHi = GAM_FIELD_SET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi, 3U);
+        std::uint32_t miscFetchState = 0;
+
+        miscFetchState = GAM_FIELD_SET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState, 3U);
+        ASSERT_EQ(writePhys(m_inst + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo)), GAM_SUCCESS);
         ASSERT_EQ(writePhys(m_inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi)), GAM_SUCCESS);
 
@@ -249,7 +252,7 @@ protected:
         {
             // SET_OBJECT class ID is 16 bits; immediate headers only carry 13 bits of data.
             words.push_back(makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, subchannel));
-            words.push_back(GAM_COPY_ENGINE_CLASS_ID);
+            words.push_back(GAM_COPY_ENGINE_CLASS_ID_A);
         }
         words.push_back(makeIncrHeader(GAM_CE_METHOD_OFFSET_IN_UPPER, 4, subchannel));
         words.push_back(static_cast<std::uint32_t>(src >> 32));
@@ -323,7 +326,7 @@ TEST_F(GamCopyEngineTest, SetObjectAcceptsCopyEngineClassOnSubchannelsZeroThroug
         setupChannel(subchannel + 1U);
         const std::vector<std::uint32_t> pbWords = {
             makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, subchannel),
-            GAM_COPY_ENGINE_CLASS_ID,
+            GAM_COPY_ENGINE_CLASS_ID_A,
         };
         writePushbuffer(pbWords);
         writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(pbWords.size()));
@@ -349,7 +352,7 @@ TEST_F(GamCopyEngineTest, SetObjectRejectsUnknownClassAndSoftwareSubchannel)
     setupChannel(2);
     const std::vector<std::uint32_t> softSub = {
         makeNonIncrHeader(GAM_HOST_METHOD_SET_OBJECT, 1, 5),
-        GAM_COPY_ENGINE_CLASS_ID,
+        GAM_COPY_ENGINE_CLASS_ID_A,
     };
     writePushbuffer(softSub);
     writeGpfifoEntry(0, kPushbufferVirtBase, static_cast<std::uint32_t>(softSub.size()));
