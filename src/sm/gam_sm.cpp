@@ -2633,6 +2633,58 @@ bool Sm::findFreeSharedAllocationBase(std::uint32_t  allocationBytes,
 }
 
 // =====================================================================================================================
+bool Sm::isWarpSlotOccupied(std::uint32_t warpSlotIndex) const
+{
+    for (std::size_t residentIndex = 0; residentIndex < m_residentCtas.size(); ++residentIndex)
+    {
+        const ResidentCta& resident = m_residentCtas[residentIndex];
+        for (std::size_t warpIndex = 0; warpIndex < resident.warps.size(); ++warpIndex)
+        {
+            if (resident.warps[warpIndex].warpSlotIndex == warpSlotIndex)
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
+bool Sm::findFreeConsecutiveWarpSlotBase(std::uint32_t warpCount, std::uint32_t* pBase) const
+{
+    GAM_ASSERT(pBase != nullptr);
+
+    if (warpCount == 0U)
+    {
+        *pBase = 0U;
+        return true;
+    }
+
+    // First fit: scan candidate bases in increasing order and accept the first run of warpCount free warp slots.
+    for (std::uint32_t candidate = 0U; (candidate + warpCount) <= kMaxResidentWarpsPerSm; ++candidate)
+    {
+        bool runFree = true;
+        for (std::uint32_t offset = 0U; offset < warpCount; ++offset)
+        {
+            if (isWarpSlotOccupied(candidate + offset))
+            {
+                runFree = false;
+                break;
+            }
+        }
+
+        if (runFree)
+        {
+            *pBase = candidate;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// =====================================================================================================================
 bool Sm::canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const
 {
     if (m_residentCtas.size() >= kMaxResidentCtasPerSm)
@@ -2794,14 +2846,47 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     std::vector<WarpExecutionState> warps((threadCount + kWarpThreadCount - 1U) / kWarpThreadCount);
     const std::uint32_t             warpCount = static_cast<std::uint32_t>(warps.size());
 
+    // Warp slots belong to the Streaming Multiprocessor (SM), not to one Cooperative Thread Array (CTA). The warps of
+    // the new Cooperative Thread Array (CTA) take the lowest run of consecutive free warp slots, so Cooperative Thread
+    // Arrays (CTAs) installed one after another on an empty Streaming Multiprocessor (SM) hold consecutive warp slots,
+    // and a warp slot released by a departed Cooperative Thread Array (CTA) is reused before a higher free warp slot.
+    // When free warp slots are fragmented so that no consecutive run fits, the warps take the lowest free warp slots
+    // in increasing order.
+    std::uint32_t warpSlotBase       = 0U;
+    const bool    consecutiveRunFree = findFreeConsecutiveWarpSlotBase(warpCount, &warpSlotBase);
+    std::uint32_t nextFreeWarpSlot   = 0U;
+
     for (std::uint32_t warpIndex = 0; warpIndex < warpCount; ++warpIndex)
     {
         WarpExecutionState& warp     = warps[warpIndex];
         const std::uint64_t warpBase = static_cast<std::uint64_t>(warpIndex) * kWarpThreadCount;
         warp.threadCount             = static_cast<std::uint32_t>(
             ((warpBase + kWarpThreadCount) <= threadCount) ? kWarpThreadCount : (threadCount - warpBase));
-        warp.waitingAtBarrier            = false;
-        warp.partitionIndex              = warpIndex % kSmPartitionCount;
+        warp.waitingAtBarrier = false;
+
+        if (consecutiveRunFree)
+        {
+            warp.warpSlotIndex = warpSlotBase + warpIndex;
+        }
+        else
+        {
+            while ((nextFreeWarpSlot < kMaxResidentWarpsPerSm) && isWarpSlotOccupied(nextFreeWarpSlot))
+            {
+                ++nextFreeWarpSlot;
+            }
+
+            if (nextFreeWarpSlot >= kMaxResidentWarpsPerSm)
+            {
+                result = GAM_ERROR_ILLEGAL_STATE;
+                GAM_LOG_ERROR("failed to install sm cta, no free warp slot, result=%d", result);
+                return result;
+            }
+
+            warp.warpSlotIndex = nextFreeWarpSlot;
+            ++nextFreeWarpSlot;
+        }
+
+        warp.partitionIndex              = warp.warpSlotIndex % kSmPartitionCount;
         warp.warpSyncLaneMask            = 0U;
         warp.collectiveRegionActive      = false;
         warp.collectiveEndProgramCounter = 0U;

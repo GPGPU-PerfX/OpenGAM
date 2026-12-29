@@ -5959,6 +5959,176 @@ TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchWithMoreCtasThanSmsSucceeds
     EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 4U);
 }
 
+TEST_F(GamMultiCtaResidency1SmTest, FourOneWarpCtasOnOneSmIssueFromFourPartitions)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x260];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    // Every warp executes eight NOP instructions and EXIT, nine issued warp instructions in total.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    for (std::uint32_t instructionIndex = 0; instructionIndex < 8U; ++instructionIndex)
+    {
+        gam::sm::encodeNopInstruction(program + (gam::sm::kInstructionWordBytes * instructionIndex));
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // A cooperative launch places every Cooperative Thread Array (CTA) before the first issue, so all of them are
+    // resident on the one Streaming Multiprocessor (SM) when the first instruction issues.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 4U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc1c1c1c1U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc1c1c1c1U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const gam::sm::CtaLaunchResult& launch = getSmFlat(0)->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedCtaCount, 4U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 36U);
+    // The four one-warp Cooperative Thread Arrays (CTAs) hold four consecutive warp slots of the Streaming
+    // Multiprocessor (SM), so their warps belong to partitions 0, 1, 2, and 3. Each partition issues one of the nine
+    // warp instructions of its warp per step, and the grid takes nine Streaming Multiprocessor (SM) steps. If every
+    // warp 0 belonged to partition 0, that partition would issue all 36 warp instructions one per step.
+    EXPECT_EQ(launch.cycleCount, 9U);
+}
+
+// =====================================================================================================================
+TEST_F(GamMultiCtaResidency1SmTest, FiveOneWarpCtasOnOneSmShareOnePartition)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x260];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    // Every warp executes eight NOP instructions and EXIT, nine issued warp instructions in total.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    for (std::uint32_t instructionIndex = 0; instructionIndex < 8U; ++instructionIndex)
+    {
+        gam::sm::encodeNopInstruction(program + (gam::sm::kInstructionWordBytes * instructionIndex));
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // A cooperative launch places every Cooperative Thread Array (CTA) before the first issue, so all of them are
+    // resident on the one Streaming Multiprocessor (SM) when the first instruction issues.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 5U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc2c2c2c2U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc2c2c2c2U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const gam::sm::CtaLaunchResult& launch = getSmFlat(0)->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedCtaCount, 5U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 45U);
+    // The five one-warp Cooperative Thread Arrays (CTAs) hold five consecutive warp slots, so their warps belong to
+    // partitions 0, 1, 2, 3, and 0. Partition 0 issues its two warps in turn, 18 warp instructions one per step, while
+    // the other partitions issue nine each. The grid therefore takes 18 Streaming Multiprocessor (SM) steps.
+    EXPECT_EQ(launch.cycleCount, 18U);
+}
+
+// =====================================================================================================================
+TEST_F(GamMultiCtaResidency1SmTest, TwoTwoWarpCtasOnOneSmUseConsecutivePartitions)
+{
+    ASSERT_EQ(smCount(), 1);
+    setupChannel(1);
+
+    constexpr std::uint64_t kWorkspaceVirtBase = 0x00000000b0000000ULL;
+    const std::uint64_t     constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t     workspacePage      = mapFreshPage(m_root, kWorkspaceVirtBase);
+
+    std::uint8_t constantBytes[0x260];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t workspaceVirt = kWorkspaceVirtBase;
+    const std::uint32_t workspaceHigh = static_cast<std::uint32_t>(workspaceVirt >> 32);
+    const std::uint32_t workspaceLow  = static_cast<std::uint32_t>(workspaceVirt);
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetHigh, &workspaceHigh, sizeof(workspaceHigh));
+    std::memcpy(
+        constantBytes + gam::compute::kGridWorkspacePointerConstantOffsetLow, &workspaceLow, sizeof(workspaceLow));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t workspaceWords[2] = {8U, 0U};
+    ASSERT_EQ(writePhys(workspacePage, workspaceWords, sizeof(workspaceWords)), GAM_SUCCESS);
+
+    // Every warp executes eight NOP instructions and EXIT, nine issued warp instructions in total.
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 9U];
+    for (std::uint32_t instructionIndex = 0; instructionIndex < 8U; ++instructionIndex)
+    {
+        gam::sm::encodeNopInstruction(program + (gam::sm::kInstructionWordBytes * instructionIndex));
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * 8U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    // A cooperative launch places every Cooperative Thread Array (CTA) before the first issue, so all of them are
+    // resident on the one Streaming Multiprocessor (SM) when the first instruction issues.
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 64U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x260U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc3c3c3c3U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc3c3c3c3U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const gam::sm::CtaLaunchResult& launch = getSmFlat(0)->lastLaunchResult();
+    EXPECT_TRUE(launch.completed);
+    EXPECT_EQ(launch.completedCtaCount, 2U);
+    EXPECT_EQ(launch.issuedWarpInstructionCount, 36U);
+    // The first Cooperative Thread Array (CTA) holds warp slots 0 and 1, and the second holds warp slots 2 and 3, so
+    // the four warps belong to partitions 0, 1, 2, and 3. Each partition issues nine warp instructions, one per step,
+    // and the grid takes nine Streaming Multiprocessor (SM) steps. If each Cooperative Thread Array (CTA) restarted
+    // the partition assignment at its own warp 0, partitions 0 and 1 would each hold two warps and take 18 steps.
+    EXPECT_EQ(launch.cycleCount, 9U);
+}
+
+// =====================================================================================================================
 TEST_F(GamMultiCtaResidency1SmTest, CooperativeLaunchBeyondCtaSlotCapacityFaultsChannel)
 {
     ASSERT_EQ(smCount(), 1);
