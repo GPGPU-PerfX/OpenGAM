@@ -2852,6 +2852,12 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     // and a warp slot released by a departed Cooperative Thread Array (CTA) is reused before a higher free warp slot.
     // When free warp slots are fragmented so that no consecutive run fits, the warps take the lowest free warp slots
     // in increasing order.
+    //
+    // When the Cooperative Thread Array (CTA) has exactly kSmPartitionCount warps and that consecutive run starts at a
+    // positive multiple of kSmPartitionCount, warp i takes slot base + ((i + 1) % kSmPartitionCount) instead of base +
+    // i. The second full-partition Cooperative Thread Array (CTA) therefore holds slots 5, 6, 7, and 4 when the first
+    // holds 0, 1, 2, and 3. A Cooperative Thread Array (CTA) whose warp count is not kSmPartitionCount, including one
+    // that spans more than one such run, keeps the consecutive assignment.
     std::uint32_t warpSlotBase       = 0U;
     const bool    consecutiveRunFree = findFreeConsecutiveWarpSlotBase(warpCount, &warpSlotBase);
     std::uint32_t nextFreeWarpSlot   = 0U;
@@ -2866,7 +2872,14 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
 
         if (consecutiveRunFree)
         {
-            warp.warpSlotIndex = warpSlotBase + warpIndex;
+            if ((warpCount == kSmPartitionCount) && ((warpSlotBase % kSmPartitionCount) == 0U) && (warpSlotBase != 0U))
+            {
+                warp.warpSlotIndex = warpSlotBase + ((warpIndex + 1U) % kSmPartitionCount);
+            }
+            else
+            {
+                warp.warpSlotIndex = warpSlotBase + warpIndex;
+            }
         }
         else
         {
