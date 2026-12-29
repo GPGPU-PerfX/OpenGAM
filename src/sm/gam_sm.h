@@ -209,6 +209,12 @@ private:
     // Write one uniform register. Writes to the uniform zero register are discarded.
     static void writeUniformRegister(std::uint32_t* pUniformRegisters, std::uint32_t index, std::uint32_t value);
 
+    // True when a uniform-register operand names an index from 80 through 254.
+    static bool uniformRegisterIndexIsIllegal(std::uint32_t index);
+
+    // True when a decoded instruction names an illegal uniform-register index.
+    static bool decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& decoded);
+
     // Read accessBytes from constant-buffer bank at offset into pDst.
     GAMresult readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
                                  gmmu::Gmmu*                         pGmmu,
@@ -544,10 +550,10 @@ private:
 
     // Maximum number of Cooperative Thread Arrays (CTAs) resident on one Streaming Multiprocessor (SM) at the same
     // time.
-    static constexpr std::uint32_t kMaxResidentCtasPerSm = 32U;
+    static constexpr std::uint32_t kMaxResidentCtasPerSm = 24U;
 
     // Maximum number of warps resident on one Streaming Multiprocessor (SM) at the same time.
-    static constexpr std::uint32_t kMaxResidentWarpsPerSm = 64U;
+    static constexpr std::uint32_t kMaxResidentWarpsPerSm = 48U;
 
     // Number of 32-bit registers in the register file of one Streaming Multiprocessor (SM).
     static constexpr std::uint32_t kSmRegisterFileSize = 65536U;

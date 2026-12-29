@@ -7,7 +7,7 @@
  * @file gam_runlist.h
  * @brief OpenGAM runlist entry format.
  *
- * A runlist is an array of 16-byte entries that starts at a 4 KiB aligned address in device memory or system memory.
+ * A runlist is an array of 16-byte entries that starts at a 256-byte aligned address in device memory or system memory.
  * Software writes it with the device-memory write interface and submits it with the runlist registers. Each entry is
  * either a timeslice group (TSG) header or a channel entry, selected by the type field of word 0. A TSG header is
  * followed by exactly `TSG_LENGTH` channel entries, which form that TSG; a channel entry outside a TSG is rejected.

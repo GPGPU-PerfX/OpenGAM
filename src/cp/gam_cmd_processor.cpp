@@ -132,7 +132,7 @@ GAMresult CmdProcessor::submitRunlist(memory::Aperture runlistAperture,
     GAMresult result = GAM_SUCCESS;
 
     GAM_ASSERT(m_pPhysicalMemory != nullptr);
-    GAM_ASSERT(gmmu::isPageAligned(runlistPhysAddr));
+    GAM_ASSERT((runlistPhysAddr & 0xFFU) == 0U);
 
     // An empty runlist reads no entry and unbinds every channel.
     const std::uint64_t runlistBytes = static_cast<std::uint64_t>(entryCount) * kRunlistEntrySize;
@@ -1358,6 +1358,7 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
     std::uint32_t          memoryOperationB = 0;
     std::uint32_t          memoryOperationC = 0;
     std::uint32_t          gpfifoPut        = 0;
+    std::uint32_t          miscFetchState   = 0;
 
     result = m_pPhysicalMemory->read(instAperture, inst + GAM_INST_GPFIFO_BASE_LO, &gpfifoBaseLo, sizeof(gpfifoBaseLo));
     if (result != GAM_SUCCESS)
@@ -1367,6 +1368,14 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
     }
 
     result = m_pPhysicalMemory->read(instAperture, inst + GAM_INST_GPFIFO_BASE_HI, &gpfifoBaseHi, sizeof(gpfifoBaseHi));
+    if (result != GAM_SUCCESS)
+    {
+        GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
+        return result;
+    }
+
+    result = m_pPhysicalMemory->read(
+        instAperture, inst + GAM_INST_MISC_FETCH_STATE, &miscFetchState, sizeof(miscFetchState));
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to load channel host state, result=%d", result);
@@ -1446,7 +1455,7 @@ GAMresult CmdProcessor::loadChannelHostState(const Channel& channel, ChannelHost
 
     pState->gpfifoBase = (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_GPFIFO_BASE_HI_ADDR, gpfifoBaseHi)) << 32) |
                          (static_cast<std::uint64_t>(GAM_FIELD_GET(GAM_INST_GPFIFO_BASE_LO_ADDR, gpfifoBaseLo)) << 3);
-    pState->log2EntryCount = GAM_FIELD_GET(GAM_INST_GPFIFO_BASE_HI_LOG2_ENTRY_COUNT, gpfifoBaseHi);
+    pState->log2EntryCount = GAM_FIELD_GET(GAM_INST_MISC_FETCH_STATE_LOG2_ENTRY_COUNT, miscFetchState);
     pState->gpfifoGet      = gpfifoGet;
     pState->gpfifoPut      = gpfifoPut;
     pState->semaphoreVirtAddr =
@@ -2009,11 +2018,11 @@ GAMresult CmdProcessor::executeMethod(std::uint32_t          channelId,
 
         Channel&            channel = m_channels[channelId];
         const std::uint32_t classId = data & 0xFFFFU;
-        if (classId == GAM_COPY_ENGINE_CLASS_ID)
+        if ((classId == GAM_COPY_ENGINE_CLASS_ID) || (classId == GAM_COPY_ENGINE_CLASS_ID_B))
         {
             channel.setSubchannelClass(subchannel, SubchannelClass::CopyEngine);
         }
-        else if (classId == GAM_COMPUTE_ENGINE_CLASS_ID)
+        else if ((classId == GAM_COMPUTE_ENGINE_CLASS_ID) || (classId == GAM_COMPUTE_ENGINE_CLASS_ID_B))
         {
             channel.setSubchannelClass(subchannel, SubchannelClass::Compute);
         }

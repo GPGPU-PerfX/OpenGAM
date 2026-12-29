@@ -239,7 +239,7 @@ private:
                                std::uint32_t*   pData,
                                bool*            pMmuTranslationFault);
 
-    // Read constant bank 0 offsets 0x44 and 0x48, the image of environment registers (EnvRegs) 1 and 2. When the
+    // Read constant bank 0 offsets 0x254 and 0x258. When the
     // pointer is nonzero, mark the descriptor as a cooperative launch and store the workspace address.
     GAMresult detectAndApplyCooperativeLaunch(CtaLaunchDescriptor* pDescriptor);
 

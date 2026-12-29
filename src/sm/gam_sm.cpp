@@ -71,10 +71,86 @@ void Sm::writeUniformRegister(std::uint32_t* pUniformRegisters, std::uint32_t in
 }
 
 // =====================================================================================================================
+// True when a uniform-register operand names an index from 80 through 254.
+bool Sm::uniformRegisterIndexIsIllegal(std::uint32_t index)
+{
+    return (index >= kUniformRegisterCount) && (index != kUniformZeroRegisterIndex);
+}
+
+// =====================================================================================================================
+// True when a decoded instruction names an illegal uniform-register index.
+bool Sm::decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& decoded)
+{
+    switch (decoded.opcode)
+    {
+    case DecodedOpcode::Ldcu:
+    case DecodedOpcode::S2ur:
+    case DecodedOpcode::Redux:
+        return Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister);
+    case DecodedOpcode::Umov:
+        if (Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister))
+        {
+            return true;
+        }
+        return (decoded.umovSourceKind == UmovSourceKind::UniformRegister) &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Ulea:
+    case DecodedOpcode::Uprmt:
+        return Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.sourceRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Upopc:
+    case DecodedOpcode::UfloU32:
+        return Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::VoteuAny:
+    case DecodedOpcode::FloU32:
+    case DecodedOpcode::Stg:
+    case DecodedOpcode::Ldg:
+    case DecodedOpcode::AtomEAddStrongGpu:
+    case DecodedOpcode::AtomE:
+    case DecodedOpcode::LdE:
+    case DecodedOpcode::LdEStrongGpu:
+    case DecodedOpcode::StE:
+        return Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Mov:
+        return decoded.movSourceIsUniform && Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Iadd3:
+        return (decoded.iadd3SecondSourceKind == Iadd3SecondSourceKind::UniformRegister) &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Imad:
+    case DecodedOpcode::ImadWide:
+        if ((decoded.imadSecondSourceKind == ImadSecondSourceKind::UniformRegister) &&
+            Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister))
+        {
+            return true;
+        }
+        return (decoded.imadAddendKind == ImadAddendKind::UniformRegister) &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Isetp:
+        return (decoded.isetpSecondSourceKind == IsetpSecondSourceKind::UniformRegister) &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Lop3:
+        return decoded.lop3SecondSourceIsUniform && Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Lea:
+        return (decoded.leaSecondSourceKind == LeaSecondSourceKind::UniformRegister) &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Sts:
+    case DecodedOpcode::Lds:
+        return decoded.memoryHasUniformBase && Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::BraDiv:
+        return decoded.branchLaneMaskFromUniformRegister &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.branchMaskUniformRegister);
+    default:
+        return false;
+    }
+}
+
+// =====================================================================================================================
 Sm::Sm(int index)
     : m_index(index)
     , m_lastLaunchResult()
-    , m_sharedMemoryCarveoutKb(228U)
+    , m_sharedMemoryCarveoutKb(100U)
     , m_residentCtas()
     , m_nextResidentSerial(1U)
     , m_warpSchedulers()
@@ -103,7 +179,7 @@ void Sm::reset()
     m_lastLaunchResult = {};
     cancelResidentCta();
     m_sharedMemoryStorage.clear();
-    m_sharedMemoryCarveoutKb = 228U;
+    m_sharedMemoryCarveoutKb = 100U;
 }
 
 // =====================================================================================================================
@@ -438,10 +514,24 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
 
     const DecodedInstruction decoded = decodeInstructionWord(instructionBytes);
+    if (decoded.illegalInstructionEncoding)
+    {
+        result = GAM_ERROR_ILLEGAL_INSTRUCTION;
+        GAM_LOG_ERROR("failed to execute sm instruction, illegal encoding, result=%d", result);
+        return result;
+    }
+
     if (decoded.opcode == DecodedOpcode::Unsupported)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to execute unsupported sm instruction, result=%d", result);
+        return result;
+    }
+
+    if (Sm::decodedInstructionHasIllegalUniformRegister(decoded))
+    {
+        result = GAM_ERROR_ILLEGAL_INSTRUCTION;
+        GAM_LOG_ERROR("failed to execute sm instruction, illegal uniform register, result=%d", result);
         return result;
     }
 
@@ -663,7 +753,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         pThreadState->programCounter += kInstructionWordBytes;
     }
-    else if (decoded.opcode == DecodedOpcode::Uldc)
+    else if (decoded.opcode == DecodedOpcode::Ldcu)
     {
         std::uint8_t data[8];
         std::memset(data, 0, sizeof(data));
@@ -678,7 +768,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
-            GAM_LOG_ERROR("failed to execute uldc, result=%d", result);
+            GAM_LOG_ERROR("failed to execute ldcu, result=%d", result);
             return result;
         }
 

@@ -134,7 +134,7 @@ public:
     // Not assignable.
     CmdProcessor& operator=(const CmdProcessor&) = delete;
 
-    // Read entryCount runlist entries from the 4 KiB aligned address runlistPhysAddr in runlistAperture, check them,
+    // Read entryCount runlist entries from the 256-byte aligned address runlistPhysAddr in runlistAperture, check them,
     // and replace the set of bound channels with the channels they list. On failure no channel, TSG, or fetch-unit
     // state changes. Records the listed channel and TSG order, reloads each listed TSG logical-step budget, and clears
     // every fetch unit to idle. A TSG that stays on the new runlist keeps its MMU-fault stop; a TSG that leaves is

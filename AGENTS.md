@@ -166,7 +166,7 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/compute/` — internal compute-engine type `gam::compute::ComputeEngine`
-  and QMD v4.0 decode/validate helpers.
+  and QMD v5.0 decode/validate helpers.
   - Built as the static library `libcompute.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -549,7 +549,7 @@ The workflow:
     `GAM_ERROR_INVALID_VALUE`, leaves the TLB unchanged, and leaves the last committed control
     word unchanged.
   - The RUNLIST bank holds, in address order, `GAM_REG_RUNLIST_SUBMIT_BASE_LO`
-    (`0x3000`, APERTURE 1:0, PTR 31:12 = runlist physical address >> 12),
+    (`0x3000`, APERTURE 1:0, PTR 31:8 = runlist physical address >> 8),
     `GAM_REG_RUNLIST_SUBMIT_BASE_HI` (`0x3004`, address bits 63:32),
     `GAM_REG_RUNLIST_SUBMIT` (`0x3008`, LENGTH 15:0, OFFSET 31:16), read-only
     `GAM_REG_RUNLIST_SUBMIT_INFO` (`0x300C`, PENDING 15:15), and write-only

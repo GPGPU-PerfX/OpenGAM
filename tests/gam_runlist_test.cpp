@@ -172,7 +172,7 @@ TEST_F(GamRunlistTest, BaseRegistersStageOnlyTheirFieldsAndDoNotSubmit)
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT), 0U);
 }
 
-TEST_F(GamRunlistTest, BaseLowWordEncodesA4KiBAlignedAddressShiftedBy12)
+TEST_F(GamRunlistTest, BaseLowWordEncodesA256ByteAlignedAddressShiftedBy8)
 {
     const std::uint64_t instBlock                         = allocatePage();
     std::uint32_t       words[kTestRunlistEntryWordCount] = {};
@@ -189,9 +189,9 @@ TEST_F(GamRunlistTest, BaseLowWordEncodesA4KiBAlignedAddressShiftedBy12)
     GamTestRunlist::makeChannelEntry(6, instBlock, 0, words);
     ASSERT_EQ(GamTestRunlist::writeEntry(m_gpu, runlist, 1, words), GAM_SUCCESS);
 
-    // Bits 11:2 are not part of PTR; they are dropped, so the base stays 4 KiB aligned.
-    const std::uint32_t baseLo = static_cast<std::uint32_t>(runlist) | 0x00000FFCU;
-    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, baseLo), static_cast<std::uint32_t>(runlist >> 12));
+    // Bits 7:2 are not part of PTR; they are dropped, so the base stays 256-byte aligned.
+    const std::uint32_t baseLo = static_cast<std::uint32_t>(runlist) | 0x000000FCU;
+    EXPECT_EQ(GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, baseLo), static_cast<std::uint32_t>(runlist >> 8));
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT_BASE_LO, baseLo), GAM_SUCCESS);
     EXPECT_EQ(readRegister(GAM_REG_RUNLIST_SUBMIT_BASE_LO), static_cast<std::uint32_t>(runlist));
     ASSERT_EQ(gamGpuWriteRegister(m_gpu, GAM_REG_RUNLIST_SUBMIT_BASE_HI, 0U), GAM_SUCCESS);

@@ -32,38 +32,40 @@ void ComputeEngine::decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded
 
     DecodedQmd decoded = {};
 
-    decoded.dependenceCounter     = GAM_FIELD_GET(GAM_QMD_DWORD_0_DEPENDENCE_COUNTER, pDwords[0]);
-    decoded.qmdType               = GAM_FIELD_GET(GAM_QMD_DWORD_0_QMD_TYPE, pDwords[0]);
-    decoded.requireSchedulingPcas = GAM_FIELD_GET(GAM_QMD_DWORD_0_REQUIRE_SCHEDULING_PCAS, pDwords[0]) != 0U;
-    decoded.selfCopyOnCompletion  = GAM_FIELD_GET(GAM_QMD_DWORD_11_SELF_COPY_ON_COMPLETION, pDwords[11]) != 0U;
+    decoded.dependenceCounter     = GAM_FIELD_GET(GAM_QMD_DWORD_4_DEPENDENCE_COUNTER, pDwords[4]);
+    decoded.qmdType               = GAM_FIELD_GET(GAM_QMD_DWORD_4_QMD_TYPE, pDwords[4]);
+    decoded.requireSchedulingPcas = GAM_FIELD_GET(GAM_QMD_DWORD_4_REQUIRE_SCHEDULING_PCAS, pDwords[4]) != 0U;
+    decoded.selfCopyOnCompletion  = GAM_FIELD_GET(GAM_QMD_DWORD_10_SELF_COPY_ON_COMPLETION, pDwords[10]) != 0U;
 
     for (std::uint32_t i = 0; i < GAM_QMD_CONSTANT_BUFFER_COUNT; ++i)
     {
-        decoded.constantBufferValid[i] = ((pDwords[13] >> (4U * i)) & 0x1U) != 0U;
+        decoded.constantBufferValid[i] = ((pDwords[GAM_QMD_CONSTANT_BUFFER_VALID_DWORD] >> (4U * i)) & 0x1U) != 0U;
     }
 
-    decoded.shaderLocalMemoryLowSize    = GAM_FIELD_GET(GAM_QMD_DWORD_16_SHADER_LOCAL_MEMORY_LOW_SIZE, pDwords[16]);
-    decoded.shaderLocalMemoryHighSize   = GAM_FIELD_GET(GAM_QMD_DWORD_17_SHADER_LOCAL_MEMORY_HIGH_SIZE, pDwords[17]);
-    decoded.qmdMinorVersion             = GAM_FIELD_GET(GAM_QMD_DWORD_18_MINOR_VERSION, pDwords[18]);
-    decoded.qmdMajorVersion             = GAM_FIELD_GET(GAM_QMD_DWORD_18_MAJOR_VERSION, pDwords[18]);
-    decoded.sharedMemorySize            = GAM_FIELD_GET(GAM_QMD_DWORD_18_SHARED_MEMORY_SIZE, pDwords[18]);
-    decoded.minSmConfigSharedMemSize    = GAM_FIELD_GET(GAM_QMD_DWORD_19_MIN_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19]);
-    decoded.maxSmConfigSharedMemSize    = GAM_FIELD_GET(GAM_QMD_DWORD_19_MAX_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19]);
-    decoded.targetSmConfigSharedMemSize = GAM_FIELD_GET(GAM_QMD_DWORD_19_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[19]);
-    decoded.sharedAllocationEnable      = GAM_FIELD_GET(GAM_QMD_DWORD_19_SHARED_ALLOCATION_ENABLE, pDwords[19]) != 0U;
-    decoded.gridWidth                   = GAM_FIELD_GET(GAM_QMD_DWORD_32_GRID_WIDTH, pDwords[32]);
-    decoded.gridHeight                  = GAM_FIELD_GET(GAM_QMD_DWORD_33_GRID_HEIGHT, pDwords[33]);
-    decoded.gridDepth                   = GAM_FIELD_GET(GAM_QMD_DWORD_34_GRID_DEPTH, pDwords[34]);
-    decoded.ctaThreadDimension0         = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION0, pDwords[36]);
-    decoded.ctaThreadDimension1         = GAM_FIELD_GET(GAM_QMD_DWORD_36_CTA_THREAD_DIMENSION1, pDwords[36]);
-    decoded.ctaThreadDimension2         = GAM_FIELD_GET(GAM_QMD_DWORD_37_CTA_THREAD_DIMENSION2, pDwords[37]);
-    decoded.registerCount               = GAM_FIELD_GET(GAM_QMD_DWORD_37_REGISTER_COUNT, pDwords[37]);
-    decoded.barrierCount                = GAM_FIELD_GET(GAM_QMD_DWORD_37_BARRIER_COUNT, pDwords[37]);
+    decoded.shaderLocalMemoryLowSize =
+        GAM_FIELD_GET(GAM_QMD_DWORD_37_SHADER_LOCAL_MEMORY_LOW_SIZE_SHIFTED4, pDwords[37]) << 4;
+    decoded.shaderLocalMemoryHighSize =
+        GAM_FIELD_GET(GAM_QMD_DWORD_37_SHADER_LOCAL_MEMORY_HIGH_SIZE_SHIFTED4, pDwords[37]) << 4;
+    decoded.qmdMinorVersion             = GAM_FIELD_GET(GAM_QMD_DWORD_14_MINOR_VERSION, pDwords[14]);
+    decoded.qmdMajorVersion             = GAM_FIELD_GET(GAM_QMD_DWORD_14_MAJOR_VERSION, pDwords[14]);
+    decoded.sharedMemorySize            = GAM_FIELD_GET(GAM_QMD_DWORD_36_SHARED_MEMORY_SIZE_SHIFTED7, pDwords[36]) << 7;
+    decoded.minSmConfigSharedMemSize    = GAM_FIELD_GET(GAM_QMD_DWORD_36_MIN_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36]);
+    decoded.maxSmConfigSharedMemSize    = GAM_FIELD_GET(GAM_QMD_DWORD_36_MAX_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36]);
+    decoded.targetSmConfigSharedMemSize = GAM_FIELD_GET(GAM_QMD_DWORD_36_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36]);
+    decoded.sharedAllocationEnable      = GAM_FIELD_GET(GAM_QMD_DWORD_10_SHARED_ALLOCATION_ENABLE, pDwords[10]) != 0U;
+    decoded.gridWidth                   = GAM_FIELD_GET(GAM_QMD_DWORD_39_GRID_WIDTH, pDwords[39]);
+    decoded.gridHeight                  = GAM_FIELD_GET(GAM_QMD_DWORD_40_GRID_HEIGHT, pDwords[40]);
+    decoded.gridDepth                   = GAM_FIELD_GET(GAM_QMD_DWORD_41_GRID_DEPTH, pDwords[41]);
+    decoded.ctaThreadDimension0         = GAM_FIELD_GET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION0, pDwords[34]);
+    decoded.ctaThreadDimension1         = GAM_FIELD_GET(GAM_QMD_DWORD_34_CTA_THREAD_DIMENSION1, pDwords[34]);
+    decoded.ctaThreadDimension2         = GAM_FIELD_GET(GAM_QMD_DWORD_35_CTA_THREAD_DIMENSION2, pDwords[35]);
+    decoded.registerCount               = GAM_FIELD_GET(GAM_QMD_DWORD_35_REGISTER_COUNT, pDwords[35]);
+    decoded.barrierCount                = GAM_FIELD_GET(GAM_QMD_DWORD_35_BARRIER_COUNT, pDwords[35]);
 
-    const std::uint64_t programLower = GAM_FIELD_GET(GAM_QMD_DWORD_38_PROGRAM_ADDRESS_LOWER, pDwords[38]);
-    const std::uint64_t programUpper = GAM_FIELD_GET(GAM_QMD_DWORD_39_PROGRAM_ADDRESS_UPPER, pDwords[39]);
+    const std::uint64_t programLower = GAM_FIELD_GET(GAM_QMD_DWORD_32_PROGRAM_ADDRESS_LOWER_SHIFTED4, pDwords[32]);
+    const std::uint64_t programUpper = GAM_FIELD_GET(GAM_QMD_DWORD_33_PROGRAM_ADDRESS_UPPER_SHIFTED4, pDwords[33]);
 
-    decoded.programAddress = programLower | (programUpper << 32);
+    decoded.programAddress = (programLower | (programUpper << 32)) << 4;
 
     for (std::uint32_t i = 0; i < GAM_QMD_CONSTANT_BUFFER_COUNT; ++i)
     {
@@ -80,16 +82,20 @@ void ComputeEngine::decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded
     }
 
     const std::uint32_t releaseInfo[GAM_QMD_RELEASE_COUNT] = {
-        pDwords[10] & 0xFFFFU,
-        (pDwords[10] >> 16) & 0xFFFFU,
-        pDwords[11] & 0xFFFFU,
+        pDwords[GAM_QMD_RELEASE_INFO_DWORD] & 0xFFFFU,
+        (pDwords[GAM_QMD_RELEASE_INFO_DWORD] >> 16) & 0xFFFFU,
+        pDwords[GAM_QMD_RELEASE_2_INFO_DWORD] & 0xFFFFU,
+    };
+    const std::uint32_t releaseBaseDwords[GAM_QMD_RELEASE_COUNT] = {
+        GAM_QMD_RELEASE_SEMAPHORE_0_BASE_DWORD,
+        GAM_QMD_RELEASE_SEMAPHORE_1_BASE_DWORD,
+        GAM_QMD_RELEASE_SEMAPHORE_2_BASE_DWORD,
     };
 
     for (std::uint32_t i = 0; i < GAM_QMD_RELEASE_COUNT; ++i)
     {
-        const std::uint32_t info = releaseInfo[i];
-        const std::uint32_t baseDword =
-            GAM_QMD_RELEASE_SEMAPHORE_BASE_DWORD + (i * GAM_QMD_RELEASE_SEMAPHORE_DWORD_STRIDE);
+        const std::uint32_t info      = releaseInfo[i];
+        const std::uint32_t baseDword = releaseBaseDwords[i];
         const std::uint64_t addrLower = pDwords[baseDword];
         const std::uint64_t addrUpper = GAM_FIELD_GET(GAM_QMD_RELEASE_SEMAPHORE_ADDR_UPPER, pDwords[baseDword + 1U]);
 
@@ -178,8 +184,7 @@ bool ComputeEngine::isSupportedSharedMemoryCarveoutKb(std::uint32_t kb)
 {
     bool supported = false;
 
-    if ((kb == 0U) || (kb == 8U) || (kb == 16U) || (kb == 32U) || (kb == 64U) || (kb == 100U) || (kb == 132U) ||
-        (kb == 164U) || (kb == 196U) || (kb == 228U))
+    if ((kb == 0U) || (kb == 8U) || (kb == 16U) || (kb == 32U) || (kb == 64U) || (kb == 100U))
     {
         supported = true;
     }
@@ -226,7 +231,7 @@ GAMresult ComputeEngine::chooseDemandSharedMemoryCarveoutKb(std::uint32_t sizeBy
 
     GAM_ASSERT(pKilobytes != nullptr);
 
-    static const std::uint32_t kLevelsKb[] = {0U, 8U, 16U, 32U, 64U, 100U, 132U, 164U, 196U, 228U};
+    static const std::uint32_t kLevelsKb[] = {0U, 8U, 16U, 32U, 64U, 100U};
     std::uint32_t              chosenKb    = 0U;
     bool                       found       = false;
 
@@ -365,7 +370,7 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if (decoded.qmdMajorVersion != 4U)
+    if (decoded.qmdMajorVersion != 5U)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to validate qmd major version, result=%d", result);

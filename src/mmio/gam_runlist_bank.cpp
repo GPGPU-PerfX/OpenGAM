@@ -160,7 +160,8 @@ GAMresult RunlistBank::submitRunlist(std::uint32_t value)
 
     const std::uint64_t ptrLo = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_LO_PTR, m_submitBaseLo);
     const std::uint64_t ptrHi = GAM_FIELD_GET(GAM_REG_RUNLIST_SUBMIT_BASE_HI_PTR, m_submitBaseHi);
-    result = m_pCmdProcessor->submitRunlist(aperture, (ptrHi << 32) | (ptrLo << gmmu::kPageShift), length);
+
+    result = m_pCmdProcessor->submitRunlist(aperture, (ptrHi << 32) | (ptrLo << 8), length);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to submit runlist, result=%d", result);
