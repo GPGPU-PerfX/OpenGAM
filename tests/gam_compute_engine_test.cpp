@@ -11452,3 +11452,235 @@ TEST_F(GamComputeEngineTest, Iadd64NegatedAndCarryFormsStayUnsupported)
     EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(3)->isFaulted());
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, PrmtSelectorFormsAndModesPermuteBytes)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    constexpr std::uint32_t kWords = 42U;
+    std::uint8_t            program[gam::sm::kInstructionWordBytes * kWords];
+    // Program:
+    //   R4:R5 = result address
+    //   R30 = 0x03020100, R31 = 0x07060504                 source bytes 0..3 and 4..7
+    //   R32 = 0x00003210, R33 = 0x00007654                 selectors that copy the first and the second source
+    //   R34 = 0xfedcba98                                   selector whose low half 0xba98 sign-extends
+    //   R35 = 0x01ff7f80, R36 = 0x40fe0081                 sources with sign bits set in some bytes
+    //   R37 = 0x00005410                                   selector that takes two bytes from each source
+    //   R20 = 0x00000001                                   selector 1 for the permute modes
+    //   UR6 = 0x00007654                                   uniform selector that copies the second source
+    //   PRMT R10, R30, R32, R31                            R10 = 0x03020100
+    //   PRMT R11, R30, R33, R31                            R11 = 0x07060504
+    //   PRMT R12, R35, R34, R36                            R12 = 0x00ff00ff, digits 8..15 replicate the byte sign
+    //   PRMT R13, R30, 0x5410, R31                         R13 = 0x05040100
+    //   PRMT R14, R35, 0xfedcba98, R36                     R14 = 0x00ff00ff, the immediate bits above 15 are ignored
+    //   PRMT R15, R30, UR6, R31                            R15 = 0x07060504
+    //   PRMT.F4E R16, R30, R20, R31                        R16 = 0x04030201
+    //   PRMT.B4E R17, R30, R20, R31                        R17 = 0x06070001
+    //   PRMT.RC8 R18, R30, 0x1, R31                        R18 = 0x01010101
+    //   PRMT.ECL R19, R30, UR6, R31                        R19 = 0x03020100, UR6 & 3 = 0
+    //   PRMT.ECR R21, R30, R20, R31                        R21 = 0x01010100
+    //   PRMT.RC16 R22, R30, 0x1, R31                       R22 = 0x03020302
+    //   PRMT R37, R30, R37, R31                            R37 = 0x05040100, the destination is also the selector
+    //   PRMT R23, R30, R33, RZ                             R23 = 0x00000000, the zero-register source reads as 0
+    //   PRMT RZ, R30, R33, R31                             the zero-register destination discards the result
+    //   store R10 through R19, R21, R22, R37, and R23
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 30U, 0x03020100U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 31U, 0x07060504U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 32U, 0x00003210U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 33U, 0x00007654U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 34U, 0xfedcba98U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 35U, 0x01ff7f80U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 36U, 0x40fe0081U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 37U, 0x00005410U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 20U, 0x00000001U);
+    gam::sm::encodeUmovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 6U, 0x00007654U);
+    gam::sm::encodePrmtRegisterInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 30U, 32U, 31U);
+    gam::sm::encodePrmtRegisterInstruction(program + (gam::sm::kInstructionWordBytes * w++), 11U, 30U, 33U, 31U);
+    gam::sm::encodePrmtRegisterInstruction(program + (gam::sm::kInstructionWordBytes * w++), 12U, 35U, 34U, 36U);
+    gam::sm::encodePrmtImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 13U, 30U, 0x5410U, 31U);
+    gam::sm::encodePrmtImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 14U, 35U, 0xfedcba98U, 36U);
+    gam::sm::encodePrmtUniformInstruction(program + (gam::sm::kInstructionWordBytes * w++), 15U, 30U, 6U, 31U);
+    gam::sm::encodePrmtRegisterInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 16U, 30U, 20U, 31U, gam::sm::kPrmtModeForwardFourExtract);
+    gam::sm::encodePrmtRegisterInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 17U, 30U, 20U, 31U, gam::sm::kPrmtModeBackwardFourExtract);
+    gam::sm::encodePrmtImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 18U, 30U, 0x1U, 31U, gam::sm::kPrmtModeReplicateEight);
+    gam::sm::encodePrmtUniformInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 19U, 30U, 6U, 31U, gam::sm::kPrmtModeEdgeClampLeft);
+    gam::sm::encodePrmtRegisterInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 21U, 30U, 20U, 31U, gam::sm::kPrmtModeEdgeClampRight);
+    gam::sm::encodePrmtImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 22U, 30U, 0x1U, 31U, gam::sm::kPrmtModeReplicateSixteen);
+    gam::sm::encodePrmtRegisterInstruction(program + (gam::sm::kInstructionWordBytes * w++), 37U, 30U, 37U, 31U);
+    gam::sm::encodePrmtRegisterInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 23U, 30U, 33U, gam::sm::kZeroRegisterIndex);
+    gam::sm::encodePrmtRegisterInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), gam::sm::kZeroRegisterIndex, 30U, 33U, 31U);
+    const std::uint32_t stored[] = {10U, 11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U, 19U, 21U, 22U, 37U, 23U};
+    for (std::uint32_t i = 0U; i < 14U; ++i)
+    {
+        gam::sm::encodeStgE32DescriptorInstruction(
+            program + (gam::sm::kInstructionWordBytes * w++), 10U, 4U, static_cast<std::int32_t>(i * 4U), stored[i]);
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    ASSERT_EQ(w, kWords);
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x5a5a5a5aU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[14] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    const std::uint32_t expected[14] = {0x03020100U,
+                                        0x07060504U,
+                                        0x00ff00ffU,
+                                        0x05040100U,
+                                        0x00ff00ffU,
+                                        0x07060504U,
+                                        0x04030201U,
+                                        0x06070001U,
+                                        0x01010101U,
+                                        0x03020100U,
+                                        0x01010100U,
+                                        0x03020302U,
+                                        0x05040100U,
+                                        0x00000000U};
+    for (std::uint32_t i = 0U; i < 14U; ++i)
+    {
+        EXPECT_EQ(results[i], expected[i]) << "result " << i;
+    }
+
+    std::uint8_t  word[gam::sm::kInstructionWordBytes];
+    std::uint64_t encodedLo = 0;
+    std::uint64_t encodedHi = 0;
+    // PRMT R0, R4, R0, R9 from the compiler dump: lo 0x0000000004007216, second source R9 in hi[7:0].
+    const std::uint8_t dumpRegister[gam::sm::kInstructionWordBytes] = {
+        0x16, 0x72, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0xc8, 0x0f, 0x00};
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpRegister);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Prmt);
+        EXPECT_EQ(decoded.destinationRegister, 0U);
+        EXPECT_EQ(decoded.sourceRegister, 4U);
+        EXPECT_EQ(decoded.permuteSelector, 0U);
+        EXPECT_EQ(decoded.secondSourceRegister, 9U);
+        EXPECT_EQ(decoded.prmtSelectorKind, gam::sm::PrmtSelectorKind::Register);
+        EXPECT_EQ(decoded.prmtMode, gam::sm::kPrmtModeDefault);
+    }
+
+    // PRMT R5, R4, 0x5410, R5 from the compiler dump: lo 0x0000541004057816.
+    gam::sm::encodePrmtImmediateInstruction(word, 5U, 4U, 0x5410U, 5U);
+    std::memcpy(&encodedLo, word, sizeof(encodedLo));
+    std::memcpy(&encodedHi, word + 8, sizeof(encodedHi));
+    EXPECT_EQ(encodedLo, 0x0000541004057816ULL);
+    EXPECT_EQ(encodedHi, 0x001fca0000000005ULL);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Prmt);
+        EXPECT_EQ(decoded.permuteSelector, 0x5410U);
+        EXPECT_EQ(decoded.prmtSelectorKind, gam::sm::PrmtSelectorKind::Immediate);
+    }
+
+    // PRMT R5, R4, UR4, R5 from the compiler dump: lo 0x0000000404057c16, hi[27] = 1.
+    gam::sm::encodePrmtUniformInstruction(word, 5U, 4U, 4U, 5U);
+    std::memcpy(&encodedLo, word, sizeof(encodedLo));
+    EXPECT_EQ(encodedLo, 0x0000000404057c16ULL);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Prmt);
+        EXPECT_EQ(decoded.uniformRegister, 4U);
+        EXPECT_EQ(decoded.prmtSelectorKind, gam::sm::PrmtSelectorKind::UniformRegister);
+    }
+
+    // PRMT.F4E R5, R4, UR6, R5 from the compiler dump: hi[10:8] = 1.
+    gam::sm::encodePrmtUniformInstruction(word, 5U, 4U, 6U, 5U, gam::sm::kPrmtModeForwardFourExtract);
+    std::memcpy(&encodedHi, word + 8, sizeof(encodedHi));
+    EXPECT_EQ(encodedHi, 0x001fca0008000105ULL);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Prmt);
+        EXPECT_EQ(decoded.prmtMode, gam::sm::kPrmtModeForwardFourExtract);
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, PrmtIllegalModeAndUniformSelectorFault)
+{
+    setupChannel(1);
+
+    std::uint8_t program[gam::sm::kInstructionWordBytes * 2U];
+    // Program:
+    //   PRMT R5, R4, R0, R5 with hi[10:8] = 7    mode 7 is an illegal instruction
+    //   EXIT
+    gam::sm::encodePrmtRegisterInstruction(program, 5U, 4U, 0U, 5U);
+    program[9] = static_cast<std::uint8_t>(program[9] | 0x07U);
+    gam::sm::encodeExitInstruction(program + gam::sm::kInstructionWordBytes);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(program);
+        EXPECT_TRUE(decoded.illegalInstructionEncoding);
+    }
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+
+    setupChannel(3);
+    // Program:
+    //   PRMT R5, R4, R0, R5 with hi[27] = 1      a register selector with the uniform-selector bit is illegal
+    //   EXIT
+    gam::sm::encodePrmtRegisterInstruction(program, 5U, 4U, 0U, 5U);
+    program[11] = static_cast<std::uint8_t>(program[11] | 0x08U);
+    gam::sm::encodeExitInstruction(program + gam::sm::kInstructionWordBytes);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(program);
+        EXPECT_TRUE(decoded.illegalInstructionEncoding);
+    }
+    writeProgramBytes(0, program, sizeof(program));
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(3)->isFaulted());
+
+    setupChannel(5);
+    // Program:
+    //   PRMT R5, R4, UR80, R5                   UR80 is an illegal uniform-register index
+    //   EXIT
+    gam::sm::encodePrmtUniformInstruction(program, 5U, 4U, 80U, 5U);
+    gam::sm::encodeExitInstruction(program + gam::sm::kInstructionWordBytes);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(program);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Prmt);
+        EXPECT_EQ(decoded.uniformRegister, 80U);
+    }
+    writeProgramBytes(0, program, sizeof(program));
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    EXPECT_TRUE(getChannel(5)->isFaulted());
+}
