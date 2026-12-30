@@ -624,6 +624,73 @@ inline constexpr std::uint16_t kOpcodeR2ur = 0x72caU;
 // Evidence control word stored in bytes 8 through 15 of R2UR, before control bits that vary between dumps.
 inline constexpr std::uint64_t kR2urInstructionHi = 0x000fdc00000e0000ULL;
 
+// UIADD3 URd, UPT, UPT, URa, URb, URc
+// Uniform three-source integer add. The dumped forms write no predicate destination.
+// lo[11:0] = 0x290, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination uniform register.
+// lo[31:24] = first source uniform register.
+// lo[39:32] = second source uniform register.
+// hi[7:0] = third source uniform register. The dumped forms use 0xff, the uniform zero register.
+// hi[8] = 1 when the first source is negated, printed as -URa.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeUiadd3 = 0x7290U;
+
+// Evidence control word stored in bytes 8 through 15 of UIADD3, before the first-source negate bit.
+inline constexpr std::uint64_t kUiadd3InstructionHi = 0x004fe2000fffe0ffULL;
+
+// UIMAD URd, URa, URb, URc
+// Uniform 32-bit integer multiply-add whose addend is a uniform register.
+// lo[11:0] = 0x2a4, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination uniform register.
+// lo[31:24] = first source uniform register.
+// lo[39:32] = second source uniform register.
+// hi[7:0] = addend uniform register.
+// hi[11:8] = 0x2 in the dumped signed form.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeUimadUniformAddend = 0x72a4U;
+
+// Evidence control word stored in bytes 8 through 15 of UIMAD with a uniform-register addend.
+inline constexpr std::uint64_t kUimadUniformAddendInstructionHi = 0x001fe2000f8e02ffULL;
+
+// UIMAD URd, URa, URb, imm
+// Uniform 32-bit integer multiply-add whose addend is a 32-bit immediate.
+// lo[11:0] = 0x4a4, opcode bits.
+// lo[23:16] = destination uniform register.
+// lo[31:24] = first source uniform register.
+// lo[63:32] = 32-bit immediate addend.
+// hi[7:0] = second source uniform register.
+// hi[11:8] = 0x2 in the dumped signed form.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeUimadImmediateAddend = 0x74a4U;
+
+// UISETP.NE.AND UPd, UPT, URa, URb, UPT
+// Uniform integer compare that writes a uniform predicate.
+// lo[11:0] = 0x28c, opcode bits. lo[15:12] = predicate field.
+// lo[31:24] = first source uniform register.
+// lo[39:32] = second source uniform register.
+// hi[11:8] = 0x2 in the dumped signed AND form.
+// hi[14:12] = comparison code. The dumped form is 0x5, NE.
+// hi[19:17] = destination uniform predicate UP0 through UP6.
+// hi[22:20] = first source uniform predicate, 7 for UPT.
+// hi[23] = 1 when the second source uniform predicate is UPT.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeUisetp = 0x728cU;
+
+// USEL URd, URa, imm, UPp
+// Select between a uniform register and a 32-bit immediate by a uniform predicate.
+// When the select predicate is true, the destination receives URa. Otherwise the destination receives the immediate.
+// lo[11:0] = 0x887, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination uniform register.
+// lo[31:24] = source uniform register.
+// lo[63:32] = 32-bit immediate.
+// hi[26:23] = select uniform predicate field, with the same encoding as the instruction predicate field.
+// The dumped form USEL UR4, UR4, 0x1, !UP0 has hi[26:23] = 0x8.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeUselImmediate = 0x7887U;
+
+// Evidence control word stored in bytes 8 through 15 of USEL, before the select predicate field.
+inline constexpr std::uint64_t kUselImmediateInstructionHi = 0x000fcc000c000000ULL;
+
 // Evidence control word stored in bytes 8 through 15 of a three-register IADD3 whose third source is the zero register.
 // See the IADD3 bit layout above.
 inline constexpr std::uint64_t kIadd3RegisterInstructionHi = 0x004fc80007ffe0ffULL;
@@ -1262,8 +1329,20 @@ enum class DecodedOpcode : std::uint32_t
     // Move a general-purpose register into a uniform register.
     R2ur = 55,
 
+    // Uniform three-source integer add.
+    Uiadd3 = 56,
+
+    // Uniform 32-bit integer multiply-add.
+    Uimad = 57,
+
+    // Uniform integer compare that writes a uniform predicate.
+    Uisetp = 58,
+
+    // Select between a uniform register and an immediate by a uniform predicate.
+    UselImmediate = 59,
+
     // Opcode outside the supported subset.
-    Unsupported = 56,
+    Unsupported = 60,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1476,6 +1555,12 @@ struct DecodedInstruction
 
     // Uniform register added to the LDCU constant-buffer byte offset when ldcuOffsetUsesUniformRegister is true.
     std::uint32_t ldcuOffsetUniformRegister;
+
+    // True when UIMAD takes its addend from a 32-bit immediate.
+    bool uimadAddendIsImmediate;
+
+    // Uniform-register addend for UIMAD, or third uniform source for UIADD3.
+    std::uint32_t uniformAddendRegister;
 };
 
 // Store one 16-byte instruction word from little-endian lo and hi halves.
@@ -2145,6 +2230,69 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         {
             decoded.opcode = DecodedOpcode::Unsupported;
         }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUiadd3 & 0x0fffU))
+    {
+        decoded.opcode                 = DecodedOpcode::Uiadd3;
+        decoded.destinationRegister    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister         = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.uniformRegister        = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+        decoded.uniformAddendRegister  = static_cast<std::uint32_t>(hi & 0xffULL);
+        decoded.iadd3NegateFirstSource = ((hi >> 8) & 0x1ULL) != 0ULL;
+    }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeUimadUniformAddend & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeUimadImmediateAddend & 0x0fffU)))
+    {
+        const std::uint32_t signCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
+        if (signCode != 0x2U)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode              = DecodedOpcode::Uimad;
+            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister      = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUimadImmediateAddend & 0x0fffU))
+            {
+                decoded.uimadAddendIsImmediate = true;
+                decoded.uniformRegister        = static_cast<std::uint32_t>(hi & 0xffULL);
+                decoded.immediate              = static_cast<std::uint32_t>(lo >> 32);
+            }
+            else
+            {
+                decoded.uimadAddendIsImmediate = false;
+                decoded.uniformRegister        = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+                decoded.uniformAddendRegister  = static_cast<std::uint32_t>(hi & 0xffULL);
+            }
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUisetp & 0x0fffU))
+    {
+        const std::uint32_t modeCode             = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
+        const std::uint32_t firstSourcePredicate = static_cast<std::uint32_t>((hi >> 20) & 0x7U);
+        const bool          secondPredicateIsPt  = ((hi >> 23) & 0x1ULL) != 0ULL;
+        if ((modeCode != 0x2U) || (firstSourcePredicate != 0x7U) || !secondPredicateIsPt)
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode               = DecodedOpcode::Uisetp;
+            decoded.sourceRegister       = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.uniformRegister      = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.isetpCompareCode     = static_cast<std::uint32_t>((hi >> 12) & 0x7U);
+            decoded.destinationPredicate = static_cast<std::uint32_t>((hi >> 17) & 0x7U);
+            decoded.isetpUnsigned        = false;
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUselImmediate & 0x0fffU))
+    {
+        decoded.opcode               = DecodedOpcode::UselImmediate;
+        decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister       = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.immediate            = static_cast<std::uint32_t>(lo >> 32);
+        decoded.firstSourcePredicate = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeCs2r & 0x0fffU))
     {
@@ -2895,6 +3043,100 @@ inline void encodeLdcu32IndexedInstruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(bank) & 0x1fULL) << 54);
 
     storeInstructionWord(lo, kLdcu32InstructionHi, pOut);
+}
+
+// Encode UIADD3 destinationUniformRegister, firstSourceUniformRegister, secondSourceUniformRegister,
+// thirdSourceUniformRegister.
+inline void encodeUiadd3Instruction(std::uint8_t* pOut,
+                                    std::uint32_t destinationUniformRegister,
+                                    std::uint32_t firstSourceUniformRegister,
+                                    std::uint32_t secondSourceUniformRegister,
+                                    std::uint32_t thirdSourceUniformRegister,
+                                    bool          negateFirstSource)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUiadd3) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceUniformRegister) & 0xffU) << 32);
+    std::uint64_t hi = kUiadd3InstructionHi;
+    hi               = (hi & ~0xffULL) | (static_cast<std::uint64_t>(thirdSourceUniformRegister) & 0xffULL);
+    if (negateFirstSource)
+    {
+        hi |= 1ULL << 8;
+    }
+    else
+    {
+        hi &= ~(1ULL << 8);
+    }
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode UIMAD destinationUniformRegister, firstSourceUniformRegister, secondSourceUniformRegister,
+// addendUniformRegister.
+inline void encodeUimadUniformAddendInstruction(std::uint8_t* pOut,
+                                                std::uint32_t destinationUniformRegister,
+                                                std::uint32_t firstSourceUniformRegister,
+                                                std::uint32_t secondSourceUniformRegister,
+                                                std::uint32_t addendUniformRegister)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUimadUniformAddend) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceUniformRegister) & 0xffU) << 32);
+    const std::uint64_t hi =
+        (kUimadUniformAddendInstructionHi & ~0xffULL) | (static_cast<std::uint64_t>(addendUniformRegister) & 0xffULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode UIMAD destinationUniformRegister, firstSourceUniformRegister, secondSourceUniformRegister, immediateAddend.
+inline void encodeUimadImmediateAddendInstruction(std::uint8_t* pOut,
+                                                  std::uint32_t destinationUniformRegister,
+                                                  std::uint32_t firstSourceUniformRegister,
+                                                  std::uint32_t secondSourceUniformRegister,
+                                                  std::uint32_t immediateAddend)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUimadImmediateAddend) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(immediateAddend) << 32);
+    const std::uint64_t hi =
+        0x010fc8000f8e0200ULL | (static_cast<std::uint64_t>(secondSourceUniformRegister) & 0xffULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode UISETP.NE.AND destinationUniformPredicate, firstSourceUniformRegister, secondSourceUniformRegister.
+inline void encodeUisetpNeInstruction(std::uint8_t* pOut,
+                                      std::uint32_t destinationUniformPredicate,
+                                      std::uint32_t firstSourceUniformRegister,
+                                      std::uint32_t secondSourceUniformRegister)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUisetp) |
+                             ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceUniformRegister) & 0xffU) << 32);
+    const std::uint64_t hi =
+        0x000fe2000bf05270ULL | ((static_cast<std::uint64_t>(destinationUniformPredicate) & 0x7ULL) << 17);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode USEL destinationUniformRegister, sourceUniformRegister, immediate, selectPredicateField.
+inline void encodeUselImmediateInstruction(std::uint8_t* pOut,
+                                           std::uint32_t destinationUniformRegister,
+                                           std::uint32_t sourceUniformRegister,
+                                           std::uint32_t immediate,
+                                           std::uint32_t selectPredicateField)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUselImmediate) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(sourceUniformRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(immediate) << 32);
+    const std::uint64_t hi = (kUselImmediateInstructionHi & ~(0xfULL << 23)) |
+                             ((static_cast<std::uint64_t>(selectPredicateField) & 0xfULL) << 23);
+
+    storeInstructionWord(lo, hi, pOut);
 }
 
 // Encode CS2R.32 destinationRegister, SR_CgaSize.

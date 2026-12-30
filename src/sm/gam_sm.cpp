@@ -94,6 +94,25 @@ bool Sm::decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& d
     case DecodedOpcode::S2ur:
     case DecodedOpcode::Redux:
         return Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister);
+    case DecodedOpcode::Uiadd3:
+        return Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.sourceRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformAddendRegister);
+    case DecodedOpcode::Uimad:
+        if (Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister) ||
+            Sm::uniformRegisterIndexIsIllegal(decoded.sourceRegister) ||
+            Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister))
+        {
+            return true;
+        }
+        return !decoded.uimadAddendIsImmediate && Sm::uniformRegisterIndexIsIllegal(decoded.uniformAddendRegister);
+    case DecodedOpcode::Uisetp:
+        return Sm::uniformRegisterIndexIsIllegal(decoded.sourceRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::UselImmediate:
+        return Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister) ||
+               Sm::uniformRegisterIndexIsIllegal(decoded.sourceRegister);
     case DecodedOpcode::Umov:
         if (Sm::uniformRegisterIndexIsIllegal(decoded.destinationRegister))
         {
@@ -1063,6 +1082,94 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             Sm::writeRegister(pThreadState->registers, decoded.destinationRegister + 1U, resultHigh);
         }
 
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Uiadd3)
+    {
+        std::uint32_t       left  = Sm::readUniformRegister(pUniformRegisters, decoded.sourceRegister);
+        const std::uint32_t right = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        const std::uint32_t third = Sm::readUniformRegister(pUniformRegisters, decoded.uniformAddendRegister);
+        if (decoded.iadd3NegateFirstSource)
+        {
+            left = static_cast<std::uint32_t>(-static_cast<std::int32_t>(left));
+        }
+
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, left + right + third);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Uimad)
+    {
+        const std::uint32_t left   = Sm::readUniformRegister(pUniformRegisters, decoded.sourceRegister);
+        const std::uint32_t right  = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        std::uint32_t       addend = 0U;
+        if (decoded.uimadAddendIsImmediate)
+        {
+            addend = decoded.immediate;
+        }
+        else
+        {
+            addend = Sm::readUniformRegister(pUniformRegisters, decoded.uniformAddendRegister);
+        }
+
+        const std::int64_t product = static_cast<std::int64_t>(static_cast<std::int32_t>(left)) *
+                                     static_cast<std::int64_t>(static_cast<std::int32_t>(right));
+        const std::uint32_t value =
+            static_cast<std::uint32_t>(product + static_cast<std::int64_t>(static_cast<std::int32_t>(addend)));
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, value);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Uisetp)
+    {
+        const std::int32_t left =
+            static_cast<std::int32_t>(Sm::readUniformRegister(pUniformRegisters, decoded.sourceRegister));
+        const std::int32_t right =
+            static_cast<std::int32_t>(Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister));
+        bool compareResult = false;
+        if (decoded.isetpCompareCode == 0U)
+        {
+            compareResult = false;
+        }
+        else if (decoded.isetpCompareCode == 7U)
+        {
+            compareResult = true;
+        }
+        else if (decoded.isetpCompareCode == 1U)
+        {
+            compareResult = left < right;
+        }
+        else if (decoded.isetpCompareCode == 2U)
+        {
+            compareResult = left == right;
+        }
+        else if (decoded.isetpCompareCode == 3U)
+        {
+            compareResult = left <= right;
+        }
+        else if (decoded.isetpCompareCode == 4U)
+        {
+            compareResult = left > right;
+        }
+        else if (decoded.isetpCompareCode == 5U)
+        {
+            compareResult = left != right;
+        }
+        else if (decoded.isetpCompareCode == 6U)
+        {
+            compareResult = left >= right;
+        }
+
+        if (decoded.destinationPredicate < kPredicateRegisterCount)
+        {
+            pWarp->uniformPredicates[decoded.destinationPredicate] = compareResult;
+        }
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::UselImmediate)
+    {
+        const bool          pred = evaluateInstructionPredicate(decoded.firstSourcePredicate, pWarp->uniformPredicates);
+        const std::uint32_t chosen =
+            pred ? Sm::readUniformRegister(pUniformRegisters, decoded.sourceRegister) : decoded.immediate;
+        Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, chosen);
         pThreadState->programCounter += kInstructionWordBytes;
     }
     else if (decoded.opcode == DecodedOpcode::Cs2r)
@@ -2939,6 +3046,7 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
         warp.collectiveEndProgramCounter = 0U;
         std::memset(warp.threadStates, 0, sizeof(warp.threadStates));
         std::memset(warp.uniformRegisters, 0, sizeof(warp.uniformRegisters));
+        std::memset(warp.uniformPredicates, 0, sizeof(warp.uniformPredicates));
         std::memset(warp.convergenceBarriers, 0, sizeof(warp.convergenceBarriers));
 
         for (std::uint32_t lane = 0; lane < warp.threadCount; ++lane)
