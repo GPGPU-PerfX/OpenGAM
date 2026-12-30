@@ -3268,8 +3268,8 @@ inline void encodeUiadd3Instruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
                              ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
                              ((static_cast<std::uint64_t>(secondSourceUniformRegister) & 0xffU) << 32);
-    std::uint64_t       hi = kUiadd3InstructionHi;
-    hi                     = (hi & ~0xffULL) | (static_cast<std::uint64_t>(thirdSourceUniformRegister) & 0xffULL);
+    std::uint64_t hi = kUiadd3InstructionHi;
+    hi               = (hi & ~0xffULL) | (static_cast<std::uint64_t>(thirdSourceUniformRegister) & 0xffULL);
     if (negateFirstSource)
     {
         hi |= 1ULL << 8;
@@ -3645,7 +3645,7 @@ inline void encodeBraInstruction(std::uint8_t* pOut,
     const std::uint64_t hiExt  = (raw >> 38) & 0x3ffffULL;
     const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeBra) | (mid << 16) | (loHigh << 34);
     const std::uint64_t hi     = (kBraInstructionHi & ~0x07800000ULL) |
-                                 ((static_cast<std::uint64_t>(secondPredicateField) & 0xfULL) << 23) | hiExt;
+                             ((static_cast<std::uint64_t>(secondPredicateField) & 0xfULL) << 23) | hiExt;
 
     storeInstructionWord(lo, hi, pOut);
 }
@@ -3693,13 +3693,13 @@ inline void encodeIsetpRegisterInstruction(std::uint8_t* pOut,
     const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpRegister) |
                              ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
                              ((static_cast<std::uint64_t>(secondSourceRegister) & 0xffU) << 32);
-    std::uint64_t       hi = buildIsetpInstructionHi(kIsetpRegisterInstructionHiControl,
-                                                     compareCode,
-                                                     modeCode,
-                                                     destinationPredicate,
-                                                     firstSourcePredicate,
-                                                     secondPredicateIsPt,
-                                                     secondPredicateCode);
+    std::uint64_t hi = buildIsetpInstructionHi(kIsetpRegisterInstructionHiControl,
+                                               compareCode,
+                                               modeCode,
+                                               destinationPredicate,
+                                               firstSourcePredicate,
+                                               secondPredicateIsPt,
+                                               secondPredicateCode);
     if (secondPredicateIsPt)
     {
         hi |= (0x03ULL << 24);
@@ -3722,13 +3722,13 @@ inline void encodeIsetpImmediateInstruction(std::uint8_t* pOut,
     const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpImmediate) |
                              ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
                              (static_cast<std::uint64_t>(immediate) << 32);
-    std::uint64_t       hi = buildIsetpInstructionHi(kIsetpImmediateInstructionHiControl,
-                                                     compareCode,
-                                                     modeCode,
-                                                     destinationPredicate,
-                                                     firstSourcePredicate,
-                                                     secondPredicateIsPt,
-                                                     secondPredicateCode);
+    std::uint64_t hi = buildIsetpInstructionHi(kIsetpImmediateInstructionHiControl,
+                                               compareCode,
+                                               modeCode,
+                                               destinationPredicate,
+                                               firstSourcePredicate,
+                                               secondPredicateIsPt,
+                                               secondPredicateCode);
     if (secondPredicateIsPt)
     {
         hi |= (0x03ULL << 24);
@@ -3751,13 +3751,13 @@ inline void encodeIsetpUniformInstruction(std::uint8_t* pOut,
     const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpUniform) |
                              ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
                              ((static_cast<std::uint64_t>(uniformRegister) & 0xffU) << 32);
-    std::uint64_t       hi = buildIsetpInstructionHi(kIsetpUniformInstructionHiControl,
-                                                     compareCode,
-                                                     modeCode,
-                                                     destinationPredicate,
-                                                     firstSourcePredicate,
-                                                     secondPredicateIsPt,
-                                                     secondPredicateCode);
+    std::uint64_t hi = buildIsetpInstructionHi(kIsetpUniformInstructionHiControl,
+                                               compareCode,
+                                               modeCode,
+                                               destinationPredicate,
+                                               firstSourcePredicate,
+                                               secondPredicateIsPt,
+                                               secondPredicateCode);
     if (secondPredicateIsPt)
     {
         hi |= (0x0bULL << 24);
@@ -3778,10 +3778,10 @@ inline void encodeStsInstruction(std::uint8_t* pOut,
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0xffffffU;
     const std::uint64_t lo    = static_cast<std::uint64_t>(memoryHasUniformBase ? kOpcodeStsUniform : kOpcodeSts) |
-                                ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
-                                ((static_cast<std::uint64_t>(dataRegister) & 0xffU) << 32) |
-                                (static_cast<std::uint64_t>(imm24) << 40);
-    std::uint64_t       hi    = 0;
+                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(dataRegister) & 0xffU) << 32) |
+                             (static_cast<std::uint64_t>(imm24) << 40);
+    std::uint64_t hi = 0;
     if (memoryHasUniformBase)
     {
         hi = ((accessBytes == 8U) ? kSts64UniformInstructionHiBase : kSts32UniformInstructionHiBase) |
@@ -3998,7 +3998,7 @@ inline void encodeWarpSyncCollectiveInstruction(std::uint8_t* pOut,
     const std::uint64_t loHigh = (raw >> 8) & 0x3fffffffULL;
     const std::uint64_t hiExt  = (raw >> 38) & 0x3ffffULL;
     const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeWarpSync) | (mid << 16) |
-                                 ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24) | (loHigh << 34);
+                             ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24) | (loHigh << 34);
     // hi[22] selects COLLECTIVE; hi[17:0] carries the remaining signed offset bits.
     const std::uint64_t hiWord = 0x000fea0003c00000ULL | hiExt;
 
@@ -4044,10 +4044,10 @@ inline void encodeAtomEAddStrongGpuInstruction(std::uint8_t* pOut,
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0x00ffffffU;
     const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeAtomEAddStrongGpu) |
-                                ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
-                                ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
-                                ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 32) |
-                                (static_cast<std::uint64_t>(imm24) << 40);
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 32) |
+                             (static_cast<std::uint64_t>(imm24) << 40);
     const std::uint64_t hi =
         (0x000ea200081ee1c4ULL & ~0xffULL) | (static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffULL);
     storeInstructionWord(lo, hi, pOut);
@@ -4062,10 +4062,10 @@ inline void encodeLdEStrongGpuInstruction(std::uint8_t* pOut,
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0x00ffffffU;
     const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeLdEStrongGpu) |
-                                ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
-                                ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
-                                ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffU) << 32) |
-                                (static_cast<std::uint64_t>(imm24) << 40);
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffU) << 32) |
+                             (static_cast<std::uint64_t>(imm24) << 40);
     storeInstructionWord(lo, 0x000ea8000c10f900ULL, pOut);
 }
 
