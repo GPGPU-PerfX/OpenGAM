@@ -144,6 +144,8 @@ bool Sm::decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& d
     case DecodedOpcode::Iadd3:
         return (decoded.iadd3SecondSourceKind == Iadd3SecondSourceKind::UniformRegister) &&
                Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Iadd64:
+        return decoded.iadd64SecondSourceIsUniform && Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
     case DecodedOpcode::Imad:
     case DecodedOpcode::ImadWide:
         if ((decoded.imadSecondSourceKind == ImadSecondSourceKind::UniformRegister) &&
@@ -170,6 +172,33 @@ bool Sm::decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& d
     default:
         return false;
     }
+}
+
+// =====================================================================================================================
+// True when a decoded IADD.64 names an odd register-pair operand other than the zero register.
+bool Sm::decodedIadd64HasIllegalRegisterPair(const DecodedInstruction& decoded)
+{
+    if (decoded.opcode != DecodedOpcode::Iadd64)
+    {
+        return false;
+    }
+
+    if ((decoded.destinationRegister != kZeroRegisterIndex) && ((decoded.destinationRegister & 1U) != 0U))
+    {
+        return true;
+    }
+
+    if ((decoded.sourceRegister != kZeroRegisterIndex) && ((decoded.sourceRegister & 1U) != 0U))
+    {
+        return true;
+    }
+
+    if (decoded.iadd64SecondSourceIsUniform)
+    {
+        return (decoded.uniformRegister != kUniformZeroRegisterIndex) && ((decoded.uniformRegister & 1U) != 0U);
+    }
+
+    return (decoded.secondSourceRegister != kZeroRegisterIndex) && ((decoded.secondSourceRegister & 1U) != 0U);
 }
 
 // =====================================================================================================================
@@ -558,6 +587,13 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     {
         result = GAM_ERROR_ILLEGAL_INSTRUCTION;
         GAM_LOG_ERROR("failed to execute sm instruction, illegal uniform register, result=%d", result);
+        return result;
+    }
+
+    if (Sm::decodedIadd64HasIllegalRegisterPair(decoded))
+    {
+        result = GAM_ERROR_ILLEGAL_INSTRUCTION;
+        GAM_LOG_ERROR("failed to execute sm instruction, illegal register pair, result=%d", result);
         return result;
     }
 
@@ -2299,6 +2335,47 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             result = GAM_ERROR_INVALID_VALUE;
             GAM_LOG_ERROR("failed to execute generic atomic outside shared memory, result=%d", result);
             return result;
+        }
+
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Iadd64)
+    {
+        // Read both source pairs before writing, because the destination pair can be one of the source pairs.
+        const std::uint32_t firstLow  = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t firstHigh = Sm::readRegister(
+            pThreadState->registers,
+            (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
+        std::uint32_t secondLow  = 0U;
+        std::uint32_t secondHigh = 0U;
+
+        if (decoded.iadd64SecondSourceIsUniform)
+        {
+            secondLow = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+            if (decoded.uniformRegister != kUniformZeroRegisterIndex)
+            {
+                secondHigh = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister + 1U);
+            }
+        }
+        else
+        {
+            secondLow  = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+            secondHigh = Sm::readRegister(pThreadState->registers,
+                                          (decoded.secondSourceRegister == kZeroRegisterIndex)
+                                              ? kZeroRegisterIndex
+                                              : (decoded.secondSourceRegister + 1U));
+        }
+
+        const std::uint64_t first =
+            (static_cast<std::uint64_t>(firstHigh) << 32) | static_cast<std::uint64_t>(firstLow);
+        const std::uint64_t second =
+            (static_cast<std::uint64_t>(secondHigh) << 32) | static_cast<std::uint64_t>(secondLow);
+        const std::uint64_t sum = first + second;
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, static_cast<std::uint32_t>(sum));
+        if (decoded.destinationRegister != kZeroRegisterIndex)
+        {
+            Sm::writeRegister(
+                pThreadState->registers, decoded.destinationRegister + 1U, static_cast<std::uint32_t>(sum >> 32));
         }
 
         pThreadState->programCounter += kInstructionWordBytes;
