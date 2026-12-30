@@ -691,6 +691,54 @@ inline constexpr std::uint16_t kOpcodeUselImmediate = 0x7887U;
 // Evidence control word stored in bytes 8 through 15 of USEL, before the select predicate field.
 inline constexpr std::uint64_t kUselImmediateInstructionHi = 0x000fcc000c000000ULL;
 
+// IADD.64 Rd, Ra, Rb
+// 64-bit integer add of two general-purpose register pairs.
+// lo[11:0] = 0x235, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination general-purpose register. The 64-bit result is written to this register and the next one.
+// lo[31:24] = first source general-purpose register. The first source is the 64-bit pair of this register and the next
+// one.
+// lo[39:32] = second source general-purpose register. The second source is the 64-bit pair of this register and the
+// next one.
+// lo[63:40] = 0 in the admitted dumps. lo[63] = 1 negates the register second source, printed as -Rb. That form is not
+// admitted.
+// hi[7:0] = 0 in the admitted dumps.
+// hi[8] = 1 negates the first source, printed as -Ra. That form is not admitted.
+// hi[15:8] = 0x02 in the admitted form. The carry-input form printed as IADD.64.X has hi[15:8] = 0x06 and is not
+// admitted.
+// hi[23:16] = 0x8e when the dump prints no predicate destination. A predicate destination, printed as
+// IADD.64 Rd, Pg, Ra, Rb, changes this byte and is not admitted.
+// hi[31:24] = 0x07 for a general-purpose register second source, and 0x0f for a uniform-register second source.
+// hi[40:32] = 0. Control bits in hi[45:41], hi[48:46], and hi[54:49] vary and are ignored, as are the reuse bits.
+// Each pair operand names an even register, or the zero register. An odd pair operand is an illegal instruction.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeIadd64Register = 0x7235U;
+
+// Evidence control word stored in bytes 8 through 15 of IADD.64 with a general-purpose register second source, before
+// control bits that vary between dumps.
+inline constexpr std::uint64_t kIadd64RegisterInstructionHi = 0x004fcc00078e0200ULL;
+
+// IADD.64 Rd, Ra, URb
+// 64-bit integer add of a general-purpose register pair and a uniform-register pair.
+// lo[11:0] = 0xc35, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination general-purpose register pair.
+// lo[31:24] = first source general-purpose register pair.
+// lo[39:32] = second source uniform register, an 8-bit index. The second source is the 64-bit pair of this uniform
+// register and the next one. Index 255 is the uniform zero register, printed as URZ, and the pair reads as 0.
+// lo[63:40] = 0 in the admitted dumps.
+// hi[31:24] = 0x0f, which includes hi[27] = 1 for a uniform-register second source.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodeIadd64Uniform = 0x7c35U;
+
+// Evidence control word stored in bytes 8 through 15 of IADD.64 with a uniform-register second source, before control
+// bits that vary between dumps.
+inline constexpr std::uint64_t kIadd64UniformInstructionHi = 0x002fcc000f8e0200ULL;
+
+// Low 32 bits of the control word of an admitted IADD.64 with a general-purpose register second source.
+inline constexpr std::uint64_t kIadd64RegisterInstructionHiLow = 0x078e0200ULL;
+
+// Low 32 bits of the control word of an admitted IADD.64 with a uniform-register second source.
+inline constexpr std::uint64_t kIadd64UniformInstructionHiLow = 0x0f8e0200ULL;
+
 // Evidence control word stored in bytes 8 through 15 of a three-register IADD3 whose third source is the zero register.
 // See the IADD3 bit layout above.
 inline constexpr std::uint64_t kIadd3RegisterInstructionHi = 0x004fc80007ffe0ffULL;
@@ -1341,8 +1389,11 @@ enum class DecodedOpcode : std::uint32_t
     // Select between a uniform register and an immediate by a uniform predicate.
     UselImmediate = 59,
 
+    // 64-bit integer add of register pairs.
+    Iadd64 = 60,
+
     // Opcode outside the supported subset.
-    Unsupported = 60,
+    Unsupported = 61,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1558,6 +1609,9 @@ struct DecodedInstruction
 
     // True when UIMAD takes its addend from a 32-bit immediate.
     bool uimadAddendIsImmediate;
+
+    // True when the IADD.64 second source is a uniform-register pair.
+    bool iadd64SecondSourceIsUniform;
 
     // Uniform-register addend for UIMAD, or third uniform source for UIADD3.
     std::uint32_t uniformAddendRegister;
@@ -2969,6 +3023,33 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.opcode = DecodedOpcode::EndCollective;
         }
     }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd64Register & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd64Uniform & 0x0fffU)))
+    {
+        // Admit only the plain forms: no negated source, no carry input, and no predicate destination.
+        const bool          uniformSource = opcodeBits == static_cast<std::uint16_t>(kOpcodeIadd64Uniform & 0x0fffU);
+        const std::uint64_t expectedHiLow =
+            uniformSource ? kIadd64UniformInstructionHiLow : kIadd64RegisterInstructionHiLow;
+        if (((lo >> 40) != 0ULL) || ((hi & 0xffffffffULL) != expectedHiLow))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode                      = DecodedOpcode::Iadd64;
+            decoded.destinationRegister         = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister              = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.iadd64SecondSourceIsUniform = uniformSource;
+            if (uniformSource)
+            {
+                decoded.uniformRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            }
+            else
+            {
+                decoded.secondSourceRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            }
+        }
+    }
     else
     {
         decoded.opcode = DecodedOpcode::Unsupported;
@@ -3137,6 +3218,34 @@ inline void encodeUselImmediateInstruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(selectPredicateField) & 0xfULL) << 23);
 
     storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode an IADD.64 destinationRegister, firstSourceRegister, secondSourceRegister instruction word into 16 bytes.
+inline void encodeIadd64RegisterInstruction(std::uint8_t* pOut,
+                                            std::uint32_t destinationRegister,
+                                            std::uint32_t firstSourceRegister,
+                                            std::uint32_t secondSourceRegister)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIadd64Register) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceRegister) & 0xffU) << 32);
+
+    storeInstructionWord(lo, kIadd64RegisterInstructionHi, pOut);
+}
+
+// Encode an IADD.64 destinationRegister, firstSourceRegister, uniformRegister instruction word into 16 bytes.
+inline void encodeIadd64UniformInstruction(std::uint8_t* pOut,
+                                           std::uint32_t destinationRegister,
+                                           std::uint32_t firstSourceRegister,
+                                           std::uint32_t uniformRegister)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIadd64Uniform) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(uniformRegister) & 0xffU) << 32);
+
+    storeInstructionWord(lo, kIadd64UniformInstructionHi, pOut);
 }
 
 // Encode CS2R.32 destinationRegister, SR_CgaSize.

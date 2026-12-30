@@ -215,6 +215,9 @@ private:
     // True when a decoded instruction names an illegal uniform-register index.
     static bool decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& decoded);
 
+    // True when a decoded IADD.64 names an odd register-pair operand other than the zero register.
+    static bool decodedIadd64HasIllegalRegisterPair(const DecodedInstruction& decoded);
+
     // Read accessBytes from constant-buffer bank at offset into pDst.
     GAMresult readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
                                  gmmu::Gmmu*                         pGmmu,
