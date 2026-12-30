@@ -281,6 +281,9 @@ private:
         // Uniform registers shared by the threads of this warp.
         std::uint32_t uniformRegisters[kUniformRegisterCount];
 
+        // Uniform predicates shared by the threads of this warp. UP0 through UP6.
+        bool uniformPredicates[kPredicateRegisterCount];
+
         // True when this warp has arrived at a BAR.SYNC and is waiting for the remaining warps.
         bool waitingAtBarrier;
 
