@@ -733,6 +733,77 @@ inline constexpr std::uint16_t kOpcodeIadd64Uniform = 0x7c35U;
 // bits that vary between dumps.
 inline constexpr std::uint64_t kIadd64UniformInstructionHi = 0x002fcc000f8e0200ULL;
 
+// PRMT Rd, Ra, Rc, Rb, with the selector Rc held in a general-purpose register.
+// Byte permute of the two 32-bit sources Ra and Rb.
+// The eight source bytes are numbered 0 through 7: bytes 0 through 3 are Ra from the low byte to the high byte, and
+// bytes 4 through 7 are Rb from the low byte to the high byte. The printed operand order is Rd, Ra, selector, Rb.
+// lo[11:0] = 0x216, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register Ra.
+// lo[39:32] = selector general-purpose register Rc.
+// lo[63:40] = 0 in the dumps. Setting these bits still executes as PRMT.
+// hi[7:0] = second source general-purpose register Rb.
+// hi[10:8] = permute mode: 0 default, 1 F4E, 2 B4E, 3 RC8, 4 ECL, 5 ECR, 6 RC16. Mode 7 is an illegal instruction.
+// hi[27] = 0. Setting hi[27] is an illegal instruction.
+// Opcode in the first two little-endian bytes of the instruction word.
+inline constexpr std::uint16_t kOpcodePrmtRegister = 0x7216U;
+
+// PRMT Rd, Ra, imm, Rb
+// Byte permute with a 32-bit immediate selector.
+// lo[11:0] = 0x816, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination. lo[31:24] = first source Ra.
+// lo[63:32] = immediate selector. Only the low 16 bits take part in the default mode, and only the low 2 bits in the
+// other modes.
+// hi[7:0] = second source Rb. hi[10:8] = permute mode. hi[27] = 0.
+inline constexpr std::uint16_t kOpcodePrmtImmediate = 0x7816U;
+
+// PRMT Rd, Ra, URc, Rb
+// Byte permute with the selector held in a uniform register.
+// lo[11:0] = 0xc16, opcode bits. lo[15:12] = predicate field.
+// lo[23:16] = destination. lo[31:24] = first source Ra.
+// lo[39:32] = selector uniform register URc, an 8-bit index. Index 255 is the uniform zero register.
+// lo[63:40] = 0 in the dumps.
+// hi[7:0] = second source Rb. hi[10:8] = permute mode.
+// hi[27] = 1. Clearing hi[27] is an illegal instruction.
+inline constexpr std::uint16_t kOpcodePrmtUniform = 0x7c16U;
+
+// Evidence control-word base for PRMT with a general-purpose register or immediate selector, before the mode is placed
+// in hi[10:8] and the second source is placed in hi[7:0].
+inline constexpr std::uint64_t kPrmtInstructionHiBase = 0x001fca0000000000ULL;
+
+// Evidence control-word base for PRMT with a uniform-register selector, before the mode and the second source.
+inline constexpr std::uint64_t kPrmtUniformInstructionHiBase = 0x001fca0008000000ULL;
+
+// Permute mode in hi[10:8].
+// F4E, B4E, RC8, ECL, ECR, and RC16 use only the low 2 bits of the selector and do not sign-extend.
+// Default mode: the selector holds four 4-bit digits, one for each output byte, in selector[3:0], selector[7:4],
+// selector[11:8], and selector[15:12]. The low 3 bits of a digit select source byte 0 through 7. When the high bit of
+// the digit is 0, that byte is copied. When the high bit is 1, the byte is replaced by 0x00 or 0xff according to the
+// sign bit of that byte.
+inline constexpr std::uint32_t kPrmtModeDefault = 0U;
+
+// F4E, forward four extract: output byte j takes source byte (selector & 3) + j.
+inline constexpr std::uint32_t kPrmtModeForwardFourExtract = 1U;
+
+// B4E, backward four extract: output byte j takes source byte ((selector & 3) - j) modulo 8.
+inline constexpr std::uint32_t kPrmtModeBackwardFourExtract = 2U;
+
+// RC8, replicate 8 bits: every output byte takes source byte selector & 3.
+inline constexpr std::uint32_t kPrmtModeReplicateEight = 3U;
+
+// ECL, edge clamp left: output byte j takes source byte max(j, selector & 3).
+inline constexpr std::uint32_t kPrmtModeEdgeClampLeft = 4U;
+
+// ECR, edge clamp right: output byte j takes source byte min(j, selector & 3).
+inline constexpr std::uint32_t kPrmtModeEdgeClampRight = 5U;
+
+// RC16, replicate 16 bits: an even selector repeats source bytes 0 and 1, and an odd selector repeats source bytes
+// 2 and 3.
+inline constexpr std::uint32_t kPrmtModeReplicateSixteen = 6U;
+
+// Mode 7 is an illegal instruction.
+inline constexpr std::uint32_t kPrmtModeIllegal = 7U;
+
 // Low 32 bits of the control word of an admitted IADD.64 with a general-purpose register second source.
 inline constexpr std::uint64_t kIadd64RegisterInstructionHiLow = 0x078e0200ULL;
 
@@ -929,6 +1000,19 @@ enum class UmovSourceKind : std::uint32_t
 
     // Source is a uniform register.
     UniformRegister = 1,
+};
+
+/** Selector kind for a decoded PRMT instruction. */
+enum class PrmtSelectorKind : std::uint32_t
+{
+    // Selector is a general-purpose register.
+    Register = 0,
+
+    // Selector is a 32-bit immediate in the instruction word.
+    Immediate = 1,
+
+    // Selector is a uniform register.
+    UniformRegister = 2,
 };
 
 /** Decoded form of one supported instruction word. */
@@ -1392,8 +1476,11 @@ enum class DecodedOpcode : std::uint32_t
     // 64-bit integer add of register pairs.
     Iadd64 = 60,
 
+    // Byte permute of two general-purpose registers.
+    Prmt = 61,
+
     // Opcode outside the supported subset.
-    Unsupported = 61,
+    Unsupported = 62,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1498,7 +1585,7 @@ struct DecodedInstruction
     // True when BAR.SYNC uses the DEFER_BLOCKING form admitted by the decoder.
     bool barDeferBlocking;
 
-    // Byte-permute selector for UPRMT.
+    // Byte-permute selector for UPRMT. For PRMT, the immediate selector, or the general-purpose register that holds it.
     std::uint32_t permuteSelector;
 
     // 8-bit logic LUT for LOP3.
@@ -1612,6 +1699,12 @@ struct DecodedInstruction
 
     // True when the IADD.64 second source is a uniform-register pair.
     bool iadd64SecondSourceIsUniform;
+
+    // Selector kind for PRMT.
+    PrmtSelectorKind prmtSelectorKind;
+
+    // Permute mode from PRMT hi[10:8].
+    std::uint32_t prmtMode;
 
     // Uniform-register addend for UIMAD, or third uniform source for UIADD3.
     std::uint32_t uniformAddendRegister;
@@ -3050,6 +3143,42 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             }
         }
     }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodePrmtRegister & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodePrmtImmediate & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodePrmtUniform & 0x0fffU)))
+    {
+        const bool          uniformSelector = opcodeBits == static_cast<std::uint16_t>(kOpcodePrmtUniform & 0x0fffU);
+        const bool          uniformBit      = ((hi >> 27) & 0x1ULL) != 0U;
+        const std::uint32_t mode            = static_cast<std::uint32_t>((hi >> 8) & 0x7U);
+        if ((mode == kPrmtModeIllegal) || (uniformBit != uniformSelector))
+        {
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
+        }
+        else
+        {
+            decoded.opcode               = DecodedOpcode::Prmt;
+            decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister       = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.secondSourceRegister = static_cast<std::uint32_t>(hi & 0xffU);
+            decoded.prmtMode             = mode;
+            if (opcodeBits == static_cast<std::uint16_t>(kOpcodePrmtImmediate & 0x0fffU))
+            {
+                decoded.prmtSelectorKind = PrmtSelectorKind::Immediate;
+                decoded.permuteSelector  = static_cast<std::uint32_t>(lo >> 32);
+            }
+            else if (uniformSelector)
+            {
+                decoded.prmtSelectorKind = PrmtSelectorKind::UniformRegister;
+                decoded.uniformRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            }
+            else
+            {
+                decoded.prmtSelectorKind = PrmtSelectorKind::Register;
+                decoded.permuteSelector  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            }
+        }
+    }
     else
     {
         decoded.opcode = DecodedOpcode::Unsupported;
@@ -3139,8 +3268,8 @@ inline void encodeUiadd3Instruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
                              ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
                              ((static_cast<std::uint64_t>(secondSourceUniformRegister) & 0xffU) << 32);
-    std::uint64_t hi = kUiadd3InstructionHi;
-    hi               = (hi & ~0xffULL) | (static_cast<std::uint64_t>(thirdSourceUniformRegister) & 0xffULL);
+    std::uint64_t       hi = kUiadd3InstructionHi;
+    hi                     = (hi & ~0xffULL) | (static_cast<std::uint64_t>(thirdSourceUniformRegister) & 0xffULL);
     if (negateFirstSource)
     {
         hi |= 1ULL << 8;
@@ -3246,6 +3375,60 @@ inline void encodeIadd64UniformInstruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(uniformRegister) & 0xffU) << 32);
 
     storeInstructionWord(lo, kIadd64UniformInstructionHi, pOut);
+}
+
+// Encode PRMT destinationRegister, firstSourceRegister, selectorRegister, secondSourceRegister with permute mode.
+inline void encodePrmtRegisterInstruction(std::uint8_t* pOut,
+                                          std::uint32_t destinationRegister,
+                                          std::uint32_t firstSourceRegister,
+                                          std::uint32_t selectorRegister,
+                                          std::uint32_t secondSourceRegister,
+                                          std::uint32_t mode = kPrmtModeDefault)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodePrmtRegister) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(selectorRegister) & 0xffU) << 32);
+    const std::uint64_t hi = kPrmtInstructionHiBase | ((static_cast<std::uint64_t>(mode) & 0x7ULL) << 8) |
+                             (static_cast<std::uint64_t>(secondSourceRegister) & 0xffULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode PRMT destinationRegister, firstSourceRegister, immediate selector, secondSourceRegister with permute mode.
+inline void encodePrmtImmediateInstruction(std::uint8_t* pOut,
+                                           std::uint32_t destinationRegister,
+                                           std::uint32_t firstSourceRegister,
+                                           std::uint32_t selector,
+                                           std::uint32_t secondSourceRegister,
+                                           std::uint32_t mode = kPrmtModeDefault)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodePrmtImmediate) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(selector) << 32);
+    const std::uint64_t hi = kPrmtInstructionHiBase | ((static_cast<std::uint64_t>(mode) & 0x7ULL) << 8) |
+                             (static_cast<std::uint64_t>(secondSourceRegister) & 0xffULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode PRMT destinationRegister, firstSourceRegister, selectorUniformRegister, secondSourceRegister with mode.
+inline void encodePrmtUniformInstruction(std::uint8_t* pOut,
+                                         std::uint32_t destinationRegister,
+                                         std::uint32_t firstSourceRegister,
+                                         std::uint32_t selectorUniformRegister,
+                                         std::uint32_t secondSourceRegister,
+                                         std::uint32_t mode = kPrmtModeDefault)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodePrmtUniform) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(selectorUniformRegister) & 0xffU) << 32);
+    const std::uint64_t hi = kPrmtUniformInstructionHiBase | ((static_cast<std::uint64_t>(mode) & 0x7ULL) << 8) |
+                             (static_cast<std::uint64_t>(secondSourceRegister) & 0xffULL);
+
+    storeInstructionWord(lo, hi, pOut);
 }
 
 // Encode CS2R.32 destinationRegister, SR_CgaSize.
@@ -3462,7 +3645,7 @@ inline void encodeBraInstruction(std::uint8_t* pOut,
     const std::uint64_t hiExt  = (raw >> 38) & 0x3ffffULL;
     const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeBra) | (mid << 16) | (loHigh << 34);
     const std::uint64_t hi     = (kBraInstructionHi & ~0x07800000ULL) |
-                             ((static_cast<std::uint64_t>(secondPredicateField) & 0xfULL) << 23) | hiExt;
+                                 ((static_cast<std::uint64_t>(secondPredicateField) & 0xfULL) << 23) | hiExt;
 
     storeInstructionWord(lo, hi, pOut);
 }
@@ -3510,13 +3693,13 @@ inline void encodeIsetpRegisterInstruction(std::uint8_t* pOut,
     const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpRegister) |
                              ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
                              ((static_cast<std::uint64_t>(secondSourceRegister) & 0xffU) << 32);
-    std::uint64_t hi = buildIsetpInstructionHi(kIsetpRegisterInstructionHiControl,
-                                               compareCode,
-                                               modeCode,
-                                               destinationPredicate,
-                                               firstSourcePredicate,
-                                               secondPredicateIsPt,
-                                               secondPredicateCode);
+    std::uint64_t       hi = buildIsetpInstructionHi(kIsetpRegisterInstructionHiControl,
+                                                     compareCode,
+                                                     modeCode,
+                                                     destinationPredicate,
+                                                     firstSourcePredicate,
+                                                     secondPredicateIsPt,
+                                                     secondPredicateCode);
     if (secondPredicateIsPt)
     {
         hi |= (0x03ULL << 24);
@@ -3539,13 +3722,13 @@ inline void encodeIsetpImmediateInstruction(std::uint8_t* pOut,
     const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpImmediate) |
                              ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
                              (static_cast<std::uint64_t>(immediate) << 32);
-    std::uint64_t hi = buildIsetpInstructionHi(kIsetpImmediateInstructionHiControl,
-                                               compareCode,
-                                               modeCode,
-                                               destinationPredicate,
-                                               firstSourcePredicate,
-                                               secondPredicateIsPt,
-                                               secondPredicateCode);
+    std::uint64_t       hi = buildIsetpInstructionHi(kIsetpImmediateInstructionHiControl,
+                                                     compareCode,
+                                                     modeCode,
+                                                     destinationPredicate,
+                                                     firstSourcePredicate,
+                                                     secondPredicateIsPt,
+                                                     secondPredicateCode);
     if (secondPredicateIsPt)
     {
         hi |= (0x03ULL << 24);
@@ -3568,13 +3751,13 @@ inline void encodeIsetpUniformInstruction(std::uint8_t* pOut,
     const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeIsetpUniform) |
                              ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
                              ((static_cast<std::uint64_t>(uniformRegister) & 0xffU) << 32);
-    std::uint64_t hi = buildIsetpInstructionHi(kIsetpUniformInstructionHiControl,
-                                               compareCode,
-                                               modeCode,
-                                               destinationPredicate,
-                                               firstSourcePredicate,
-                                               secondPredicateIsPt,
-                                               secondPredicateCode);
+    std::uint64_t       hi = buildIsetpInstructionHi(kIsetpUniformInstructionHiControl,
+                                                     compareCode,
+                                                     modeCode,
+                                                     destinationPredicate,
+                                                     firstSourcePredicate,
+                                                     secondPredicateIsPt,
+                                                     secondPredicateCode);
     if (secondPredicateIsPt)
     {
         hi |= (0x0bULL << 24);
@@ -3595,10 +3778,10 @@ inline void encodeStsInstruction(std::uint8_t* pOut,
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0xffffffU;
     const std::uint64_t lo    = static_cast<std::uint64_t>(memoryHasUniformBase ? kOpcodeStsUniform : kOpcodeSts) |
-                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
-                             ((static_cast<std::uint64_t>(dataRegister) & 0xffU) << 32) |
-                             (static_cast<std::uint64_t>(imm24) << 40);
-    std::uint64_t hi = 0;
+                                ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                                ((static_cast<std::uint64_t>(dataRegister) & 0xffU) << 32) |
+                                (static_cast<std::uint64_t>(imm24) << 40);
+    std::uint64_t       hi    = 0;
     if (memoryHasUniformBase)
     {
         hi = ((accessBytes == 8U) ? kSts64UniformInstructionHiBase : kSts32UniformInstructionHiBase) |
@@ -3815,7 +3998,7 @@ inline void encodeWarpSyncCollectiveInstruction(std::uint8_t* pOut,
     const std::uint64_t loHigh = (raw >> 8) & 0x3fffffffULL;
     const std::uint64_t hiExt  = (raw >> 38) & 0x3ffffULL;
     const std::uint64_t lo     = static_cast<std::uint64_t>(kOpcodeWarpSync) | (mid << 16) |
-                             ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24) | (loHigh << 34);
+                                 ((static_cast<std::uint64_t>(laneMaskRegister) & 0xffULL) << 24) | (loHigh << 34);
     // hi[22] selects COLLECTIVE; hi[17:0] carries the remaining signed offset bits.
     const std::uint64_t hiWord = 0x000fea0003c00000ULL | hiExt;
 
@@ -3861,10 +4044,10 @@ inline void encodeAtomEAddStrongGpuInstruction(std::uint8_t* pOut,
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0x00ffffffU;
     const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeAtomEAddStrongGpu) |
-                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
-                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
-                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 32) |
-                             (static_cast<std::uint64_t>(imm24) << 40);
+                                ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                                ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                                ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 32) |
+                                (static_cast<std::uint64_t>(imm24) << 40);
     const std::uint64_t hi =
         (0x000ea200081ee1c4ULL & ~0xffULL) | (static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffULL);
     storeInstructionWord(lo, hi, pOut);
@@ -3879,10 +4062,10 @@ inline void encodeLdEStrongGpuInstruction(std::uint8_t* pOut,
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0x00ffffffU;
     const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeLdEStrongGpu) |
-                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
-                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
-                             ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffU) << 32) |
-                             (static_cast<std::uint64_t>(imm24) << 40);
+                                ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                                ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                                ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffU) << 32) |
+                                (static_cast<std::uint64_t>(imm24) << 40);
     storeInstructionWord(lo, 0x000ea8000c10f900ULL, pOut);
 }
 

@@ -146,6 +146,9 @@ bool Sm::decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& d
                Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
     case DecodedOpcode::Iadd64:
         return decoded.iadd64SecondSourceIsUniform && Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Prmt:
+        return (decoded.prmtSelectorKind == PrmtSelectorKind::UniformRegister) &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
     case DecodedOpcode::Imad:
     case DecodedOpcode::ImadWide:
         if ((decoded.imadSecondSourceKind == ImadSecondSourceKind::UniformRegister) &&
@@ -2378,6 +2381,86 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                 pThreadState->registers, decoded.destinationRegister + 1U, static_cast<std::uint32_t>(sum >> 32));
         }
 
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
+    else if (decoded.opcode == DecodedOpcode::Prmt)
+    {
+        // Read every source before writing, because the destination can be a source or the selector register.
+        const std::uint32_t a        = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t b        = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        std::uint32_t       selector = 0U;
+
+        if (decoded.prmtSelectorKind == PrmtSelectorKind::Immediate)
+        {
+            selector = decoded.permuteSelector;
+        }
+        else if (decoded.prmtSelectorKind == PrmtSelectorKind::UniformRegister)
+        {
+            selector = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+        else
+        {
+            selector = Sm::readRegister(pThreadState->registers, decoded.permuteSelector);
+        }
+
+        std::uint32_t resultValue = 0U;
+        for (std::uint32_t byteIndex = 0U; byteIndex < 4U; ++byteIndex)
+        {
+            std::uint32_t sourceIndex = 0U;
+            bool          signExtend  = false;
+
+            if (decoded.prmtMode == kPrmtModeDefault)
+            {
+                const std::uint32_t select = (selector >> (4U * byteIndex)) & 0xfU;
+                sourceIndex                = select & 0x7U;
+                signExtend                 = (select & 0x8U) != 0U;
+            }
+            else if (decoded.prmtMode == kPrmtModeForwardFourExtract)
+            {
+                sourceIndex = (selector & 0x3U) + byteIndex;
+            }
+            else if (decoded.prmtMode == kPrmtModeBackwardFourExtract)
+            {
+                sourceIndex = ((selector & 0x3U) - byteIndex) & 0x7U;
+            }
+            else if (decoded.prmtMode == kPrmtModeReplicateEight)
+            {
+                sourceIndex = selector & 0x3U;
+            }
+            else if (decoded.prmtMode == kPrmtModeEdgeClampLeft)
+            {
+                const std::uint32_t control = selector & 0x3U;
+                sourceIndex                 = (byteIndex > control) ? byteIndex : control;
+            }
+            else if (decoded.prmtMode == kPrmtModeEdgeClampRight)
+            {
+                const std::uint32_t control = selector & 0x3U;
+                sourceIndex                 = (byteIndex < control) ? byteIndex : control;
+            }
+            else
+            {
+                sourceIndex = (byteIndex & 0x1U) + (((selector & 0x1U) != 0U) ? 2U : 0U);
+            }
+
+            std::uint32_t sourceByte = 0U;
+            if (sourceIndex <= 3U)
+            {
+                sourceByte = (a >> (8U * sourceIndex)) & 0xffU;
+            }
+            else
+            {
+                sourceByte = (b >> (8U * (sourceIndex - 4U))) & 0xffU;
+            }
+
+            if (signExtend)
+            {
+                sourceByte = ((sourceByte & 0x80U) != 0U) ? 0xffU : 0x00U;
+            }
+
+            resultValue |= sourceByte << (8U * byteIndex);
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, resultValue);
         pThreadState->programCounter += kInstructionWordBytes;
     }
     else
