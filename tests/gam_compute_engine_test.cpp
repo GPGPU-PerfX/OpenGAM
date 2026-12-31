@@ -11684,3 +11684,176 @@ TEST_F(GamComputeEngineTest, PrmtIllegalModeAndUniformSelectorFault)
     EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(5)->isFaulted());
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, Hfma2ImmediateFormMaterializesPackedHalves)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    constexpr std::uint32_t kWords = 25U;
+    std::uint8_t            program[gam::sm::kInstructionWordBytes * kWords];
+    // Program:
+    //   R4:R5 = result address
+    //   HFMA2 R10, -RZ, RZ, 0, 0                         R10 = 0x00000000
+    //   HFMA2 R11, -RZ, RZ, 0, 1.1920928955078125e-07    R11 = 0x00000002
+    //   HFMA2 R12, -RZ, RZ, 0, 1.78813934326171875e-07   R12 = 0x00000003
+    //   HFMA2 R13, -RZ, RZ, 0, -0.060943603515625        R13 = 0x0000abcd
+    //   HFMA2 R14, -RZ, RZ, -7096, -7096                 R14 = 0xeeeeeeee
+    //   HFMA2 R15, -RZ, RZ, -QNAN, -QNAN                 R15 = 0x7fff7fff, each NaN half becomes 0x7fff
+    //   HFMA2 R16, -RZ, RZ, +QNAN, payload               R16 = 0x7fff1234, the low half is not a NaN
+    //   HFMA2 R17, -RZ, RZ, -0.0, -0.0                   R17 = 0x80008000, signed zeros are kept
+    //   HFMA2 R18, -RZ, RZ, denormal, denormal           R18 = 0x00010001, denormals are kept
+    //   HFMA2 RZ, -RZ, RZ, 0, -0.060943603515625         the zero-register destination discards the result
+    //   MOV R19, 0x13579bdf                              R19 = 0x13579bdf
+    //   @!PT HFMA2 R19, -RZ, RZ, 0, -0.060943603515625   the false predicate leaves R19 unchanged
+    //   store R10 through R19
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 0x00000000U);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 11U, 0x00000002U);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 12U, 0x00000003U);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 13U, 0x0000abcdU);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 14U, 0xeeeeeeeeU);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 15U, 0xffffffffU);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 16U, 0x7fc01234U);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 17U, 0x80008000U);
+    gam::sm::encodeHfma2ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 18U, 0x00010001U);
+    gam::sm::encodeHfma2ImmediateInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), gam::sm::kZeroRegisterIndex, 0x0000abcdU);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 19U, 0x13579bdfU);
+    std::uint8_t* pPredicated = program + (gam::sm::kInstructionWordBytes * w++);
+    gam::sm::encodeHfma2ImmediateInstruction(pPredicated, 19U, 0x0000abcdU);
+    pPredicated[1]               = static_cast<std::uint8_t>(pPredicated[1] | 0xf0U);
+    const std::uint32_t stored[] = {10U, 11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U, 19U};
+    for (std::uint32_t i = 0U; i < 10U; ++i)
+    {
+        gam::sm::encodeStgE32DescriptorInstruction(
+            program + (gam::sm::kInstructionWordBytes * w++), 10U, 4U, static_cast<std::int32_t>(i * 4U), stored[i]);
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    ASSERT_EQ(w, kWords);
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x5a5a5a5aU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[10] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    const std::uint32_t expected[10] = {0x00000000U,
+                                        0x00000002U,
+                                        0x00000003U,
+                                        0x0000abcdU,
+                                        0xeeeeeeeeU,
+                                        0x7fff7fffU,
+                                        0x7fff1234U,
+                                        0x80008000U,
+                                        0x00010001U,
+                                        0x13579bdfU};
+    for (std::uint32_t i = 0U; i < 10U; ++i)
+    {
+        EXPECT_EQ(results[i], expected[i]) << "result " << i;
+    }
+
+    // HFMA2 R3, -RZ, RZ, 0, 0 from the compiler dump: lo 0x00000000ff037431, hi 0x000fe200000001ff.
+    const std::uint8_t dumpWord[gam::sm::kInstructionWordBytes] = {
+        0x31, 0x74, 0x03, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x01, 0x00, 0x00, 0x00, 0xe2, 0x0f, 0x00};
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpWord);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Hfma2);
+        EXPECT_EQ(decoded.destinationRegister, 3U);
+        EXPECT_EQ(decoded.immediate, 0U);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeHfma2ImmediateInstruction(word, 5U, 0x0000abcdU);
+    std::uint64_t encodedLo = 0;
+    std::uint64_t encodedHi = 0;
+    std::memcpy(&encodedLo, word, sizeof(encodedLo));
+    std::memcpy(&encodedHi, word + 8, sizeof(encodedHi));
+    EXPECT_EQ(encodedLo, 0x0000abcdff057431ULL);
+    EXPECT_EQ(encodedHi, 0x000fe200000001ffULL);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, Hfma2IllegalEncodingsFaultBeforeThePredicate)
+{
+    const std::uint32_t illegalBits[] = {10U, 14U, 17U, 27U};
+    for (std::uint32_t i = 0U; i < 4U; ++i)
+    {
+        setupChannel(i + 1U);
+        std::uint8_t program[gam::sm::kInstructionWordBytes * 2U];
+        // Program:
+        //   @!PT HFMA2 R5, -RZ, RZ, 0, -0.060943603515625 with one illegal control bit
+        //   EXIT
+        gam::sm::encodeHfma2ImmediateInstruction(program, 5U, 0x0000abcdU);
+        program[1]              = static_cast<std::uint8_t>(program[1] | 0xf0U);
+        const std::uint32_t bit = illegalBits[i];
+        program[8U + (bit / 8U)] =
+            static_cast<std::uint8_t>(program[8U + (bit / 8U)] | static_cast<std::uint8_t>(1U << (bit % 8U)));
+        gam::sm::encodeExitInstruction(program + gam::sm::kInstructionWordBytes);
+        {
+            const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(program);
+            EXPECT_TRUE(decoded.illegalInstructionEncoding);
+        }
+        writeProgramBytes(0, program, sizeof(program));
+        fillSemaphorePage(0x00);
+        std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+        encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+        writeQmdAtVirt(kQmdVirtBase, qmd);
+        EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+        EXPECT_TRUE(getChannel(i + 1U)->isFaulted()) << "illegal bit " << bit;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, Hfma2UndumpedRegisterAndModifierFormsStayUnsupported)
+{
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+
+    // Register-source HFMA2 R5, R4, R5, R0 uses opcode 0x7231 and is not the dumped immediate form.
+    gam::sm::encodeHfma2ImmediateInstruction(word, 5U, 0U);
+    word[0] = 0x31U;
+    word[1] = 0x72U;
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+
+    // HFMA2.SAT is a modifier form that is not in the dumped kernels.
+    gam::sm::encodeHfma2ImmediateInstruction(word, 5U, 0x0000abcdU);
+    word[9] = static_cast<std::uint8_t>(word[9] | 0x20U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+
+    // A first source other than -RZ is not the dumped materialization form.
+    gam::sm::encodeHfma2ImmediateInstruction(word, 5U, 0x0000abcdU);
+    word[3] = 0x06U;
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+}

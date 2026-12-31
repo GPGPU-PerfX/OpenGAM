@@ -2070,6 +2070,24 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, decoded.immediate);
         pThreadState->programCounter += kInstructionWordBytes;
     }
+    else if (decoded.opcode == DecodedOpcode::Hfma2)
+    {
+        // The admitted form is HFMA2 Rd, -RZ, RZ, immHigh, immLow. A NaN half becomes 0x7fff; other halves are kept.
+        std::uint32_t result = 0U;
+        for (std::uint32_t half = 0U; half < 2U; ++half)
+        {
+            std::uint32_t       bits     = (decoded.immediate >> (half * 16U)) & 0xffffU;
+            const std::uint32_t exponent = (bits >> 10U) & 0x1fU;
+            const std::uint32_t mantissa = bits & 0x3ffU;
+            if ((exponent == 0x1fU) && (mantissa != 0U))
+            {
+                bits = 0x7fffU;
+            }
+            result |= bits << (half * 16U);
+        }
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, result);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
     else if (decoded.opcode == DecodedOpcode::Redux)
     {
         const std::uint64_t reducePc = pThreadState->programCounter;
