@@ -1479,8 +1479,11 @@ enum class DecodedOpcode : std::uint32_t
     // Byte permute of two general-purpose registers.
     Prmt = 61,
 
+    // Packed half multiply-add that materializes a 32-bit immediate from -RZ, RZ, and the immediate pair.
+    Hfma2 = 62,
+
     // Opcode outside the supported subset.
-    Unsupported = 62,
+    Unsupported = 63,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1888,6 +1891,34 @@ inline constexpr std::uint16_t kOpcodeLeaHiRegister = 0x7211U;
 // hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[58] and hi[59] print .reuse on the first and second
 // sources. hi[63:55] = 0 aside from those reuse bits.
 inline constexpr std::uint16_t kOpcodeHfma2Mma = 0x7435U;
+
+// HFMA2 Rd, -RZ, RZ, immHigh, immLow
+// Packed half-precision multiply-add. Each 32-bit register holds two binary16 values: bits [15:0] are the low half and
+// bits [31:16] are the high half.
+// The admitted form multiplies the negated zero register by the zero register and adds the packed immediate pair.
+// The product of -0 and +0 is -0. Adding that product to a nonzero immediate half leaves the half unchanged, including
+// the sign of a zero half, an infinity, and a denormal. A NaN immediate half is written as the canonical quiet NaN
+// 0x7fff, without the input sign or payload.
+// lo[11:0] = 0x431, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register, 0xff for the zero register. The decoder admits only 0xff.
+// lo[47:32] = low 16-bit immediate half, printed as the last operand. lo[63:48] = high 16-bit immediate half,
+// printed as the operand before it.
+// hi[7:0] = second source general-purpose register, 0xff for the zero register. The decoder admits only 0xff.
+// hi[8] = 1 when the first source is negated. The dumped form negates the zero register. The decoder admits only the
+// negated form.
+// hi[9] = 1 prints the first source as -|Ra|. hi[11] selects a half swizzle printed as .H0_H0.
+// hi[12] prints .FMZ, hi[13] prints .SAT, hi[15] prints .RELU, and hi[16] prints .FTZ.
+// hi[18] and hi[22] select half swizzles of the second source. hi[19] = 1 prints the second source as |Rb|.
+// hi[20] = 1 negates the second source. hi[21] prints .BF16_V2.
+// These modifier and swizzle bits are not in the dumped form. The decoder leaves them unsupported.
+// hi[10] prints .INVALID1 on the first source, hi[14] prints .F32, and hi[17] prints .F32 on the second source.
+// hi[27] is not a printed modifier. hi[10], hi[14], hi[17], and hi[27] are illegal encodings.
+// hi[26:23] = 0 in the dumped form. Setting these bits still executes as the admitted form.
+// hi[31:28] = 0 in the dumped form. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[63:55] = 0 in the dumped form.
+inline constexpr std::uint16_t kOpcodeHfma2            = 0x7431U;
+inline constexpr std::uint64_t kHfma2InstructionHiBase = 0x000fe200000001ffULL;
 
 // REDUX URd, Ra
 // REDUX.OR URd, Ra
@@ -2997,6 +3028,32 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
         }
     }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeHfma2 & 0x0fffU))
+    {
+        const std::uint32_t firstSource  = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        const std::uint32_t secondSource = static_cast<std::uint32_t>(hi & 0xffULL);
+        const bool          negateFirst  = ((hi >> 8) & 0x1ULL) != 0ULL;
+        const bool          illegalBit   = (((hi >> 10) & 0x1ULL) != 0ULL) || (((hi >> 14) & 0x1ULL) != 0ULL) ||
+                                (((hi >> 17) & 0x1ULL) != 0ULL) || (((hi >> 27) & 0x1ULL) != 0ULL);
+        const std::uint64_t modifierBits = hi & ((0x1ULL << 9) | (0x1ULL << 11) | (0x1ULL << 12) | (0x1ULL << 13) |
+                                                 (0x1ULL << 15) | (0x1ULL << 16) | (0x1fULL << 18));
+        if (illegalBit)
+        {
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
+        }
+        else if ((firstSource != kZeroRegisterIndex) || (secondSource != kZeroRegisterIndex) || !negateFirst ||
+                 (modifierBits != 0ULL))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode              = DecodedOpcode::Hfma2;
+            decoded.destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
+        }
+    }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeRedux & 0x0fffU))
     {
         const std::uint32_t operation = static_cast<std::uint32_t>((hi >> 14) & 0x3ULL);
@@ -3375,6 +3432,18 @@ inline void encodeIadd64UniformInstruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(uniformRegister) & 0xffU) << 32);
 
     storeInstructionWord(lo, kIadd64UniformInstructionHi, pOut);
+}
+
+// Encode HFMA2 destinationRegister, -RZ, RZ, immediateHigh, immediateLow.
+inline void encodeHfma2ImmediateInstruction(std::uint8_t* pOut,
+                                            std::uint32_t destinationRegister,
+                                            std::uint32_t immediate)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeHfma2) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) | (0xffULL << 24) |
+                             (static_cast<std::uint64_t>(immediate) << 32);
+
+    storeInstructionWord(lo, kHfma2InstructionHiBase, pOut);
 }
 
 // Encode PRMT destinationRegister, firstSourceRegister, selectorRegister, secondSourceRegister with permute mode.
