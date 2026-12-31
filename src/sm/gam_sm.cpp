@@ -621,6 +621,19 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
             pThreadState->programCounter + kInstructionWordBytes +
             static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits) * 4);
     }
+    else if (decoded.opcode == DecodedOpcode::BraU)
+    {
+        if (evaluateInstructionPredicate(decoded.firstSourcePredicate, pWarp->uniformPredicates))
+        {
+            pThreadState->programCounter =
+                pThreadState->programCounter + kInstructionWordBytes +
+                static_cast<std::uint64_t>(static_cast<std::int64_t>(decoded.branchOffset4ByteUnits) * 4);
+        }
+        else
+        {
+            pThreadState->programCounter += kInstructionWordBytes;
+        }
+    }
     else if (decoded.opcode == DecodedOpcode::Isetp)
     {
         const std::uint32_t left  = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
