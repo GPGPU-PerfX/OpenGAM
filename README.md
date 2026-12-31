@@ -46,12 +46,17 @@ Releases are a periodic, explicit port of `develop` onto `master`. There is no a
 - Ninja, if you want the default generator (`build.sh` uses Ninja when `ninja` is on PATH)
 - The official GoogleTest v1.17.0 release, checked out as a git submodule at
   `third_party/googletest`
+- clang-format 18.1.8, used by CI to check first-party C/C++ formatting. The Ubuntu
+  `clang-format` package is 14.0.0 and does not match this check.
 
 On Ubuntu:
 
 ```bash
 sudo apt-get install cmake g++ ninja-build
+python3 -m pip install --user clang-format==18.1.8
 ```
+
+The user install puts `clang-format` in `~/.local/bin`. That directory must be on `PATH`.
 
 On macOS, install the Xcode Command Line Tools for the compiler, and CMake and Ninja (for example
 with Homebrew: `brew install cmake ninja`).
