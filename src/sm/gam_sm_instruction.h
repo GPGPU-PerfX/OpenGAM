@@ -1482,8 +1482,11 @@ enum class DecodedOpcode : std::uint32_t
     // Packed half multiply-add that materializes a 32-bit immediate from -RZ, RZ, and the immediate pair.
     Hfma2 = 62,
 
+    // 32-bit global-memory atomic through a descriptor.
+    AtomG = 63,
+
     // Opcode outside the supported subset.
-    Unsupported = 63,
+    Unsupported = 64,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1759,6 +1762,14 @@ inline std::int32_t signExtend24(std::uint32_t value)
     const std::uint32_t masked = value & 0xffffffU;
 
     return static_cast<std::int32_t>(masked << 8) >> 8;
+}
+
+// Sign-extend a 23-bit immediate stored in the low 23 bits of value.
+inline std::int32_t signExtend23(std::uint32_t value)
+{
+    const std::uint32_t masked = value & 0x7fffffU;
+
+    return static_cast<std::int32_t>(masked << 9) >> 9;
 }
 
 // Sign-extend a 30-bit value stored in the low 30 bits of value.
@@ -2061,6 +2072,48 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // hi[31:27] = 1. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
 // The descriptor contents are not read and do not take part in the address.
+
+// ATOMG.E.ADD.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
+// ATOMG.E.MIN.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
+// ATOMG.E.MAX.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
+// ATOMG.E.AND.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
+// ATOMG.E.OR.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
+// ATOMG.E.XOR.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
+// ATOMG.E.EXCH.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
+// 32-bit atomic read-modify-write in global memory through a descriptor. The G in ATOMG names the global address
+// space: the address is a global virtual address, and the instruction does not select shared memory through the
+// shared window the way the generic ATOM does.
+// E names the access width. The dumped forms are 32-bit.
+// The operation names say how the value in memory is combined with Rb:
+// ADD stores the 32-bit sum, MIN stores the smaller unsigned value, MAX stores the larger unsigned value,
+// AND stores the bitwise and, OR stores the bitwise or, XOR stores the bitwise exclusive or, and EXCH stores Rb.
+// STRONG names strongly ordered memory semantics. The model performs the read and the write directly and does not
+// model weaker ordering.
+// GPU names the scope of that ordering, here the whole GPU. The model does not distinguish scopes.
+// Rd receives the value that was in memory before the operation. The index 255 is the zero register, and that write
+// is discarded.
+// lo[11:0] = 0x9a8, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
+// lo[39:32] = operand general-purpose register. The index 255 is the zero register, which reads as 0.
+// lo[62:40] = signed 23-bit immediate byte offset added to the address register pair.
+// lo[63] = 1 selects the descriptor form. lo[63] = 0 is an illegal encoding.
+// hi[7:0] = descriptor uniform register, an 8-bit index. The index names an even uniform register, or 255 for the
+// uniform zero register. An odd index, and an index from 80 through 254, are illegal encodings.
+// hi[11:8] = 0x1, the 32-bit width printed as .E. 0x3 prints .E.S32, and 0x5 prints .E.64.
+// hi[12] = 1 selects the descriptor address form. hi[16:13] select the printed scope and ordering. The dumped
+// STRONG.GPU descriptor forms have hi[16:12] = 0xf.
+// hi[19:17] = predicate destination. 7 is PT. The dumped forms print PT. The decoder does not write the predicate
+// destination.
+// hi[22:20] = 1, the default cache operator. 0 prints .EF, 2 prints .EL, 3 prints .LU, 4 prints .EU, and 5 prints
+// .NA. 6 and 7 are illegal encodings.
+// hi[26:23] = operation: 0 ADD, 1 MIN, 2 MAX, 3 INC, 4 DEC, 5 AND, 6 OR, 7 XOR, 8 EXCH. 9 prints SAFEADD, and 10
+// through 15 print INVALID. 9 through 15 are illegal encodings.
+// hi[27] = 1 in the dumped forms. hi[27] = 0 is an illegal encoding.
+// hi[31:28] and hi[40:32] do not change the printed instruction or the result. hi[45:41], hi[48:46], and hi[54:49]
+// are control bits that vary between dumps. hi[63:55] = 0.
+// The descriptor contents are not read and do not take part in the address.
+inline constexpr std::uint16_t kOpcodeAtomG = 0x79a8U;
 
 // BRA.DIV URb, target
 // @Pg BRA.DIV Up, URb, target
@@ -2859,6 +2912,51 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0xffULL);
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
             decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.accessBytes           = 4U;
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeAtomG & 0x0fffU))
+    {
+        const std::uint32_t sizeField     = static_cast<std::uint32_t>((hi >> 8) & 0xfULL);
+        const std::uint32_t scopeField    = static_cast<std::uint32_t>((hi >> 12) & 0x1fULL);
+        const std::uint32_t cacheOperator = static_cast<std::uint32_t>((hi >> 20) & 0x7ULL);
+        const std::uint32_t atomOperation = static_cast<std::uint32_t>((hi >> 23) & 0xfULL);
+        const std::uint32_t descriptor    = static_cast<std::uint32_t>(hi & 0xffULL);
+
+        const bool descriptorForm    = ((lo >> 63) & 0x1ULL) != 0ULL;
+        const bool illegalDescriptor = ((descriptor & 0x1U) != 0U) && (descriptor != kUniformZeroRegisterIndex);
+        const bool illegalScope      = (scopeField >= 0x02U && scopeField <= 0x07U) || (scopeField == 0x12U) ||
+                                  (scopeField == 0x13U) || (scopeField == 0x16U) || (scopeField == 0x17U) ||
+                                  (scopeField >= 0x1aU);
+        const bool illegalSize = (sizeField != 1U) && (sizeField != 3U) && (sizeField != 5U);
+
+        const std::uint32_t destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        const std::uint32_t operandRegister     = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+
+        const bool oddDestination = ((destinationRegister & 0x1U) != 0U) && (destinationRegister != kZeroRegisterIndex);
+        const bool oddOperand     = ((operandRegister & 0x1U) != 0U) && (operandRegister != kZeroRegisterIndex);
+        const bool illegalPair    = (sizeField == 5U) && (oddDestination || oddOperand);
+        if (!descriptorForm || (((hi >> 27) & 0x1ULL) == 0ULL) || (atomOperation >= 9U) || (cacheOperator >= 6U) ||
+            illegalDescriptor || (descriptor >= kUniformRegisterCount && descriptor != kUniformZeroRegisterIndex) ||
+            illegalScope || illegalSize || illegalPair)
+        {
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
+        }
+        else if ((sizeField != 1U) || (scopeField != 0xfU) || (cacheOperator != 1U) ||
+                 (((hi >> 17) & 0x7ULL) != 7ULL) || (atomOperation == 3U) || (atomOperation == 4U))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode                = DecodedOpcode::AtomG;
+            decoded.atomOperation         = atomOperation;
+            decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.uniformRegister       = descriptor;
+            decoded.memoryImmediateOffset = signExtend23(static_cast<std::uint32_t>((lo >> 40) & 0x7fffffULL));
             decoded.accessBytes           = 4U;
         }
     }
@@ -4136,6 +4234,27 @@ inline void encodeLdEStrongGpuInstruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffU) << 32) |
                              (static_cast<std::uint64_t>(imm24) << 40);
     storeInstructionWord(lo, 0x000ea8000c10f900ULL, pOut);
+}
+
+// Encode ATOMG.E.<operation>.STRONG.GPU Rd, desc[URd][Ra.64+imm], Rb.
+inline void encodeAtomGInstruction(std::uint8_t* pOut,
+                                   std::uint32_t destinationRegister,
+                                   std::uint32_t addressRegister,
+                                   std::uint32_t operandRegister,
+                                   std::uint32_t descriptorUniformRegister,
+                                   std::int32_t  immediateOffset,
+                                   std::uint32_t atomOperation)
+{
+    const std::uint32_t imm23 = static_cast<std::uint32_t>(immediateOffset) & 0x007fffffU;
+    const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeAtomG) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(operandRegister) & 0xffU) << 32) |
+                             (static_cast<std::uint64_t>(imm23) << 40) | (1ULL << 63);
+    const std::uint64_t hi = 0x002ee200081ef100ULL |
+                             ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffULL)) |
+                             ((static_cast<std::uint64_t>(atomOperation) & 0xfULL) << 23);
+    storeInstructionWord(lo, hi, pOut);
 }
 
 } // namespace sm
