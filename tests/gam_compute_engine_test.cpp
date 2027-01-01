@@ -12189,3 +12189,215 @@ TEST_F(GamComputeEngineTest, BraUIllegalEncodingsFaultBeforeThePredicate)
     EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
     EXPECT_TRUE(getChannel(4)->isFaulted());
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, AtomGDescriptorFormsUpdateGlobalMemoryAndReturnOldValue)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint64_t atomVirt   = kResultVirtBase + 0x40U;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x218, &atomVirt, sizeof(atomVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint32_t initial[8] = {0x10U, 0xf0f0f0f0U, 0xffffU, 0x20U, 0x80000005U, 0x80000005U, 0x12345678U, 0x30U};
+    ASSERT_EQ(writePhys(resultPage + 0x40U, initial, sizeof(initial)), GAM_SUCCESS);
+
+    constexpr std::uint32_t kWords = 27U;
+    std::uint8_t            program[gam::sm::kInstructionWordBytes * kWords];
+    // Program:
+    //   R4:R5 = result address, R2:R3 = atomic address at result + 0x40
+    //   MOV R9, 5
+    //   ATOMG.E.ADD.STRONG.GPU PT, R10, desc[UR4][R2.64], R9          [0] = 0x10 + 5, R10 = 0x10
+    //   MOV R9, 0xf0f
+    //   ATOMG.E.OR.STRONG.GPU PT, R11, desc[UR4][R2.64+0x4], R9       [1] = 0xf0f0f0f0 | 0xf0f, R11 = 0xf0f0f0f0
+    //   ATOMG.E.AND.STRONG.GPU PT, R12, desc[UR4][R2.64+0x8], R9      [2] = 0xffff & 0xf0f, R12 = 0xffff
+    //   ATOMG.E.XOR.STRONG.GPU PT, R13, desc[UR4][R2.64+0xc], R9      [3] = 0x20 ^ 0xf0f, R13 = 0x20
+    //   MOV R9, 0xff0
+    //   ATOMG.E.MIN.STRONG.GPU PT, R14, desc[UR4][R2.64+0x10], R9     unsigned min of 0x80000005 and 0xff0
+    //   ATOMG.E.MAX.STRONG.GPU PT, R15, desc[UR4][R2.64+0x14], R9     unsigned max of 0x80000005 and 0xff0
+    //   ATOMG.E.EXCH.STRONG.GPU PT, R16, desc[UR4][R2.64+0x18], R9    [6] = 0xff0, R16 = 0x12345678
+    //   MOV R17, 0x13579bdf
+    //   @!PT ATOMG.E.ADD.STRONG.GPU PT, R17, desc[UR4][R2.64+0x1c], R9  false predicate leaves [7] and R17
+    //   ATOMG.E.ADD.STRONG.GPU PT, RZ, desc[UR4][R2.64+0x1c], R9      RZ destination discards the old value
+    //   ATOMG.E.AND.STRONG.GPU PT, R18, desc[UR4][R2.64+0x1c], RZ     RZ operand reads as 0
+    //   store R10 through R18
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x218U, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 9U, 5U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 2U, 9U, 4U, 0, 0U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 9U, 0xf0fU);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 11U, 2U, 9U, 4U, 4, 6U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 12U, 2U, 9U, 4U, 8, 5U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 13U, 2U, 9U, 4U, 12, 7U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 9U, 0xff0U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 14U, 2U, 9U, 4U, 16, 1U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 15U, 2U, 9U, 4U, 20, 2U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 16U, 2U, 9U, 4U, 24, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 17U, 0x13579bdfU);
+    std::uint8_t* pPredicated = program + (gam::sm::kInstructionWordBytes * w++);
+    gam::sm::encodeAtomGInstruction(pPredicated, 17U, 2U, 9U, 4U, 28, 0U);
+    pPredicated[1] = static_cast<std::uint8_t>((pPredicated[1] & 0x0fU) | 0xf0U);
+    gam::sm::encodeAtomGInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), gam::sm::kZeroRegisterIndex, 2U, 9U, 4U, 28, 0U);
+    gam::sm::encodeAtomGInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 18U, 2U, gam::sm::kZeroRegisterIndex, 4U, 28, 5U);
+    const std::uint32_t stored[] = {10U, 11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U};
+    for (std::uint32_t i = 0U; i < 9U; ++i)
+    {
+        gam::sm::encodeStgE32DescriptorInstruction(
+            program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, static_cast<std::int32_t>(i * 4U), stored[i]);
+    }
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    ASSERT_EQ(w, kWords);
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x5a5a5a5aU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t returned[9] = {};
+    ASSERT_EQ(readPhys(resultPage, returned, sizeof(returned)), GAM_SUCCESS);
+    const std::uint32_t expectedReturned[9] = {
+        0x10U, 0xf0f0f0f0U, 0xffffU, 0x20U, 0x80000005U, 0x80000005U, 0x12345678U, 0x13579bdfU, 0x30U + 0xff0U};
+    for (std::uint32_t i = 0U; i < 9U; ++i)
+    {
+        EXPECT_EQ(returned[i], expectedReturned[i]) << "returned " << i;
+    }
+
+    std::uint32_t memory[8] = {};
+    ASSERT_EQ(readPhys(resultPage + 0x40U, memory, sizeof(memory)), GAM_SUCCESS);
+    const std::uint32_t expectedMemory[8] = {
+        0x15U, 0xf0f0ffffU, 0x0f0fU, 0x20U ^ 0xf0fU, 0xff0U, 0x80000005U, 0xff0U, 0U};
+    for (std::uint32_t i = 0U; i < 8U; ++i)
+    {
+        EXPECT_EQ(memory[i], expectedMemory[i]) << "memory " << i;
+    }
+
+    // ATOMG.E.ADD.STRONG.GPU PT, R2, desc[UR4][R2.64], R15 from the compiler dump.
+    const std::uint8_t dumpWord[gam::sm::kInstructionWordBytes] = {
+        0xa8, 0x79, 0x02, 0x02, 0x0f, 0x00, 0x00, 0x80, 0x04, 0xf1, 0x1e, 0x08, 0x00, 0xa8, 0x4e, 0x00};
+    const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(dumpWord);
+    ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::AtomG);
+    EXPECT_EQ(decoded.destinationRegister, 2U);
+    EXPECT_EQ(decoded.sourceRegister, 2U);
+    EXPECT_EQ(decoded.secondSourceRegister, 15U);
+    EXPECT_EQ(decoded.uniformRegister, 4U);
+    EXPECT_EQ(decoded.memoryImmediateOffset, 0);
+    EXPECT_EQ(decoded.atomOperation, 0U);
+    EXPECT_FALSE(decoded.illegalInstructionEncoding);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, AtomGIllegalEncodingsFaultBeforeThePredicate)
+{
+    struct IllegalCase
+    {
+        const char*   name;
+        std::uint32_t word; // 0 = lo, 1 = hi
+        std::uint32_t shift;
+        std::uint32_t width;
+        std::uint32_t value;
+    };
+    const IllegalCase cases[] = {
+        {"lo63", 0U, 63U, 1U, 0U},
+        {"hi27", 1U, 27U, 1U, 0U},
+        {"operation 10", 1U, 23U, 4U, 10U},
+        {"cache 6", 1U, 20U, 3U, 6U},
+        {"odd descriptor", 1U, 0U, 8U, 5U},
+        {"descriptor 80", 1U, 0U, 8U, 80U},
+        {"size 0", 1U, 8U, 4U, 0U},
+        {"scope constant", 1U, 12U, 5U, 2U},
+    };
+    for (std::uint32_t i = 0U; i < 8U; ++i)
+    {
+        setupChannel(i + 1U);
+        std::uint8_t program[gam::sm::kInstructionWordBytes * 2U];
+        // Program:
+        //   @!PT ATOMG.E.AND.STRONG.GPU PT, R3, desc[UR4][R2.64], R9 with one illegal field
+        //   EXIT
+        gam::sm::encodeAtomGInstruction(program, 3U, 2U, 9U, 4U, 0, 5U);
+        program[1] = static_cast<std::uint8_t>((program[1] & 0x0fU) | 0xf0U);
+
+        std::uint64_t words[2] = {};
+        std::memcpy(words, program, sizeof(words));
+        const std::uint64_t mask = ((1ULL << cases[i].width) - 1ULL) << cases[i].shift;
+        words[cases[i].word] =
+            (words[cases[i].word] & ~mask) | (static_cast<std::uint64_t>(cases[i].value) << cases[i].shift);
+        std::memcpy(program, words, sizeof(words));
+        gam::sm::encodeExitInstruction(program + gam::sm::kInstructionWordBytes);
+        {
+            const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(program);
+            EXPECT_TRUE(decoded.illegalInstructionEncoding) << cases[i].name;
+        }
+        writeProgramBytes(0, program, sizeof(program));
+        fillSemaphorePage(0x00);
+        std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+        encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+        writeQmdAtVirt(kQmdVirtBase, qmd);
+        EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+        EXPECT_TRUE(getChannel(i + 1U)->isFaulted()) << cases[i].name;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, AtomGUndumpedSizeScopeAndOperationFormsStayUnsupported)
+{
+    std::uint8_t word[gam::sm::kInstructionWordBytes];
+
+    // ATOMG.E.INC is legal on the device but is not a compiler-dumped form.
+    gam::sm::encodeAtomGInstruction(word, 3U, 2U, 9U, 4U, 0, 3U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+
+    // ATOMG.E.AND.S32 changes the printed size modifier.
+    gam::sm::encodeAtomGInstruction(word, 3U, 2U, 9U, 4U, 0, 5U);
+    word[9] = static_cast<std::uint8_t>((word[9] & 0xf0U) | 0x03U);
+    {
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+
+    // ATOMG.E.ADD.STRONG.SM is a dumped scope that this cut leaves unsupported.
+    gam::sm::encodeAtomGInstruction(word, 3U, 2U, 9U, 4U, 0, 0U);
+    {
+        std::uint64_t hi = 0;
+        std::memcpy(&hi, word + 8, sizeof(hi));
+        hi = (hi & ~(0x1fULL << 12)) | (0x0bULL << 12);
+        std::memcpy(word + 8, &hi, sizeof(hi));
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+
+    // A predicate destination other than PT is not a dumped form.
+    gam::sm::encodeAtomGInstruction(word, 3U, 2U, 9U, 4U, 0, 5U);
+    {
+        std::uint64_t hi = 0;
+        std::memcpy(&hi, word + 8, sizeof(hi));
+        hi = hi & ~(0x7ULL << 17);
+        std::memcpy(word + 8, &hi, sizeof(hi));
+        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(word);
+        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        EXPECT_FALSE(decoded.illegalInstructionEncoding);
+    }
+}

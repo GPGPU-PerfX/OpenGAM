@@ -1671,6 +1671,94 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, oldValue);
         pThreadState->programCounter += kInstructionWordBytes;
     }
+    else if (decoded.opcode == DecodedOpcode::AtomG)
+    {
+        const std::uint32_t addrLo = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t addrHi = Sm::readRegister(
+            pThreadState->registers,
+            (decoded.sourceRegister == kZeroRegisterIndex) ? kZeroRegisterIndex : (decoded.sourceRegister + 1U));
+        const std::uint64_t baseAddr = (static_cast<std::uint64_t>(addrHi) << 32) | static_cast<std::uint64_t>(addrLo);
+        const std::uint64_t virtAddr = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(baseAddr) + static_cast<std::int64_t>(decoded.memoryImmediateOffset));
+        if ((virtAddr & 0x3U) != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute atomg, misaligned address, result=%d", result);
+            return result;
+        }
+
+        const std::uint32_t operand  = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        std::uint32_t       oldValue = 0U;
+
+        result = m_l1DataCache.read(this,
+                                    pGmmu,
+                                    pPhysicalMemory,
+                                    descriptor.instanceBlockAperture,
+                                    descriptor.instanceBlockPhysAddr,
+                                    virtAddr,
+                                    &oldValue,
+                                    sizeof(oldValue),
+                                    pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute atomg read, result=%d", result);
+            return result;
+        }
+
+        std::uint32_t newValue = oldValue;
+        if (decoded.atomOperation == 0U)
+        {
+            newValue = oldValue + operand;
+        }
+        else if (decoded.atomOperation == 1U)
+        {
+            newValue = (oldValue < operand) ? oldValue : operand;
+        }
+        else if (decoded.atomOperation == 2U)
+        {
+            newValue = (oldValue > operand) ? oldValue : operand;
+        }
+        else if (decoded.atomOperation == 5U)
+        {
+            newValue = oldValue & operand;
+        }
+        else if (decoded.atomOperation == 6U)
+        {
+            newValue = oldValue | operand;
+        }
+        else if (decoded.atomOperation == 7U)
+        {
+            newValue = oldValue ^ operand;
+        }
+        else if (decoded.atomOperation == 8U)
+        {
+            newValue = operand;
+        }
+        else
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to execute atomg, unsupported operation, result=%d", result);
+            return result;
+        }
+
+        result = m_l1DataCache.write(this,
+                                     pGmmu,
+                                     pPhysicalMemory,
+                                     descriptor.instanceBlockAperture,
+                                     descriptor.instanceBlockPhysAddr,
+                                     virtAddr,
+                                     &newValue,
+                                     sizeof(newValue),
+                                     pMmuTranslationFault);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to execute atomg write, result=%d", result);
+            return result;
+        }
+
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, oldValue);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
     else if (decoded.opcode == DecodedOpcode::LdEStrongGpu)
     {
         const std::uint32_t addrLo = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
