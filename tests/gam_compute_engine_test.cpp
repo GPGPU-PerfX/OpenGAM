@@ -13250,6 +13250,28 @@ TEST_F(GamComputeEngineTest, ScheduleVectorAddGlobalProgramWritesSums)
 
     std::uint8_t  program[gam::sm::kInstructionWordBytes * 22U];
     std::uint32_t w = 0U;
+    // Instruction version of this program:
+    //     0000: LDC R1, c[0x0][0x37c]
+    //     0010: S2R R9, SR_CTAID.X
+    //     0020: LDCU UR4, c[0x0][0x360]
+    //     0030: S2R R0, SR_TID.X
+    //     0040: LDCU UR5, c[0x0][0x398]
+    //     0050: IMAD R9, R9, UR4, R0
+    //     0060: ISETP.GE.AND P0, PT, R9, UR5, PT
+    //     0070: @P0 EXIT
+    //     0080: LDC.64 R2, c[0x0][0x380]
+    //     0090: LDCU.64 UR4, c[0x0][0x358]
+    //     00a0: LDC.64 R4, c[0x0][0x388]
+    //     00b0: LDC.64 R6, c[0x0][0x390]
+    //     00c0: IMAD.WIDE R2, R9, 0x4, R2
+    //     00d0: LDG.E R2, desc[UR4][R2.64]
+    //     00e0: IMAD.WIDE R4, R9, 0x4, R4
+    //     00f0: LDG.E R5, desc[UR4][R4.64]
+    //     0100: IMAD.WIDE R6, R9, 0x4, R6
+    //     0110: FADD R0, R2, R5
+    //     0120: FADD R9, RZ, R0
+    //     0130: STG.E desc[UR4][R6.64], R9
+    //     0140: EXIT
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 1U, 0U, 0x37cU, 4U);
     gam::sm::encodeS2rInstruction(
         program + (gam::sm::kInstructionWordBytes * w++), 9U, gam::sm::kSpecialRegisterCtaIndexX);
