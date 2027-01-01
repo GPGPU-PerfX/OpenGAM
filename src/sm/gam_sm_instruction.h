@@ -942,6 +942,19 @@ inline constexpr std::uint64_t kLeaUniformInstructionHiBase = 0x000fe2000f8e00ff
 // Evidence control-word base for UPRMT, before the second source uniform register is placed in hi[7:0].
 inline constexpr std::uint64_t kUprmtInstructionHiBase = 0x000fe20008000000ULL;
 
+/** Second-source kind for a decoded FADD instruction. */
+enum class FaddSecondSourceKind : std::uint32_t
+{
+    // Second source is a general-purpose register.
+    Register = 0,
+
+    // Second source is a 32-bit floating-point immediate in the instruction word.
+    Immediate = 1,
+
+    // Second source is a uniform register.
+    UniformRegister = 2,
+};
+
 /** Second-source kind for a decoded IADD3 instruction. */
 enum class Iadd3SecondSourceKind : std::uint32_t
 {
@@ -1516,8 +1529,11 @@ enum class DecodedOpcode : std::uint32_t
     // 32-bit global-memory atomic through a descriptor.
     AtomG = 64,
 
+    // 32-bit floating-point add with a register, immediate, or uniform-register second source.
+    Fadd = 65,
+
     // Opcode outside the supported subset.
-    Unsupported = 65,
+    Unsupported = 66,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1673,6 +1689,30 @@ struct DecodedInstruction
 
     // True when IADD3 negates its third source.
     bool iadd3NegateThirdSource;
+
+    // True when FADD negates its first source.
+    bool faddNegateFirstSource;
+
+    // True when FADD negates its second source.
+    bool faddNegateSecondSource;
+
+    // True when FADD takes the absolute value of its first source before negation.
+    bool faddAbsoluteFirstSource;
+
+    // True when FADD takes the absolute value of its second source before negation.
+    bool faddAbsoluteSecondSource;
+
+    // True when FADD saturates the result to the closed interval [0, 1].
+    bool faddSaturate;
+
+    // True when FADD flushes denormal inputs and results to a zero that keeps the sign bit.
+    bool faddFlushToZero;
+
+    // FADD rounding mode from hi[15:14]: 0 default round-to-nearest, 1 .RM, 2 .RP, 3 .RZ.
+    std::uint32_t faddRoundingMode;
+
+    // Second-source kind for FADD.
+    FaddSecondSourceKind faddSecondSourceKind;
 
     // Predicate destination for LOP3. 7 means the predicate result is not written.
     std::uint32_t lop3DestinationPredicate;
@@ -2146,6 +2186,54 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // are control bits that vary between dumps. hi[63:55] = 0.
 // The descriptor contents are not read and do not take part in the address.
 inline constexpr std::uint16_t kOpcodeAtomG = 0x79a8U;
+
+// FADD Rd, Ra, Rb
+// FADD Rd, -Ra, Rb
+// FADD Rd, Ra, -Rb
+// FADD Rd, -Ra, -Rb
+// FADD Rd, |Ra|, Rb
+// FADD Rd, Ra, |Rb|
+// FADD Rd, -|Ra|, Rb
+// FADD Rd, Ra, -|Rb|
+// FADD.SAT Rd, Ra, Rb
+// FADD.FTZ Rd, Ra, Rb
+// FADD.RM Rd, Ra, Rb
+// FADD.RP Rd, Ra, Rb
+// FADD.RZ Rd, Ra, Rb
+// FADD Rd, Ra, imm
+// FADD Rd, Ra, URb
+// 32-bit floating-point add. The destination register receives the sum of the two sources after optional absolute
+// value and negation on each source, optional flush-to-zero of denormals, rounding, and optional saturation.
+// Register form: lo[11:0] = 0x221. Immediate form: lo[11:0] = 0x421. Uniform-register form: lo[11:0] = 0xe21.
+// lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register. Index 255 is the zero register.
+// Register form: lo[39:32] = second source general-purpose register. Index 255 is the zero register.
+// Immediate form: lo[63:32] = 32-bit IEEE-754 floating-point immediate second source.
+// Uniform-register form: lo[39:32] = second source uniform register. Index 255 is the uniform zero register.
+// lo[62] = 1 when the second source uses absolute value, printed as |Rb|. Used by register and uniform forms.
+// lo[63] = 1 when the second source is negated, printed as -Rb or -|Rb|. Used by register and uniform forms.
+// hi[8] = 1 when the first source is negated, printed as -Ra or -|Ra|.
+// hi[9] = 1 when the first source uses absolute value, printed as |Ra| or -|Ra|. Absolute value is applied before
+// negation when both bits are set.
+// Rounding modes in hi[15:14]:
+//   0 = default round-to-nearest-even, printed as FADD with no rounding suffix
+//   1 = .RM, round toward negative infinity
+//   2 = .RP, round toward positive infinity
+//   3 = .RZ, round toward zero
+// hi[13] = 1 prints .SAT and saturates the result to [0, 1]. A NaN result saturates to 0.
+// hi[16] = 1 prints .FTZ and flushes denormal inputs and results to a zero that keeps the input or result sign bit.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps.
+inline constexpr std::uint16_t kOpcodeFadd            = 0x7221U;
+inline constexpr std::uint16_t kOpcodeFaddImmediate   = 0x7421U;
+inline constexpr std::uint16_t kOpcodeFaddUniform     = 0x7e21U;
+inline constexpr std::uint64_t kFaddInstructionHiBase = 0x000fe20000000000ULL;
+
+// FADD rounding-mode field values in hi[15:14].
+inline constexpr std::uint32_t kFaddRoundingNearestEven  = 0U;
+inline constexpr std::uint32_t kFaddRoundingTowardNegInf = 1U;
+inline constexpr std::uint32_t kFaddRoundingTowardPosInf = 2U;
+inline constexpr std::uint32_t kFaddRoundingTowardZero   = 3U;
 
 // BRA.DIV URb, target
 // @Pg BRA.DIV Up, URb, target
@@ -3207,6 +3295,40 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
         }
     }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeFadd & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeFaddImmediate & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeFaddUniform & 0x0fffU)))
+    {
+        decoded.opcode                  = DecodedOpcode::Fadd;
+        decoded.destinationRegister     = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        decoded.sourceRegister          = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+        decoded.faddNegateFirstSource   = ((hi >> 8) & 0x1ULL) != 0ULL;
+        decoded.faddAbsoluteFirstSource = ((hi >> 9) & 0x1ULL) != 0ULL;
+        decoded.faddSaturate            = ((hi >> 13) & 0x1ULL) != 0ULL;
+        decoded.faddRoundingMode        = static_cast<std::uint32_t>((hi >> 14) & 0x3ULL);
+        decoded.faddFlushToZero         = ((hi >> 16) & 0x1ULL) != 0ULL;
+        if (opcodeBits == static_cast<std::uint16_t>(kOpcodeFaddImmediate & 0x0fffU))
+        {
+            decoded.faddSecondSourceKind     = FaddSecondSourceKind::Immediate;
+            decoded.immediate                = static_cast<std::uint32_t>(lo >> 32);
+            decoded.faddNegateSecondSource   = false;
+            decoded.faddAbsoluteSecondSource = false;
+        }
+        else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeFaddUniform & 0x0fffU))
+        {
+            decoded.faddSecondSourceKind     = FaddSecondSourceKind::UniformRegister;
+            decoded.uniformRegister          = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.faddNegateSecondSource   = ((lo >> 63) & 0x1ULL) != 0ULL;
+            decoded.faddAbsoluteSecondSource = ((lo >> 62) & 0x1ULL) != 0ULL;
+        }
+        else
+        {
+            decoded.faddSecondSourceKind     = FaddSecondSourceKind::Register;
+            decoded.secondSourceRegister     = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.faddNegateSecondSource   = ((lo >> 63) & 0x1ULL) != 0ULL;
+            decoded.faddAbsoluteSecondSource = ((lo >> 62) & 0x1ULL) != 0ULL;
+        }
+    }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeRedux & 0x0fffU))
     {
         const std::uint32_t operation = static_cast<std::uint32_t>((hi >> 14) & 0x3ULL);
@@ -3597,6 +3719,81 @@ inline void encodeHfma2ImmediateInstruction(std::uint8_t* pOut,
                              (static_cast<std::uint64_t>(immediate) << 32);
 
     storeInstructionWord(lo, kHfma2InstructionHiBase, pOut);
+}
+
+// Encode FADD destinationRegister, firstSourceRegister, secondSourceRegister.
+inline void encodeFaddRegisterInstruction(std::uint8_t* pOut,
+                                          std::uint32_t destinationRegister,
+                                          std::uint32_t firstSourceRegister,
+                                          std::uint32_t secondSourceRegister,
+                                          bool          negateFirstSource    = false,
+                                          bool          negateSecondSource   = false,
+                                          bool          absoluteFirstSource  = false,
+                                          bool          absoluteSecondSource = false,
+                                          bool          saturate             = false,
+                                          bool          flushToZero          = false,
+                                          std::uint32_t roundingMode         = kFaddRoundingNearestEven)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeFadd) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceRegister) & 0xffU) << 32) |
+                             (absoluteSecondSource ? (1ULL << 62) : 0ULL) | (negateSecondSource ? (1ULL << 63) : 0ULL);
+    const std::uint64_t hi = kFaddInstructionHiBase | (negateFirstSource ? (1ULL << 8) : 0ULL) |
+                             (absoluteFirstSource ? (1ULL << 9) : 0ULL) | (saturate ? (1ULL << 13) : 0ULL) |
+                             ((static_cast<std::uint64_t>(roundingMode) & 0x3ULL) << 14) |
+                             (flushToZero ? (1ULL << 16) : 0ULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode FADD destinationRegister, firstSourceRegister, immediateBits.
+inline void encodeFaddImmediateInstruction(std::uint8_t* pOut,
+                                           std::uint32_t destinationRegister,
+                                           std::uint32_t firstSourceRegister,
+                                           std::uint32_t immediateBits,
+                                           bool          negateFirstSource   = false,
+                                           bool          absoluteFirstSource = false,
+                                           bool          saturate            = false,
+                                           bool          flushToZero         = false,
+                                           std::uint32_t roundingMode        = kFaddRoundingNearestEven)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeFaddImmediate) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(immediateBits) << 32);
+    const std::uint64_t hi = kFaddInstructionHiBase | (negateFirstSource ? (1ULL << 8) : 0ULL) |
+                             (absoluteFirstSource ? (1ULL << 9) : 0ULL) | (saturate ? (1ULL << 13) : 0ULL) |
+                             ((static_cast<std::uint64_t>(roundingMode) & 0x3ULL) << 14) |
+                             (flushToZero ? (1ULL << 16) : 0ULL);
+
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode FADD destinationRegister, firstSourceRegister, secondSourceUniformRegister.
+inline void encodeFaddUniformInstruction(std::uint8_t* pOut,
+                                         std::uint32_t destinationRegister,
+                                         std::uint32_t firstSourceRegister,
+                                         std::uint32_t secondSourceUniformRegister,
+                                         bool          negateFirstSource    = false,
+                                         bool          negateSecondSource   = false,
+                                         bool          absoluteFirstSource  = false,
+                                         bool          absoluteSecondSource = false,
+                                         bool          saturate             = false,
+                                         bool          flushToZero          = false,
+                                         std::uint32_t roundingMode         = kFaddRoundingNearestEven)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeFaddUniform) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceUniformRegister) & 0xffU) << 32) |
+                             (absoluteSecondSource ? (1ULL << 62) : 0ULL) | (negateSecondSource ? (1ULL << 63) : 0ULL);
+    const std::uint64_t hi = kFaddInstructionHiBase | (negateFirstSource ? (1ULL << 8) : 0ULL) |
+                             (absoluteFirstSource ? (1ULL << 9) : 0ULL) | (saturate ? (1ULL << 13) : 0ULL) |
+                             ((static_cast<std::uint64_t>(roundingMode) & 0x3ULL) << 14) |
+                             (flushToZero ? (1ULL << 16) : 0ULL);
+
+    storeInstructionWord(lo, hi, pOut);
 }
 
 // Encode PRMT destinationRegister, firstSourceRegister, selectorRegister, secondSourceRegister with permute mode.
