@@ -1115,9 +1115,9 @@ TEST_F(GamComputeEngineTest, UnsupportedInstructionFailsAndFaultsChannel)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes];
     std::memset(program, 0, sizeof(program));
-    // Immediate-form FADD uses lo[11:0] = 0x421 and is not admitted, so this remains an unsupported word.
-    program[0] = 0x21;
-    program[1] = 0x74;
+    // Low-12-bit pattern 0xab9 remains outside the admitted opcode set.
+    program[0] = 0xb9;
+    program[1] = 0x0a;
     writeProgramBytes(0, program, sizeof(program));
 
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
@@ -1333,9 +1333,9 @@ TEST_F(GamComputeEngineTest, FailedKernelDoesNotReleaseSemaphore)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes];
     std::memset(program, 0, sizeof(program));
-    // Immediate-form FADD uses lo[11:0] = 0x421 and is not admitted, so this remains an unsupported word.
-    program[0] = 0x21;
-    program[1] = 0x74;
+    // Low-12-bit pattern 0xab9 remains outside the admitted opcode set.
+    program[0] = 0xb9;
+    program[1] = 0x0a;
     writeProgramBytes(0, program, sizeof(program));
 
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
@@ -2093,9 +2093,9 @@ TEST_F(GamCtaScheduling2x1x1Test, CtaFailureStopsGridAndSkipsLaterSms)
 
     std::uint8_t program[gam::sm::kInstructionWordBytes];
     std::memset(program, 0, sizeof(program));
-    // Immediate-form FADD uses lo[11:0] = 0x421 and is not admitted, so this remains an unsupported word.
-    program[0] = 0x21;
-    program[1] = 0x74;
+    // Low-12-bit pattern 0xab9 remains outside the admitted opcode set.
+    program[0] = 0xb9;
+    program[1] = 0x0a;
     writeProgramBytes(0, program, sizeof(program));
 
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
@@ -12778,7 +12778,7 @@ TEST_F(GamComputeEngineTest, FaddRegisterFormsAddAndNegate)
     std::memcpy(&aBits, &aValue, sizeof(aBits));
     std::memcpy(&bBits, &bValue, sizeof(bBits));
 
-    std::uint8_t  program[gam::sm::kInstructionWordBytes * 13U];
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 15U];
     std::uint32_t w = 0U;
     gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
     gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x210U, 8U);
@@ -12792,6 +12792,8 @@ TEST_F(GamComputeEngineTest, FaddRegisterFormsAddAndNegate)
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 8, 0U);
     gam::sm::encodeFaddRegisterInstruction(program + (gam::sm::kInstructionWordBytes * w++), 0U, 6U, 7U, false, true);
     gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 12, 0U);
+    gam::sm::encodeFaddRegisterInstruction(program + (gam::sm::kInstructionWordBytes * w++), 0U, 6U, 7U, true, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 16, 0U);
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
     writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
 
@@ -12806,12 +12808,13 @@ TEST_F(GamComputeEngineTest, FaddRegisterFormsAddAndNegate)
     ASSERT_TRUE(waitForSemaphoreDword(0, 0x61616161U));
     EXPECT_FALSE(getChannel(1)->isFaulted());
 
-    float results[4] = {};
+    float results[5] = {};
     ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
     EXPECT_EQ(results[0], aValue + bValue);
     EXPECT_EQ(results[1], aValue + bValue);
     EXPECT_EQ(results[2], -aValue + bValue);
     EXPECT_EQ(results[3], aValue + (-bValue));
+    EXPECT_EQ(results[4], (-aValue) + (-bValue));
 }
 
 // =====================================================================================================================
@@ -12839,55 +12842,202 @@ TEST_F(GamComputeEngineTest, FaddCompilerDumpWordsDecode)
     EXPECT_EQ(moveDecoded.secondSourceRegister, 0U);
     EXPECT_FALSE(moveDecoded.faddNegateFirstSource);
     EXPECT_FALSE(moveDecoded.faddNegateSecondSource);
+    EXPECT_EQ(moveDecoded.faddSecondSourceKind, gam::sm::FaddSecondSourceKind::Register);
+    EXPECT_EQ(moveDecoded.faddRoundingMode, gam::sm::kFaddRoundingNearestEven);
+
+    std::uint8_t rmWord[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeFaddRegisterInstruction(
+        rmWord, 0U, 2U, 5U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardNegInf);
+    const gam::sm::DecodedInstruction rmDecoded = gam::sm::decodeInstructionWord(rmWord);
+    ASSERT_EQ(rmDecoded.opcode, gam::sm::DecodedOpcode::Fadd);
+    EXPECT_EQ(rmDecoded.faddRoundingMode, gam::sm::kFaddRoundingTowardNegInf);
+
+    std::uint8_t satFtzAbsWord[gam::sm::kInstructionWordBytes];
+    gam::sm::encodeFaddRegisterInstruction(
+        satFtzAbsWord, 0U, 2U, 5U, true, true, true, true, true, true, gam::sm::kFaddRoundingTowardZero);
+    const gam::sm::DecodedInstruction modDecoded = gam::sm::decodeInstructionWord(satFtzAbsWord);
+    ASSERT_EQ(modDecoded.opcode, gam::sm::DecodedOpcode::Fadd);
+    EXPECT_TRUE(modDecoded.faddNegateFirstSource);
+    EXPECT_TRUE(modDecoded.faddNegateSecondSource);
+    EXPECT_TRUE(modDecoded.faddAbsoluteFirstSource);
+    EXPECT_TRUE(modDecoded.faddAbsoluteSecondSource);
+    EXPECT_TRUE(modDecoded.faddSaturate);
+    EXPECT_TRUE(modDecoded.faddFlushToZero);
+    EXPECT_EQ(modDecoded.faddRoundingMode, gam::sm::kFaddRoundingTowardZero);
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, FaddRoundingModeIllegalEncodingFaultsChannel)
+TEST_F(GamComputeEngineTest, FaddRoundingAbsoluteSaturateFlushAndSpecialValues)
 {
     setupChannel(1);
-    setupMarkerChannel();
-    fillSemaphorePage(0x44);
 
-    std::uint8_t program[gam::sm::kInstructionWordBytes * 2U];
-    gam::sm::encodeFaddRegisterInstruction(program, 0U, 2U, 5U);
-    // Set hi[15:14] = 1 (.RM). Only the default rounding mode is admitted.
-    program[9] = static_cast<std::uint8_t>(program[9] | 0x40U);
-    {
-        const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(program);
-        EXPECT_TRUE(decoded.illegalInstructionEncoding);
-    }
-    gam::sm::encodeExitInstruction(program + gam::sm::kInstructionWordBytes);
-    writeProgramBytes(0, program, sizeof(program));
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
 
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 96U];
+    std::uint32_t w            = 0U;
+    std::uint32_t resultOffset = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x210U, 8U);
+
+    auto emitFaddStore = [&](std::uint32_t aBits,
+                             std::uint32_t bBits,
+                             bool          negA,
+                             bool          negB,
+                             bool          absA,
+                             bool          absB,
+                             bool          sat,
+                             bool          ftz,
+                             std::uint32_t rounding) {
+        gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 6U, aBits);
+        gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 7U, bBits);
+        gam::sm::encodeFaddRegisterInstruction(
+            program + (gam::sm::kInstructionWordBytes * w++), 0U, 6U, 7U, negA, negB, absA, absB, sat, ftz, rounding);
+        gam::sm::encodeStgE32DescriptorInstruction(
+            program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, static_cast<std::int32_t>(resultOffset), 0U);
+        resultOffset += 4U;
+    };
+
+    // Dual negation: -(1.5) + -(2.25) = -3.75
+    emitFaddStore(0x3fc00000U, 0x40100000U, true, true, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    // Rounding case 1.0 + 0x33800000
+    emitFaddStore(
+        0x3f800000U, 0x33800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(
+        0x3f800000U, 0x33800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardNegInf);
+    emitFaddStore(
+        0x3f800000U, 0x33800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardPosInf);
+    emitFaddStore(0x3f800000U, 0x33800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardZero);
+    // Signed zeros
+    emitFaddStore(
+        0x00000000U, 0x80000000U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(
+        0x80000000U, 0x80000000U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    // Infinity and NaN
+    emitFaddStore(
+        0x7f800000U, 0x3f800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(
+        0x7f800000U, 0xff800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(
+        0x7fc00001U, 0x3f800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    // Denormals and FTZ
+    emitFaddStore(
+        0x00000001U, 0x00000002U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(0x00000001U, 0x00000002U, false, false, false, false, false, true, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(0x80000001U, 0x80000001U, false, false, false, false, false, true, gam::sm::kFaddRoundingNearestEven);
+    // SAT
+    emitFaddStore(0x3f800000U, 0x40000000U, false, false, false, false, true, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(0xbf800000U, 0xbf800000U, false, false, false, false, true, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(0x7fc00001U, 0x3f800000U, false, false, false, false, true, false, gam::sm::kFaddRoundingNearestEven);
+    // Absolute value forms
+    emitFaddStore(0xbf800000U, 0x3f000000U, false, false, true, false, false, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(0xbf800000U, 0xbf000000U, false, false, true, true, false, false, gam::sm::kFaddRoundingNearestEven);
+    emitFaddStore(0x3f800000U, 0xbf000000U, false, true, false, true, false, false, gam::sm::kFaddRoundingNearestEven);
+
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    fillSemaphorePage(0x00);
     std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
     encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
     encodeReleaseSlot(
-        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x62626262U, 0U);
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x61616161U, 0U);
     writeQmdAtVirt(kQmdVirtBase, qmd);
-    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
-    runMarkerGridAndWait(64, 0x33333333U);
-    EXPECT_TRUE(getChannel(1)->isFaulted());
-    EXPECT_EQ(readSemaphoreDword(0), 0x44444444U);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x61616161U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    const std::uint32_t expected[] = {
+        0xc0700000U, // -3.75
+        0x3f800000U, 0x3f800000U, 0x3f800001U, 0x3f800000U, 0x00000000U, 0x80000000U, 0x7f800000U, 0x7fffffffU,
+        0x7fffffffU, 0x00000003U, 0x00000000U, 0x80000000U, 0x3f800000U, 0x00000000U, 0x00000000U,
+        0x3fc00000U, // |-1| + 0.5 = 1.5
+        0x3fc00000U, // |-1| + |-0.5| = 1.5
+        0x3f000000U, // 1 + -|-0.5| = 0.5
+    };
+    for (std::uint32_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
+    {
+        std::uint32_t got = 0U;
+        ASSERT_EQ(readPhys(resultPage + (4U * i), &got, sizeof(got)), GAM_SUCCESS) << i;
+        EXPECT_EQ(got, expected[i]) << i;
+    }
 }
 
 // =====================================================================================================================
-TEST_F(GamComputeEngineTest, FaddImmediateAndUniformFormsStayUnsupported)
+TEST_F(GamComputeEngineTest, FaddImmediateAndUniformFormsAdd)
 {
-    // FADD R8, R2, 1.0f from a compiler dump uses lo[11:0] = 0x421.
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // FADD R8, R2, 1.0f compiler dump word.
     const std::uint8_t immediateDump[gam::sm::kInstructionWordBytes] = {
         0x21, 0x74, 0x08, 0x02, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe2, 0x4f, 0x04};
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(immediateDump);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Fadd);
+        EXPECT_EQ(decoded.faddSecondSourceKind, gam::sm::FaddSecondSourceKind::Immediate);
+        EXPECT_EQ(decoded.destinationRegister, 8U);
+        EXPECT_EQ(decoded.sourceRegister, 2U);
+        EXPECT_EQ(decoded.immediate, 0x3f800000U);
     }
 
-    // FADD R6, R2, UR6 from a compiler dump uses lo[11:0] = 0xe21.
+    // FADD R6, R2, UR6 compiler dump word.
     const std::uint8_t uniformDump[gam::sm::kInstructionWordBytes] = {
         0x21, 0x7e, 0x06, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0xe2, 0x4f, 0x04};
     {
         const gam::sm::DecodedInstruction decoded = gam::sm::decodeInstructionWord(uniformDump);
-        EXPECT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Unsupported);
+        ASSERT_EQ(decoded.opcode, gam::sm::DecodedOpcode::Fadd);
+        EXPECT_EQ(decoded.faddSecondSourceKind, gam::sm::FaddSecondSourceKind::UniformRegister);
+        EXPECT_EQ(decoded.destinationRegister, 6U);
+        EXPECT_EQ(decoded.sourceRegister, 2U);
+        EXPECT_EQ(decoded.uniformRegister, 6U);
     }
+
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 16U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 6U, 0x3f000000U);
+    gam::sm::encodeFaddImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 0U, 6U, 0x3f800000U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 0, 0U);
+    gam::sm::encodeUmovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 6U, 0x40000000U);
+    gam::sm::encodeFaddUniformInstruction(program + (gam::sm::kInstructionWordBytes * w++), 0U, 6U, 6U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 4, 0U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x62626262U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x62626262U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t got0 = 0U;
+    std::uint32_t got1 = 0U;
+    ASSERT_EQ(readPhys(resultPage, &got0, sizeof(got0)), GAM_SUCCESS);
+    ASSERT_EQ(readPhys(resultPage + 4U, &got1, sizeof(got1)), GAM_SUCCESS);
+    EXPECT_EQ(got0, 0x3fc00000U);
+    EXPECT_EQ(got1, 0x40200000U);
 }
 
 // =====================================================================================================================

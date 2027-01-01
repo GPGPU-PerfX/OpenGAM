@@ -219,6 +219,19 @@ private:
     // True when a decoded instruction names an illegal uniform-register index.
     static bool decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& decoded);
 
+    // Evaluate FADD on IEEE-754 bit patterns. Absolute value is applied before negation. Flush-to-zero keeps the sign
+    // bit. NaN results use the canonical payload 0x7fffffff before saturation. Saturation maps NaN to 0 and clamps to
+    // the closed interval [0, 1].
+    static std::uint32_t evaluateFadd(std::uint32_t aBits,
+                                      std::uint32_t bBits,
+                                      bool          negateFirstSource,
+                                      bool          negateSecondSource,
+                                      bool          absoluteFirstSource,
+                                      bool          absoluteSecondSource,
+                                      bool          saturate,
+                                      bool          flushToZero,
+                                      std::uint32_t roundingMode);
+
     // True when a decoded IADD.64 names an odd register-pair operand other than the zero register.
     static bool decodedIadd64HasIllegalRegisterPair(const DecodedInstruction& decoded);
 

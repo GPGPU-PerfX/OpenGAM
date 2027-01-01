@@ -14,7 +14,9 @@
 #include "gam_log.h"
 #include "gam_page_table.h"
 
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace gam
@@ -143,6 +145,9 @@ bool Sm::decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& d
         return decoded.movSourceIsUniform && Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
     case DecodedOpcode::Iadd3:
         return (decoded.iadd3SecondSourceKind == Iadd3SecondSourceKind::UniformRegister) &&
+               Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
+    case DecodedOpcode::Fadd:
+        return (decoded.faddSecondSourceKind == FaddSecondSourceKind::UniformRegister) &&
                Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
     case DecodedOpcode::Iadd64:
         return decoded.iadd64SecondSourceIsUniform && Sm::uniformRegisterIndexIsIllegal(decoded.uniformRegister);
@@ -535,6 +540,150 @@ GAMresult Sm::readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
 }
 
 // =====================================================================================================================
+
+// =====================================================================================================================
+// Flush a denormal floating-point bit pattern to a zero that keeps the sign bit.
+static std::uint32_t flushDenormalFloatBitsToSignedZero(std::uint32_t bits)
+{
+    const std::uint32_t exponent = (bits >> 23) & 0xffU;
+    const std::uint32_t mantissa = bits & 0x7fffffU;
+    if ((exponent == 0U) && (mantissa != 0U))
+    {
+        return bits & 0x80000000U;
+    }
+
+    return bits;
+}
+
+// =====================================================================================================================
+static bool floatBitsAreNan(std::uint32_t bits)
+{
+    return (((bits >> 23) & 0xffU) == 0xffU) && ((bits & 0x7fffffU) != 0U);
+}
+
+// =====================================================================================================================
+static bool floatBitsAreInfinity(std::uint32_t bits)
+{
+    return (((bits >> 23) & 0xffU) == 0xffU) && ((bits & 0x7fffffU) == 0U);
+}
+
+// =====================================================================================================================
+std::uint32_t Sm::evaluateFadd(std::uint32_t aBits,
+                               std::uint32_t bBits,
+                               bool          negateFirstSource,
+                               bool          negateSecondSource,
+                               bool          absoluteFirstSource,
+                               bool          absoluteSecondSource,
+                               bool          saturate,
+                               bool          flushToZero,
+                               std::uint32_t roundingMode)
+{
+    if (absoluteFirstSource)
+    {
+        aBits &= 0x7fffffffU;
+    }
+    if (absoluteSecondSource)
+    {
+        bBits &= 0x7fffffffU;
+    }
+    if (negateFirstSource)
+    {
+        aBits ^= 0x80000000U;
+    }
+    if (negateSecondSource)
+    {
+        bBits ^= 0x80000000U;
+    }
+    if (flushToZero)
+    {
+        aBits = flushDenormalFloatBitsToSignedZero(aBits);
+        bBits = flushDenormalFloatBitsToSignedZero(bBits);
+    }
+
+    std::uint32_t resultBits = 0U;
+    if (floatBitsAreNan(aBits) || floatBitsAreNan(bBits) ||
+        (floatBitsAreInfinity(aBits) && floatBitsAreInfinity(bBits) && (((aBits ^ bBits) & 0x80000000U) != 0U)))
+    {
+        resultBits = 0x7fffffffU;
+    }
+    else
+    {
+        float aValue = 0.0f;
+        float bValue = 0.0f;
+        std::memcpy(&aValue, &aBits, sizeof(aValue));
+        std::memcpy(&bValue, &bBits, sizeof(bValue));
+        const double exactSum = static_cast<double>(aValue) + static_cast<double>(bValue);
+        const float  nearest  = static_cast<float>(exactSum);
+        if ((roundingMode == kFaddRoundingNearestEven) || (static_cast<double>(nearest) == exactSum))
+        {
+            std::memcpy(&resultBits, &nearest, sizeof(resultBits));
+        }
+        else
+        {
+            float lower = 0.0f;
+            float upper = 0.0f;
+            if (static_cast<double>(nearest) < exactSum)
+            {
+                lower = nearest;
+                upper = std::nextafter(nearest, std::numeric_limits<float>::infinity());
+            }
+            else
+            {
+                upper = nearest;
+                lower = std::nextafter(nearest, -std::numeric_limits<float>::infinity());
+            }
+
+            float chosen = nearest;
+            if (roundingMode == kFaddRoundingTowardNegInf)
+            {
+                chosen = lower;
+            }
+            else if (roundingMode == kFaddRoundingTowardPosInf)
+            {
+                chosen = upper;
+            }
+            else
+            {
+                chosen = (exactSum < 0.0) ? upper : lower;
+            }
+            std::memcpy(&resultBits, &chosen, sizeof(resultBits));
+        }
+
+        if (floatBitsAreNan(resultBits))
+        {
+            resultBits = 0x7fffffffU;
+        }
+    }
+
+    if (flushToZero)
+    {
+        resultBits = flushDenormalFloatBitsToSignedZero(resultBits);
+    }
+
+    if (saturate)
+    {
+        if (floatBitsAreNan(resultBits))
+        {
+            resultBits = 0U;
+        }
+        else
+        {
+            float resultValue = 0.0f;
+            std::memcpy(&resultValue, &resultBits, sizeof(resultValue));
+            if (resultValue <= 0.0f)
+            {
+                resultBits = 0U;
+            }
+            else if (resultValue >= 1.0f)
+            {
+                resultBits = 0x3f800000U;
+            }
+        }
+    }
+
+    return resultBits;
+}
+
 GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                  gmmu::Gmmu*                         pGmmu,
                                  memory::PhysicalMemory*             pPhysicalMemory,
@@ -2203,23 +2352,29 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     else if (decoded.opcode == DecodedOpcode::Fadd)
     {
         const std::uint32_t aBits = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
-        const std::uint32_t bBits = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
-        float               a     = 0.0f;
-        float               b     = 0.0f;
-        std::memcpy(&a, &aBits, sizeof(a));
-        std::memcpy(&b, &bBits, sizeof(b));
-        if (decoded.faddNegateFirstSource)
+        std::uint32_t       bBits = 0U;
+        if (decoded.faddSecondSourceKind == FaddSecondSourceKind::Immediate)
         {
-            a = -a;
+            bBits = decoded.immediate;
         }
-        if (decoded.faddNegateSecondSource)
+        else if (decoded.faddSecondSourceKind == FaddSecondSourceKind::UniformRegister)
         {
-            b = -b;
+            bBits = Sm::readUniformRegister(pUniformRegisters, decoded.uniformRegister);
+        }
+        else
+        {
+            bBits = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
         }
 
-        const float   sum     = a + b;
-        std::uint32_t sumBits = 0U;
-        std::memcpy(&sumBits, &sum, sizeof(sumBits));
+        const std::uint32_t sumBits = Sm::evaluateFadd(aBits,
+                                                       bBits,
+                                                       decoded.faddNegateFirstSource,
+                                                       decoded.faddNegateSecondSource,
+                                                       decoded.faddAbsoluteFirstSource,
+                                                       decoded.faddAbsoluteSecondSource,
+                                                       decoded.faddSaturate,
+                                                       decoded.faddFlushToZero,
+                                                       decoded.faddRoundingMode);
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, sumBits);
         pThreadState->programCounter += kInstructionWordBytes;
     }
