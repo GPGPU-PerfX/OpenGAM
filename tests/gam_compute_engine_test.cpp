@@ -12778,6 +12778,22 @@ TEST_F(GamComputeEngineTest, FaddRegisterFormsAddAndNegate)
     std::memcpy(&aBits, &aValue, sizeof(aBits));
     std::memcpy(&bBits, &bValue, sizeof(bBits));
 
+    // Instruction version of this program:
+    //     0000: LDCU.64 UR4, c[0x0][0x208]
+    //     0010: LDC.64 R2, c[0x0][0x210]
+    //     0020: MOV R6, 1.5
+    //     0030: MOV R7, 2.25
+    //     0040: FADD R0, R6, R7
+    //     0050: STG.E desc[UR4][R2.64], R0
+    //     0060: FADD R9, RZ, R0
+    //     0070: STG.E desc[UR4][R2.64+0x4], R9
+    //     0080: FADD R0, -R6, R7
+    //     0090: STG.E desc[UR4][R2.64+0x8], R0
+    //     00a0: FADD R0, R6, -R7
+    //     00b0: STG.E desc[UR4][R2.64+0xc], R0
+    //     00c0: FADD R0, -R6, -R7
+    //     00d0: STG.E desc[UR4][R2.64+0x10], R0
+    //     00e0: EXIT
     std::uint8_t  program[gam::sm::kInstructionWordBytes * 15U];
     std::uint32_t w = 0U;
     gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
@@ -12880,6 +12896,114 @@ TEST_F(GamComputeEngineTest, FaddRoundingAbsoluteSaturateFlushAndSpecialValues)
     std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
+    // Instruction version of this program:
+    //     0000: LDCU.64 UR4, c[0x0][0x208]
+    //     0010: LDC.64 R2, c[0x0][0x210]
+    //     0020: MOV R6, 0x3fc00000
+    //     0030: MOV R7, 0x40100000
+    //     0040: FADD R0, -R6, -R7
+    //     0050: STG.E desc[UR4][R2.64], R0
+    //     0060: MOV R6, 0x3f800000
+    //     0070: MOV R7, 0x33800000
+    //     0080: FADD R0, R6, R7
+    //     0090: STG.E desc[UR4][R2.64+0x4], R0
+    //     00a0: MOV R6, 0x3f800000
+    //     00b0: MOV R7, 0x33800000
+    //     00c0: FADD.RM R0, R6, R7
+    //     00d0: STG.E desc[UR4][R2.64+0x8], R0
+    //     00e0: MOV R6, 0x3f800000
+    //     00f0: MOV R7, 0x33800000
+    //     0100: FADD.RP R0, R6, R7
+    //     0110: STG.E desc[UR4][R2.64+0xc], R0
+    //     0120: MOV R6, 0x3f800000
+    //     0130: MOV R7, 0x33800000
+    //     0140: FADD.RZ R0, R6, R7
+    //     0150: STG.E desc[UR4][R2.64+0x10], R0
+    //     0160: MOV R6, 0x00000000
+    //     0170: MOV R7, 0x80000000
+    //     0180: FADD R0, R6, R7
+    //     0190: STG.E desc[UR4][R2.64+0x14], R0
+    //     01a0: MOV R6, 0x80000000
+    //     01b0: MOV R7, 0x80000000
+    //     01c0: FADD R0, R6, R7
+    //     01d0: STG.E desc[UR4][R2.64+0x18], R0
+    //     01e0: MOV R6, 0x7f800000
+    //     01f0: MOV R7, 0x3f800000
+    //     0200: FADD R0, R6, R7
+    //     0210: STG.E desc[UR4][R2.64+0x1c], R0
+    //     0220: MOV R6, 0x7f800000
+    //     0230: MOV R7, 0xff800000
+    //     0240: FADD R0, R6, R7
+    //     0250: STG.E desc[UR4][R2.64+0x20], R0
+    //     0260: MOV R6, 0x7fc00001
+    //     0270: MOV R7, 0x3f800000
+    //     0280: FADD R0, R6, R7
+    //     0290: STG.E desc[UR4][R2.64+0x24], R0
+    //     02a0: MOV R6, 0x00000001
+    //     02b0: MOV R7, 0x00000002
+    //     02c0: FADD R0, R6, R7
+    //     02d0: STG.E desc[UR4][R2.64+0x28], R0
+    //     02e0: MOV R6, 0x00000001
+    //     02f0: MOV R7, 0x00000002
+    //     0300: FADD.FTZ R0, R6, R7
+    //     0310: STG.E desc[UR4][R2.64+0x2c], R0
+    //     0320: MOV R6, 0x80000001
+    //     0330: MOV R7, 0x80000001
+    //     0340: FADD.FTZ R0, R6, R7
+    //     0350: STG.E desc[UR4][R2.64+0x30], R0
+    //     0360: MOV R6, 0x3f800000
+    //     0370: MOV R7, 0x40000000
+    //     0380: FADD.SAT R0, R6, R7
+    //     0390: STG.E desc[UR4][R2.64+0x34], R0
+    //     03a0: MOV R6, 0xbf800000
+    //     03b0: MOV R7, 0xbf800000
+    //     03c0: FADD.SAT R0, R6, R7
+    //     03d0: STG.E desc[UR4][R2.64+0x38], R0
+    //     03e0: MOV R6, 0x7fc00001
+    //     03f0: MOV R7, 0x3f800000
+    //     0400: FADD.SAT R0, R6, R7
+    //     0410: STG.E desc[UR4][R2.64+0x3c], R0
+    //     0420: MOV R6, 0xbf800000
+    //     0430: MOV R7, 0x3f000000
+    //     0440: FADD R0, |R6|, R7
+    //     0450: STG.E desc[UR4][R2.64+0x40], R0
+    //     0460: MOV R6, 0xbf800000
+    //     0470: MOV R7, 0xbf000000
+    //     0480: FADD R0, |R6|, |R7|
+    //     0490: STG.E desc[UR4][R2.64+0x44], R0
+    //     04a0: MOV R6, 0x3f800000
+    //     04b0: MOV R7, 0xbf000000
+    //     04c0: FADD R0, R6, -|R7|
+    //     04d0: STG.E desc[UR4][R2.64+0x48], R0
+    //     04e0: MOV R6, 0x00000000
+    //     04f0: MOV R7, 0x80000000
+    //     0500: FADD.RM R0, R6, R7
+    //     0510: STG.E desc[UR4][R2.64+0x4c], R0
+    //     0520: MOV R6, 0x00000000
+    //     0530: MOV R7, 0x80000000
+    //     0540: FADD.RP R0, R6, R7
+    //     0550: STG.E desc[UR4][R2.64+0x50], R0
+    //     0560: MOV R6, 0x00000000
+    //     0570: MOV R7, 0x80000000
+    //     0580: FADD.RZ R0, R6, R7
+    //     0590: STG.E desc[UR4][R2.64+0x54], R0
+    //     05a0: MOV R6, 0x00000000
+    //     05b0: MOV R7, 0x00000000
+    //     05c0: FADD.RM R0, R6, R7
+    //     05d0: STG.E desc[UR4][R2.64+0x58], R0
+    //     05e0: MOV R6, 0x80000000
+    //     05f0: MOV R7, 0x80000000
+    //     0600: FADD.RP R0, R6, R7
+    //     0610: STG.E desc[UR4][R2.64+0x5c], R0
+    //     0620: MOV R6, 0x3f800000
+    //     0630: MOV R7, 0xbf800000
+    //     0640: FADD.RM R0, R6, R7
+    //     0650: STG.E desc[UR4][R2.64+0x60], R0
+    //     0660: MOV R6, 0x3f800000
+    //     0670: MOV R7, 0xbf800000
+    //     0680: FADD R0, R6, R7
+    //     0690: STG.E desc[UR4][R2.64+0x64], R0
+    //     06a0: EXIT
     std::uint8_t  program[gam::sm::kInstructionWordBytes * 128U];
     std::uint32_t w            = 0U;
     std::uint32_t resultOffset = 0U;
@@ -13030,6 +13154,16 @@ TEST_F(GamComputeEngineTest, FaddImmediateAndUniformFormsAdd)
         EXPECT_EQ(decoded.uniformRegister, 6U);
     }
 
+    // Instruction version of this program:
+    //     0000: LDCU.64 UR4, c[0x0][0x208]
+    //     0010: LDC.64 R2, c[0x0][0x210]
+    //     0020: MOV R6, 0.5
+    //     0030: FADD R0, R6, 1
+    //     0040: STG.E desc[UR4][R2.64], R0
+    //     0050: UMOV UR6, 2
+    //     0060: FADD R0, R6, UR6
+    //     0070: STG.E desc[UR4][R2.64+0x4], R0
+    //     0080: EXIT
     std::uint8_t  program[gam::sm::kInstructionWordBytes * 16U];
     std::uint32_t w = 0U;
     gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);

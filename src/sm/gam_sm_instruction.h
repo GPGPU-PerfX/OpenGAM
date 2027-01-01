@@ -3295,7 +3295,6 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
         }
     }
-
     else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeFadd & 0x0fffU)) ||
              (opcodeBits == static_cast<std::uint16_t>(kOpcodeFaddImmediate & 0x0fffU)) ||
              (opcodeBits == static_cast<std::uint16_t>(kOpcodeFaddUniform & 0x0fffU)))
@@ -3330,7 +3329,6 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.faddAbsoluteSecondSource = ((lo >> 62) & 0x1ULL) != 0ULL;
         }
     }
-
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeRedux & 0x0fffU))
     {
         const std::uint32_t operation = static_cast<std::uint32_t>((hi >> 14) & 0x3ULL);
