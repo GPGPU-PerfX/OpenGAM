@@ -23,10 +23,10 @@ loading the library dynamically (for example with `dlopen`) are in
 tree produces the shared library `libopengam.so` on Linux, or `libopengam.dylib` on macOS.
 Linux and macOS are the supported platforms.
 
-Settings come from catalog defaults, then `gamModelSettings.cfg`, then `OPENGAM_*`
+Settings come from catalog defaults, then `opengamSettings.cfg`, then `OPENGAM_*`
 environment variables. If `OPENGAM_SETTINGS_FILE` is set to a valid path, that file is used.
-Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/opengam`) plus
-`/gamModelSettings.cfg`. A missing file is not an error. Unknown or invalid keys are
+Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/perfx`) plus
+`/opengamSettings.cfg`. A missing file is not an error. Unknown or invalid keys are
 reported and skipped.
 
 ## Branches
@@ -44,6 +44,7 @@ Releases are a periodic, explicit port of `develop` onto `master`. There is no a
 - CMake 3.16 or newer
 - A C++17 compiler (GCC or Clang)
 - Ninja, if you want the default generator (`build.sh` uses Ninja when `ninja` is on PATH)
+- Python 3, used to generate the settings sources from `settings.json`
 - The official GoogleTest v1.17.0 source archive at
   `third_party/googletest-1.17.0.tar.gz`
 - clang-format 18.1.8, used by CI to check first-party C/C++ formatting. The Ubuntu
@@ -52,7 +53,7 @@ Releases are a periodic, explicit port of `develop` onto `master`. There is no a
 On Ubuntu:
 
 ```bash
-sudo apt-get install cmake g++ ninja-build
+sudo apt-get install cmake g++ ninja-build python3
 python3 -m pip install --user clang-format==18.1.8
 ```
 

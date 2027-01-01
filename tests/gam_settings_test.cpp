@@ -68,10 +68,10 @@ protected:
 
 TEST_F(GamUtilSettingsLoadTest, ParsesCommentsCommaEqualsAndQuotes)
 {
-    const std::string cfg = m_dir + "gamModelSettings.cfg";
+    const std::string cfg = m_dir + "opengamSettings.cfg";
     writeFile(cfg,
               "# this is a comment\n"
-              "; also a comment\n"
+              "// another comment\n"
               "\n"
               "  \n"
               "LogFile,\"/tmp/quoted log.log\"\n"
@@ -90,6 +90,20 @@ TEST_F(GamUtilSettingsLoadTest, ParsesCommentsCommaEqualsAndQuotes)
     EXPECT_EQ(settings.dumpSettingsSource, gam::util::settings::Source::File);
     EXPECT_STREQ(settings.settingsFile, "/tmp/quoted settings.cfg");
     EXPECT_EQ(settings.settingsFileSource, gam::util::settings::Source::File);
+}
+
+TEST_F(GamUtilSettingsLoadTest, SemicolonCommentIsInvalidValue)
+{
+    writeFile(m_cfg,
+              "; not a comment\n"
+              "DumpSettings=true\n");
+    ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
+
+    gam::util::settings::Settings settings{};
+    gam::util::settings::load(&settings);
+
+    EXPECT_TRUE(settings.dumpSettings);
+    EXPECT_EQ(settings.dumpSettingsSource, gam::util::settings::Source::File);
 }
 
 TEST_F(GamUtilSettingsLoadTest, InvalidEnvironmentKeepsFileValue)
@@ -126,7 +140,7 @@ TEST_F(GamUtilSettingsLoadTest, EnvOverridesConfigFile)
 
 TEST_F(GamUtilSettingsLoadTest, SettingsFileAndConfigDirDiscovery)
 {
-    const std::string dirCfg = m_dir + "gamModelSettings.cfg";
+    const std::string dirCfg = m_dir + "opengamSettings.cfg";
     writeFile(dirCfg, "LogFile=stderr\n");
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
 
@@ -145,7 +159,7 @@ TEST_F(GamUtilSettingsLoadTest, SettingsFileAndConfigDirDiscovery)
 
 TEST_F(GamUtilSettingsLoadTest, InvalidSettingsFileEnvFallsBackToConfigDir)
 {
-    const std::string dirCfg = m_dir + "gamModelSettings.cfg";
+    const std::string dirCfg = m_dir + "opengamSettings.cfg";
     writeFile(dirCfg, "LogFile=stderr\n");
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", "   ", 1), 0);
@@ -159,7 +173,7 @@ TEST_F(GamUtilSettingsLoadTest, InvalidSettingsFileEnvFallsBackToConfigDir)
 
 TEST_F(GamUtilSettingsLoadTest, DefaultsDoNotRequireHostConfigDirectory)
 {
-    // Point both discovery keys at paths that do not exist so this test never opens /etc/opengam.
+    // Point both discovery keys at paths that do not exist so this test never opens /etc/perfx.
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", (m_dir + "no-such-opengam-dir").c_str(), 1), 0);
 
     gam::util::settings::Settings settings{};
@@ -320,4 +334,14 @@ TEST_F(GamUtilSettingsLoadTest, UnalignedOrOutOfRangeDeviceMemorySizeIsSkipped)
     gam::util::settings::load(&atMin);
     EXPECT_EQ(atMin.deviceMemorySize, gam::util::settings::kMinDeviceMemorySize);
     EXPECT_EQ(atMin.deviceMemorySizeSource, gam::util::settings::Source::Environment);
+}
+
+TEST(GamUtilSettingsModuleTest, ReportsOwningModule)
+{
+    EXPECT_STREQ(gam::util::settings::moduleName("GpcCount"), "GPC");
+    EXPECT_STREQ(gam::util::settings::moduleName("DeviceMemorySize"), "MEMORY");
+    EXPECT_STREQ(gam::util::settings::moduleName("Bar1Size"), "BAR");
+    EXPECT_STREQ(gam::util::settings::moduleName("LogFile"), "UTIL");
+    EXPECT_EQ(gam::util::settings::moduleName("NotAKey"), nullptr);
+    EXPECT_EQ(gam::util::settings::moduleName(nullptr), nullptr);
 }

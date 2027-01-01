@@ -1,0 +1,132 @@
+{
+    "ComponentName": "gam",
+    "ConfigDir": "/etc/perfx",
+    "ConfigDirEnv": "OPENGAM_CONFIG_DIR",
+    "SettingsFileName": "opengamSettings.cfg",
+    "SettingsFileEnv": "OPENGAM_SETTINGS_FILE",
+    "Modules": [
+        "SETTINGS",
+        "UTIL",
+        "GPC",
+        "TPC",
+        "SM",
+        "MEMORY",
+        "BAR"
+    ],
+    "Settings": [
+        {
+            "Name": "ConfigDir",
+            "Field": "configDir",
+            "Module": "SETTINGS",
+            "Type": "path",
+            "EnvName": "OPENGAM_CONFIG_DIR",
+            "Default": "/etc/perfx",
+            "Description": "Directory used to discover opengamSettings.cfg when OPENGAM_SETTINGS_FILE is unset."
+        },
+        {
+            "Name": "SettingsFile",
+            "Field": "settingsFile",
+            "Module": "SETTINGS",
+            "Type": "path",
+            "EnvName": "OPENGAM_SETTINGS_FILE",
+            "Default": "",
+            "Description": "Explicit settings file path. Empty means discover opengamSettings.cfg from the config directory."
+        },
+        {
+            "Name": "DumpSettings",
+            "Field": "dumpSettings",
+            "Module": "SETTINGS",
+            "Type": "bool",
+            "EnvName": "OPENGAM_DUMP_SETTINGS",
+            "Default": false,
+            "Description": "When true, write the effective settings to the logger at init."
+        },
+        {
+            "Name": "LogFile",
+            "Field": "logFile",
+            "Module": "UTIL",
+            "Type": "path",
+            "EnvName": "OPENGAM_LOG_FILE",
+            "Default": "",
+            "AllowEmpty": true,
+            "Description": "Log destination: stderr, stdout, a file path, or empty for both stderr and stdout."
+        },
+        {
+            "Name": "GpcCount",
+            "Field": "gpcCount",
+            "Module": "GPC",
+            "Type": "int32",
+            "EnvName": "OPENGAM_GPC_COUNT",
+            "Default": 1,
+            "Min": 1,
+            "Max": 32,
+            "ConstantPrefix": "GpcCount",
+            "Description": "Number of GPCs created under each GPU."
+        },
+        {
+            "Name": "TpcCountPerGpc",
+            "Field": "tpcCountPerGpc",
+            "Module": "TPC",
+            "Type": "int32",
+            "EnvName": "OPENGAM_TPC_COUNT_PER_GPC",
+            "Default": 1,
+            "Min": 1,
+            "Max": 16,
+            "ConstantPrefix": "TpcCountPerGpc",
+            "Description": "Number of TPCs created under each GPC."
+        },
+        {
+            "Name": "SmCountPerTpc",
+            "Field": "smCountPerTpc",
+            "Module": "SM",
+            "Type": "int32",
+            "EnvName": "OPENGAM_SM_COUNT_PER_TPC",
+            "Default": 1,
+            "Min": 1,
+            "Max": 16,
+            "ConstantPrefix": "SmCountPerTpc",
+            "Description": "Number of SMs created under each TPC."
+        },
+        {
+            "Name": "DeviceMemorySize",
+            "Field": "deviceMemorySize",
+            "Module": "MEMORY",
+            "Type": "uint64",
+            "EnvName": "OPENGAM_DEVICE_MEMORY_SIZE",
+            "Default": 1073741824,
+            "Min": 268435456,
+            "Max": 151397597184,
+            "Alignment": 4096,
+            "ConstantPrefix": "DeviceMemorySize",
+            "Description": "Device-memory size in bytes for each created GPU."
+        },
+        {
+            "Name": "Bar1Size",
+            "Field": "bar1Size",
+            "Module": "BAR",
+            "Type": "uint64",
+            "EnvName": "OPENGAM_BAR1_SIZE",
+            "Default": 268435456,
+            "Min": 4096,
+            "Max": 68719476736,
+            "Alignment": 4096,
+            "PowerOfTwo": true,
+            "ConstantPrefix": "Bar1Size",
+            "Description": "BAR1 size in bytes for each created GPU."
+        },
+        {
+            "Name": "Bar2Size",
+            "Field": "bar2Size",
+            "Module": "BAR",
+            "Type": "uint64",
+            "EnvName": "OPENGAM_BAR2_SIZE",
+            "Default": 33554432,
+            "Min": 4096,
+            "Max": 68719476736,
+            "Alignment": 4096,
+            "PowerOfTwo": true,
+            "ConstantPrefix": "Bar2Size",
+            "Description": "BAR2 size in bytes for each created GPU."
+        }
+    ]
+}

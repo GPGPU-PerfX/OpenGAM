@@ -30,6 +30,10 @@ This file is the working guide for changes in this repository:
   - Headers are not installed.
   - Symbols are not exported from the shared library.
 - `src/util/settings/` — the internal process settings manager, part of util.
+  - `codegen/settings.json` is the catalog of keys, defaults, ranges, owning modules,
+    and `OPENGAM_*` environment names.
+  - `codegen/settings_codegen.py` generates `generated/gam_settings_generated.h` and
+    `generated/gam_settings_generated.cpp` at configure time.
   - Built as the static library `libsettings.a` on top of `libutil.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
 - `src/core/` — internal process-level core types, including `GlobalManager`, `Gpu`, and
@@ -284,8 +288,9 @@ Build dependencies are:
 - CMake 3.16 or newer
 - a C++17 compiler (GCC or Clang)
 - Ninja, when using the default generator
+- Python 3, used to generate the settings sources from `settings.json`
 
-On Ubuntu: `sudo apt-get install cmake g++ ninja-build`.
+On Ubuntu: `sudo apt-get install cmake g++ ninja-build python3`.
 
 On macOS: the Xcode Command Line Tools, plus CMake and Ninja (for example
 `brew install cmake ninja`).
@@ -664,11 +669,11 @@ The workflow:
 - The current model version is 0.3, which is 30.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.
 
-- Process settings come from catalog defaults, then `gamModelSettings.cfg`, then
+- Process settings come from catalog defaults, then `opengamSettings.cfg`, then
   `OPENGAM_*` environment variables.
 - If `OPENGAM_SETTINGS_FILE` is set to a valid path, that file is used.
-  Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/opengam`) plus
-  `/gamModelSettings.cfg`.
+  Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/perfx`) plus
+  `/opengamSettings.cfg`.
 - A missing configuration file is not an error.
 - Unknown or invalid keys are reported and skipped.
 - Topology counts are process settings, not public ABI constants, and are not
