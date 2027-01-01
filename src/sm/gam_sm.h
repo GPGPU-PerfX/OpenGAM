@@ -177,7 +177,8 @@ private:
                         memory::Aperture*       pLeafAperture,
                         bool*                   pMmuTranslationFault) const;
 
-    // Read size bytes at virtAddr through the instance-block page directory into pDst.
+    // Read size bytes at virtAddr through the instance-block page directory into pDst. accessType is Read for a load
+    // and Atomic for the read half of an atomic read-modify-write.
     GAMresult readVirtual(gmmu::Gmmu*             pGmmu,
                           memory::PhysicalMemory* pPhysicalMemory,
                           memory::Aperture        instBlockAperture,
@@ -185,9 +186,11 @@ private:
                           std::uint64_t           virtAddr,
                           void*                   pDst,
                           std::uint64_t           size,
+                          gmmu::AccessType        accessType,
                           bool*                   pMmuTranslationFault) const;
 
-    // Write size bytes from pSrc to virtAddr through the instance-block page directory.
+    // Write size bytes from pSrc to virtAddr through the instance-block page directory. accessType is Write for a
+    // store and Atomic for the write half of an atomic read-modify-write.
     GAMresult writeVirtual(gmmu::Gmmu*             pGmmu,
                            memory::PhysicalMemory* pPhysicalMemory,
                            memory::Aperture        instBlockAperture,
@@ -195,6 +198,7 @@ private:
                            std::uint64_t           virtAddr,
                            const void*             pSrc,
                            std::uint64_t           size,
+                           gmmu::AccessType        accessType,
                            bool*                   pMmuTranslationFault) const;
 
     // Read one general-purpose register. The zero register always returns 0.
@@ -394,7 +398,8 @@ private:
         L1DataCache() = default;
 
         // Read size bytes at virtAddr through the instance-block page directory into pDst. The read is not cached.
-        // pSm supplies the Streaming Multiprocessor (SM) translation path.
+        // pSm supplies the Streaming Multiprocessor (SM) translation path. accessType is Read for a load and Atomic
+        // for the read half of an atomic read-modify-write.
         GAMresult read(const Sm*               pSm,
                        gmmu::Gmmu*             pGmmu,
                        memory::PhysicalMemory* pPhysicalMemory,
@@ -403,10 +408,12 @@ private:
                        std::uint64_t           virtAddr,
                        void*                   pDst,
                        std::uint64_t           size,
+                       gmmu::AccessType        accessType,
                        bool*                   pMmuTranslationFault) const;
 
         // Write size bytes from pSrc to virtAddr through the instance-block page directory. The write is not cached.
-        // pSm supplies the Streaming Multiprocessor (SM) translation path.
+        // pSm supplies the Streaming Multiprocessor (SM) translation path. accessType is Write for a store and Atomic
+        // for the write half of an atomic read-modify-write.
         GAMresult write(const Sm*               pSm,
                         gmmu::Gmmu*             pGmmu,
                         memory::PhysicalMemory* pPhysicalMemory,
@@ -415,6 +422,7 @@ private:
                         std::uint64_t           virtAddr,
                         const void*             pSrc,
                         std::uint64_t           size,
+                        gmmu::AccessType        accessType,
                         bool*                   pMmuTranslationFault) const;
     };
 

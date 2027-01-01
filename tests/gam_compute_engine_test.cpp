@@ -12401,3 +12401,355 @@ TEST_F(GamComputeEngineTest, AtomGUndumpedSizeScopeAndOperationFormsStayUnsuppor
         EXPECT_FALSE(decoded.illegalInstructionEncoding);
     }
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, AtomicOnWritablePageWithAtomicAccessDisabledFaultsAndChangesNothing)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0xEF);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+    const std::uint64_t atomPage           = mapFreshPage(m_root, kResultVirtBase + kPageSize);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint64_t atomVirt   = kResultVirtBase + kPageSize;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x218, &atomVirt, sizeof(atomVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    const std::uint32_t initialAtom = 0x10U;
+    ASSERT_EQ(writePhys(atomPage, &initialAtom, sizeof(initialAtom)), GAM_SUCCESS);
+    const std::uint32_t initialResult[2] = {0xEEEEEEEEU, 0xEEEEEEEEU};
+    ASSERT_EQ(writePhys(resultPage, initialResult, sizeof(initialResult)), GAM_SUCCESS);
+
+    std::uint64_t atomPteAddr = 0;
+    ASSERT_EQ(m_builder.getEntryPhysAddr(m_root, atomVirt, 3, &atomPteAddr), GAM_SUCCESS);
+    ASSERT_EQ(
+        m_builder.writeEntry(
+            atomPteAddr,
+            gam::gmmu::makePageTableEntry(
+                gam::memory::Aperture::DeviceMemory, atomPage, gam::gmmu::kPageTableEntryAttributeAtomicDisabled, 0U)),
+        GAM_SUCCESS);
+
+    // Program:
+    //   R4:R5 = result address, R2:R3 = atomic address on the next page
+    //   MOV R10, 0x13579bdf
+    //   store R10 to result[0], the destination value before the atomic
+    //   MOV R9, 5
+    //   ATOMG.E.ADD.STRONG.GPU PT, R10, desc[UR4][R2.64], R9
+    //   store R10 to result[1]
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 10U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x218U, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 0x13579bdfU);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 0, 10U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 9U, 5U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 2U, 9U, 4U, 0, 0U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 4, 10U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xEFEFEFEFU);
+
+    std::uint32_t atomMemory = 0U;
+    ASSERT_EQ(readPhys(atomPage, &atomMemory, sizeof(atomMemory)), GAM_SUCCESS);
+    EXPECT_EQ(atomMemory, initialAtom);
+
+    std::uint32_t result[2] = {};
+    ASSERT_EQ(readPhys(resultPage, result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result[0], 0x13579bdfU);
+    EXPECT_EQ(result[1], 0xEEEEEEEEU);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, AtomEAddOnWritablePageWithAtomicAccessDisabledFaultsAndChangesNothing)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0xEF);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+    const std::uint64_t atomPage           = mapFreshPage(m_root, kResultVirtBase + kPageSize);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint64_t atomVirt   = kResultVirtBase + kPageSize;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x218, &atomVirt, sizeof(atomVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    const std::uint32_t initialAtom = 0x10U;
+    ASSERT_EQ(writePhys(atomPage, &initialAtom, sizeof(initialAtom)), GAM_SUCCESS);
+    const std::uint32_t initialResult[2] = {0xEEEEEEEEU, 0xEEEEEEEEU};
+    ASSERT_EQ(writePhys(resultPage, initialResult, sizeof(initialResult)), GAM_SUCCESS);
+
+    std::uint64_t atomPteAddr = 0;
+    ASSERT_EQ(m_builder.getEntryPhysAddr(m_root, atomVirt, 3, &atomPteAddr), GAM_SUCCESS);
+    ASSERT_EQ(
+        m_builder.writeEntry(
+            atomPteAddr,
+            gam::gmmu::makePageTableEntry(
+                gam::memory::Aperture::DeviceMemory, atomPage, gam::gmmu::kPageTableEntryAttributeAtomicDisabled, 0U)),
+        GAM_SUCCESS);
+
+    // Program:
+    //   MOV R10, 0x13579bdf
+    //   store R10 to result[0]
+    //   MOV R10, 5
+    //   ATOM.E.ADD.STRONG.GPU PT, R10, desc[UR4][R2.64], R10
+    //   store R10 to result[1]
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 10U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x218U, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 0x13579bdfU);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 0, 10U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 5U);
+    gam::sm::encodeAtomEAddStrongGpuInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 2U, 4U, 0);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 4, 10U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xEFEFEFEFU);
+
+    std::uint32_t atomMemory = 0U;
+    ASSERT_EQ(readPhys(atomPage, &atomMemory, sizeof(atomMemory)), GAM_SUCCESS);
+    EXPECT_EQ(atomMemory, initialAtom);
+
+    std::uint32_t result[2] = {};
+    ASSERT_EQ(readPhys(resultPage, result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result[0], 0x13579bdfU);
+    EXPECT_EQ(result[1], 0xEEEEEEEEU);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, OrdinaryLoadAndStoreOnPageWithAtomicAccessDisabledStillSucceed)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+    const std::uint64_t dataPage           = mapFreshPage(m_root, kResultVirtBase + kPageSize);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint64_t dataVirt   = kResultVirtBase + kPageSize;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x218, &dataVirt, sizeof(dataVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    const std::uint32_t initialData = 0x10U;
+    ASSERT_EQ(writePhys(dataPage, &initialData, sizeof(initialData)), GAM_SUCCESS);
+
+    std::uint64_t dataPteAddr = 0;
+    ASSERT_EQ(m_builder.getEntryPhysAddr(m_root, dataVirt, 3, &dataPteAddr), GAM_SUCCESS);
+    ASSERT_EQ(
+        m_builder.writeEntry(
+            dataPteAddr,
+            gam::gmmu::makePageTableEntry(
+                gam::memory::Aperture::DeviceMemory, dataPage, gam::gmmu::kPageTableEntryAttributeAtomicDisabled, 0U)),
+        GAM_SUCCESS);
+
+    // Program:
+    //   R4:R5 = result address, R2:R3 = data address on the page with atomic accesses disabled
+    //   LDG.E R10, desc[UR4][R2.64]
+    //   store R10 to result[0]
+    //   MOV R9, 0x77
+    //   STG.E desc[UR4][R2.64+0x4], R9
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 8U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x218U, 8U);
+    gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 4U, 2U, 0, 4U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 0, 10U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 9U, 0x77U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 4, 9U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x5a5a5a5aU));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t loaded = 0U;
+    ASSERT_EQ(readPhys(resultPage, &loaded, sizeof(loaded)), GAM_SUCCESS);
+    EXPECT_EQ(loaded, initialData);
+
+    std::uint32_t stored = 0U;
+    ASSERT_EQ(readPhys(dataPage + 4U, &stored, sizeof(stored)), GAM_SUCCESS);
+    EXPECT_EQ(stored, 0x77U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, AtomicOnReadOnlyPageStillFaultsAndChangesNothing)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0xEF);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+    const std::uint64_t atomPage           = mapFreshPage(m_root, kResultVirtBase + kPageSize);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint64_t atomVirt   = kResultVirtBase + kPageSize;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x218, &atomVirt, sizeof(atomVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    const std::uint32_t initialAtom = 0x10U;
+    ASSERT_EQ(writePhys(atomPage, &initialAtom, sizeof(initialAtom)), GAM_SUCCESS);
+    const std::uint32_t initialResult[4] = {0xEEEEEEEEU, 0xEEEEEEEEU, 0xEEEEEEEEU, 0xEEEEEEEEU};
+    ASSERT_EQ(writePhys(resultPage, initialResult, sizeof(initialResult)), GAM_SUCCESS);
+
+    std::uint64_t atomPteAddr = 0;
+    ASSERT_EQ(m_builder.getEntryPhysAddr(m_root, atomVirt, 3, &atomPteAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.writeEntry(
+                  atomPteAddr,
+                  gam::gmmu::makePageTableEntry(
+                      gam::memory::Aperture::DeviceMemory, atomPage, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U)),
+              GAM_SUCCESS);
+
+    // Program:
+    //   MOV R10, 0x13579bdf
+    //   store R10 to result[0]
+    //   MOV R9, 5
+    //   ATOMG.E.ADD.STRONG.GPU PT, R10, desc[UR4][R2.64], R9
+    //   store R10 to result[1]
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 10U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x218U, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 0x13579bdfU);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 0, 10U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 9U, 5U);
+    gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 2U, 9U, 4U, 0, 0U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 4, 10U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xEFEFEFEFU);
+
+    std::uint32_t atomMemory = 0U;
+    ASSERT_EQ(readPhys(atomPage, &atomMemory, sizeof(atomMemory)), GAM_SUCCESS);
+    EXPECT_EQ(atomMemory, initialAtom);
+
+    std::uint32_t result[2] = {};
+    ASSERT_EQ(readPhys(resultPage, result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result[0], 0x13579bdfU);
+    EXPECT_EQ(result[1], 0xEEEEEEEEU);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, AtomEAddOnReadOnlyPageStillFaultsAndChangesNothing)
+{
+    setupChannel(1);
+    setupMarkerChannel();
+    fillSemaphorePage(0xEF);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+    const std::uint64_t atomPage           = mapFreshPage(m_root, kResultVirtBase + kPageSize);
+
+    std::uint8_t constantBytes[0x230];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    const std::uint64_t atomVirt   = kResultVirtBase + kPageSize;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    std::memcpy(constantBytes + 0x218, &atomVirt, sizeof(atomVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    const std::uint32_t initialAtom = 0x10U;
+    ASSERT_EQ(writePhys(atomPage, &initialAtom, sizeof(initialAtom)), GAM_SUCCESS);
+    const std::uint32_t initialResult[2] = {0xEEEEEEEEU, 0xEEEEEEEEU};
+    ASSERT_EQ(writePhys(resultPage, initialResult, sizeof(initialResult)), GAM_SUCCESS);
+
+    std::uint64_t atomPteAddr = 0;
+    ASSERT_EQ(m_builder.getEntryPhysAddr(m_root, atomVirt, 3, &atomPteAddr), GAM_SUCCESS);
+    ASSERT_EQ(m_builder.writeEntry(
+                  atomPteAddr,
+                  gam::gmmu::makePageTableEntry(
+                      gam::memory::Aperture::DeviceMemory, atomPage, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U)),
+              GAM_SUCCESS);
+
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 10U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x210U, 8U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x218U, 8U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 0x13579bdfU);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 0, 10U);
+    gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 5U);
+    gam::sm::encodeAtomEAddStrongGpuInstruction(program + (gam::sm::kInstructionWordBytes * w++), 10U, 2U, 4U, 0);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 4, 10U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeValidGridCtaQmd(qmd, kProgramVirtBase);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x230U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x5a5a5a5aU, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    EXPECT_EQ(submitAndRingExpect(makeSchedulePb(0, kQmdVirtBase, true, true)), GAM_SUCCESS);
+    runMarkerGridAndWait(64, 0x33333333U);
+    EXPECT_TRUE(getChannel(1)->isFaulted());
+    EXPECT_EQ(readSemaphoreDword(0), 0xEFEFEFEFU);
+
+    std::uint32_t atomMemory = 0U;
+    ASSERT_EQ(readPhys(atomPage, &atomMemory, sizeof(atomMemory)), GAM_SUCCESS);
+    EXPECT_EQ(atomMemory, initialAtom);
+
+    std::uint32_t result[2] = {};
+    ASSERT_EQ(readPhys(resultPage, result, sizeof(result)), GAM_SUCCESS);
+    EXPECT_EQ(result[0], 0x13579bdfU);
+    EXPECT_EQ(result[1], 0xEEEEEEEEU);
+}

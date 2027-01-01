@@ -53,6 +53,9 @@ enum class AccessType : std::uint32_t
 
     // A store that modifies the page. A read-only page does not permit it.
     Write,
+
+    // An atomic read-modify-write. A read-only page and a page with atomic accesses disabled do not permit it.
+    Atomic,
 };
 
 class Gmmu
@@ -81,7 +84,8 @@ public:
     // on a miss, then check the access against the page attributes and write the physical address and leaf aperture.
     // A walk that meets an invalid PDE, a clear PTE valid bit, or a failed physical read returns GAM_ERROR_NOT_MAPPED.
     // A peer PTE is decoded then rejected with GAM_ERROR_INVALID_VALUE until a peer path exists. A write to a
-    // read-only page returns GAM_ERROR_NOT_PERMITTED; the translation is still filled into the TLB.
+    // read-only page returns GAM_ERROR_NOT_PERMITTED; the translation is still filled into the TLB. An atomic access
+    // to a read-only page or to a page with atomic accesses disabled also returns GAM_ERROR_NOT_PERMITTED.
     GAMresult translateFromPageDirectoryBase(memory::Aperture          pdbAperture,
                                              std::uint64_t             pageDirectoryBase,
                                              std::uint64_t             virtAddr,
@@ -145,7 +149,8 @@ private:
     Gmmu();
 
     // Check an access of accessType against the page attributes. A write to a read-only page returns
-    // GAM_ERROR_NOT_PERMITTED. Privilege, atomic, cache, access-counting, and memory-kind attributes are not enforced.
+    // GAM_ERROR_NOT_PERMITTED. An atomic access to a read-only page or to a page with atomic accesses disabled also
+    // returns GAM_ERROR_NOT_PERMITTED. Privilege, cache, access-counting, and memory-kind attributes are not enforced.
     static GAMresult checkPageAccess(const PageAttributes& attributes, AccessType accessType);
 
     // Non-owning pointer to the GPU's physical memory, or null when this GMMU has none.

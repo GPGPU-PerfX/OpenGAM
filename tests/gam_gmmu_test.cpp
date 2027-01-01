@@ -963,3 +963,54 @@ TEST(GamGpuRegistryGmmuTest, FailedTopologyDoesNotRegisterOrConsumeAHandle)
     EXPECT_EQ(pGpu->handle(), 1);
     expectGpuGmmu(pGpu);
 }
+
+// =====================================================================================================================
+TEST_F(GamGmmuPageAccessTest, AtomicAccessToWritablePageWithAtomicAccessDisabledIsNotPermitted)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(
+        writeLeafWithAttributes(m_pGmmu, m_root, page, 2 * page, gam::gmmu::kPageTableEntryAttributeAtomicDisabled, 0U),
+        GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0xDEADU;
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Atomic, &physAddr),
+              GAM_ERROR_NOT_PERMITTED);
+    EXPECT_EQ(physAddr, 0xDEADU);
+
+    // The failed atomic access still filled the TLB, so the hit path rejects it too.
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Atomic, &physAddr),
+              GAM_ERROR_NOT_PERMITTED);
+
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 8);
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Write, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 8);
+}
+
+// =====================================================================================================================
+TEST_F(GamGmmuPageAccessTest, AtomicAccessToReadOnlyPageIsNotPermittedAndReadStillSucceeds)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+    ASSERT_EQ(writeLeafWithAttributes(m_pGmmu, m_root, page, 2 * page, gam::gmmu::kPageTableEntryAttributeReadOnly, 0U),
+              GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0xDEADU;
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Atomic, &physAddr),
+              GAM_ERROR_NOT_PERMITTED);
+    EXPECT_EQ(physAddr, 0xDEADU);
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Read, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 8);
+}
+
+// =====================================================================================================================
+TEST_F(GamGmmuPageAccessTest, AtomicAccessToPageWithoutRestrictionsSucceeds)
+{
+    const std::uint64_t page = gam::gmmu::kPageSize;
+    ASSERT_EQ(installTranslation(m_pGmmu, &m_pageAllocator, m_root, page, 2 * page), GAM_SUCCESS);
+
+    std::uint64_t physAddr = 0;
+    EXPECT_EQ(translateAccess(m_pGmmu, m_root, page + 8, gam::gmmu::AccessType::Atomic, &physAddr), GAM_SUCCESS);
+    EXPECT_EQ(physAddr, (2 * page) + 8);
+}

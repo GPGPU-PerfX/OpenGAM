@@ -73,6 +73,18 @@ GAMresult Gmmu::checkPageAccess(const PageAttributes& attributes, AccessType acc
         result = GAM_ERROR_NOT_PERMITTED;
         GAM_LOG_ERROR("failed to check page access, a write targets a read-only page, result=%d", result);
     }
+    else if ((accessType == AccessType::Atomic) && attributes.readOnly)
+    {
+        result = GAM_ERROR_NOT_PERMITTED;
+        GAM_LOG_ERROR("failed to check page access, an atomic access targets a read-only page, result=%d", result);
+    }
+    else if ((accessType == AccessType::Atomic) && attributes.atomicDisabled)
+    {
+        result = GAM_ERROR_NOT_PERMITTED;
+        GAM_LOG_ERROR(
+            "failed to check page access, an atomic access targets a page with atomic accesses disabled, result=%d",
+            result);
+    }
 
     return result;
 }
