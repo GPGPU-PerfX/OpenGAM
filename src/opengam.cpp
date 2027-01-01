@@ -12,8 +12,10 @@
 #include "gam_global_manager.h"
 #include "gam_log.h"
 
+extern "C" {
+
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamModelGetVersion(int* version)
+GAMresult GAMAPI gamModelGetVersion(int* version)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -31,7 +33,7 @@ extern "C" GAMresult GAMAPI gamModelGetVersion(int* version)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamInit(int flags)
+GAMresult GAMAPI gamInit(int flags)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -53,7 +55,7 @@ extern "C" GAMresult GAMAPI gamInit(int flags)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamDeinit(void)
+GAMresult GAMAPI gamDeinit(void)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -62,7 +64,7 @@ extern "C" GAMresult GAMAPI gamDeinit(void)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuGetCount(int* count)
+GAMresult GAMAPI gamGpuGetCount(int* count)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -84,7 +86,7 @@ extern "C" GAMresult GAMAPI gamGpuGetCount(int* count)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal)
+GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -106,7 +108,7 @@ extern "C" GAMresult GAMAPI gamGpuGet(GAMgpu* gpu, int ordinal)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags)
+GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -135,7 +137,7 @@ extern "C" GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu)
+GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -150,7 +152,7 @@ extern "C" GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
+GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -165,7 +167,7 @@ extern "C" GAMresult GAMAPI gamGpuReset(GAMgpu gpu)
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu)
+GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute attribute, GAMgpu gpu)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -195,7 +197,7 @@ extern "C" GAMresult GAMAPI gamGpuGetAttribute(uint64_t* value, GAMgpuAttribute 
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)
+GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAddr, void* dst, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -225,7 +227,7 @@ extern "C" GAMresult GAMAPI gamGpuReadPhysicalMemory(GAMgpu gpu, uint64_t physAd
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)
+GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physAddr, const void* src, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -255,7 +257,7 @@ extern "C" GAMresult GAMAPI gamGpuWritePhysicalMemory(GAMgpu gpu, uint64_t physA
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value)
+GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint32_t* value)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -288,7 +290,7 @@ extern "C" GAMresult GAMAPI gamGpuReadRegister(GAMgpu gpu, uint32_t offset, uint
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value)
+GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uint32_t value)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -314,7 +316,7 @@ extern "C" GAMresult GAMAPI gamGpuWriteRegister(GAMgpu gpu, uint32_t offset, uin
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* dst, size_t size)
+GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offset, void* dst, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -354,7 +356,7 @@ extern "C" GAMresult GAMAPI gamGpuReadBar(GAMgpu gpu, GAMbar bar, uint64_t offse
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offset, const void* src, size_t size)
+GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offset, const void* src, size_t size)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -394,9 +396,9 @@ extern "C" GAMresult GAMAPI gamGpuWriteBar(GAMgpu gpu, GAMbar bar, uint64_t offs
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu                          gpu,
-                                                           const GAMsystemMemoryInterface* systemMemoryInterface,
-                                                           int                             flags)
+GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu                          gpu,
+                                                const GAMsystemMemoryInterface* systemMemoryInterface,
+                                                int                             flags)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -437,7 +439,7 @@ extern "C" GAMresult GAMAPI gamGpuSetSystemMemoryInterface(GAMgpu               
 }
 
 // =====================================================================================================================
-extern "C" GAMresult GAMAPI gamGpuSetBarBusAddress(GAMgpu gpu, GAMbar bar, uint64_t busAddr)
+GAMresult GAMAPI gamGpuSetBarBusAddress(GAMgpu gpu, GAMbar bar, uint64_t busAddr)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -457,3 +459,5 @@ extern "C" GAMresult GAMAPI gamGpuSetBarBusAddress(GAMgpu gpu, GAMbar bar, uint6
 
     return result;
 }
+
+} // extern "C"
