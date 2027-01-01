@@ -2200,6 +2200,29 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, result);
         pThreadState->programCounter += kInstructionWordBytes;
     }
+    else if (decoded.opcode == DecodedOpcode::Fadd)
+    {
+        const std::uint32_t aBits = Sm::readRegister(pThreadState->registers, decoded.sourceRegister);
+        const std::uint32_t bBits = Sm::readRegister(pThreadState->registers, decoded.secondSourceRegister);
+        float               a     = 0.0f;
+        float               b     = 0.0f;
+        std::memcpy(&a, &aBits, sizeof(a));
+        std::memcpy(&b, &bBits, sizeof(b));
+        if (decoded.faddNegateFirstSource)
+        {
+            a = -a;
+        }
+        if (decoded.faddNegateSecondSource)
+        {
+            b = -b;
+        }
+
+        const float   sum     = a + b;
+        std::uint32_t sumBits = 0U;
+        std::memcpy(&sumBits, &sum, sizeof(sumBits));
+        Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, sumBits);
+        pThreadState->programCounter += kInstructionWordBytes;
+    }
     else if (decoded.opcode == DecodedOpcode::Redux)
     {
         const std::uint64_t reducePc = pThreadState->programCounter;

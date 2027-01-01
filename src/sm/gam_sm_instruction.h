@@ -1516,8 +1516,11 @@ enum class DecodedOpcode : std::uint32_t
     // 32-bit global-memory atomic through a descriptor.
     AtomG = 64,
 
+    // 32-bit floating-point add of two general-purpose registers.
+    Fadd = 65,
+
     // Opcode outside the supported subset.
-    Unsupported = 65,
+    Unsupported = 66,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1673,6 +1676,12 @@ struct DecodedInstruction
 
     // True when IADD3 negates its third source.
     bool iadd3NegateThirdSource;
+
+    // True when FADD negates its first source.
+    bool faddNegateFirstSource;
+
+    // True when FADD negates its second source.
+    bool faddNegateSecondSource;
 
     // Predicate destination for LOP3. 7 means the predicate result is not written.
     std::uint32_t lop3DestinationPredicate;
@@ -2146,6 +2155,29 @@ inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 // are control bits that vary between dumps. hi[63:55] = 0.
 // The descriptor contents are not read and do not take part in the address.
 inline constexpr std::uint16_t kOpcodeAtomG = 0x79a8U;
+
+// FADD Rd, Ra, Rb
+// FADD Rd, -Ra, Rb
+// FADD Rd, Ra, -Rb
+// FADD Rd, -Ra, -Rb
+// 32-bit floating-point add. The destination register receives the sum of the two sources.
+// lo[11:0] = 0x221, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register. Index 255 is the zero register.
+// lo[39:32] = second source general-purpose register. Index 255 is the zero register.
+// lo[62:40] = 0 in the admitted dumps.
+// lo[63] = 1 when the second source is negated, printed as -Rb.
+// hi[7:0] = 0 in the admitted dumps.
+// hi[8] = 1 when the first source is negated, printed as -Ra.
+// hi[13:9] = 0 in the admitted dumps.
+// hi[15:14] = rounding mode: 0 is the default round-to-nearest form printed as FADD, 1 prints .RM, 2 prints .RP,
+// and 3 prints .RZ. Only the default rounding mode is admitted. Other values are illegal encodings.
+// hi[31:16] = 0 in the admitted dumps before control bits. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in the admitted dumps.
+// An immediate second source uses lo[11:0] = 0x421 and is not admitted.
+// A uniform-register second source uses lo[11:0] = 0xe21 and is not admitted.
+inline constexpr std::uint16_t kOpcodeFadd            = 0x7221U;
+inline constexpr std::uint64_t kFaddInstructionHiBase = 0x000fe20000000000ULL;
 
 // BRA.DIV URb, target
 // @Pg BRA.DIV Up, URb, target
@@ -3207,6 +3239,26 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.immediate           = static_cast<std::uint32_t>(lo >> 32);
         }
     }
+
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeFadd & 0x0fffU))
+    {
+        const std::uint32_t roundingMode = static_cast<std::uint32_t>((hi >> 14) & 0x3ULL);
+        if (roundingMode != 0U)
+        {
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
+        }
+        else
+        {
+            decoded.opcode                 = DecodedOpcode::Fadd;
+            decoded.destinationRegister    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister         = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.secondSourceRegister   = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.faddNegateFirstSource  = ((hi >> 8) & 0x1ULL) != 0ULL;
+            decoded.faddNegateSecondSource = ((lo >> 63) & 0x1ULL) != 0ULL;
+        }
+    }
+
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeRedux & 0x0fffU))
     {
         const std::uint32_t operation = static_cast<std::uint32_t>((hi >> 14) & 0x3ULL);
@@ -3597,6 +3649,23 @@ inline void encodeHfma2ImmediateInstruction(std::uint8_t* pOut,
                              (static_cast<std::uint64_t>(immediate) << 32);
 
     storeInstructionWord(lo, kHfma2InstructionHiBase, pOut);
+}
+
+// Encode FADD destinationRegister, firstSourceRegister, secondSourceRegister.
+inline void encodeFaddRegisterInstruction(std::uint8_t* pOut,
+                                          std::uint32_t destinationRegister,
+                                          std::uint32_t firstSourceRegister,
+                                          std::uint32_t secondSourceRegister,
+                                          bool          negateFirstSource  = false,
+                                          bool          negateSecondSource = false)
+{
+    const std::uint64_t lo =
+        static_cast<std::uint64_t>(kOpcodeFadd) | ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+        ((static_cast<std::uint64_t>(firstSourceRegister) & 0xffU) << 24) |
+        ((static_cast<std::uint64_t>(secondSourceRegister) & 0xffU) << 32) | (negateSecondSource ? (1ULL << 63) : 0ULL);
+    const std::uint64_t hi = kFaddInstructionHiBase | (negateFirstSource ? (1ULL << 8) : 0ULL);
+
+    storeInstructionWord(lo, hi, pOut);
 }
 
 // Encode PRMT destinationRegister, firstSourceRegister, selectorRegister, secondSourceRegister with permute mode.
