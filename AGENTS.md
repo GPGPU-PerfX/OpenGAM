@@ -234,7 +234,7 @@ This file is the working guide for changes in this repository:
   - Tests that use GMMU types include the headers under `src/gmmu/`.
   - Tests that use command-processor types include the headers under `src/cp/`.
   - Tests that use register-space types include the headers under `src/mmio/`.
-- `third_party/googletest` — official GoogleTest v1.17.0, checked out as a git submodule.
+- `third_party/googletest-1.17.0.tar.gz` — official GoogleTest v1.17.0 source archive.
 
 - `CMakeLists.txt` — builds `libopengam.so` (soname `libopengam.so.0`) on Linux, and
   `libopengam.dylib` on macOS.
@@ -251,7 +251,8 @@ This file is the working guide for changes in this repository:
   - `src/bar/CMakeLists.txt` builds the internal `bar` static library.
   - `src/fabric/CMakeLists.txt` exports fabric header include paths; fabric sources are built into `libcore.a`.
   - `src/mmio/CMakeLists.txt` builds the internal `mmio` static library.
-  - GoogleTest is compiled into the CMake build directory (`build/googletest` by default).
+  - GoogleTest is extracted into `generated/googletest-1.17.0` and compiled into
+    `build/googletest`.
 - `build.sh` — the developer build entry point.
 - `run_tests.sh` — runs `build/gamUnittests` against the existing `build/` tree.
 - `scripts/pre-commit.sh` — optional Git hook that formats staged first-party C/C++
@@ -266,16 +267,15 @@ This file is the working guide for changes in this repository:
 
 ## Building
 
-Clone with `git clone --recurse-submodules`, or run `git submodule update --init`
-after a plain clone.
-
-Configure will fail with a short message if `third_party/googletest` is missing.
+Clone with `git clone`. Configure will fail with a short message if
+`third_party/googletest-1.17.0.tar.gz` is missing.
 
 The supported entry point is `build.sh`, which can be run from any directory.
 
 - A fresh build tree uses the Ninja generator when `ninja` is on PATH.
 - `./build.sh clean` is required to switch generators.
-- GoogleTest is compiled into `build/googletest` when using the default build directory.
+- GoogleTest is extracted into `generated/googletest-1.17.0` and compiled into
+  `build/googletest` when using the default build directory.
 - GoogleTest is not installed with `./build.sh install`.
 - The internal `util` static library is also not installed.
 
@@ -295,7 +295,7 @@ On macOS: the Xcode Command Line Tools, plus CMake and Ninja (for example
 ./build.sh dbg        # Debug
 ./build.sh dbg_asan   # Debug with AddressSanitizer and UndefinedBehaviorSanitizer
 ./build.sh rel install
-./build.sh clean        # Remove the build directory and ./install
+./build.sh clean        # Remove the build, generated, and ./install directories
 ```
 
 `install` places headers and the library in `./install` unless an absolute `--prefix=<path>` is
@@ -374,8 +374,7 @@ and macos-latest.
 
 The workflow:
 
-- checks out the GoogleTest submodule
-- then calls `./build.sh rel`, `./build.sh dbg`, and `./build.sh dbg_asan`, each followed by
+- calls `./build.sh rel`, `./build.sh dbg`, and `./build.sh dbg_asan`, each followed by
   `./run_tests.sh`
 
 ## Public ABI

@@ -64,8 +64,6 @@ jobs:
             name: macos-dbg_asan
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - name: Install Ubuntu build tools
         if: runner.os == 'Linux'

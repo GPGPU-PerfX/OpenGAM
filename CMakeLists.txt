@@ -68,20 +68,53 @@ else()
     message(FATAL_ERROR "OpenGAM currently supports Linux and macOS only")
 endif()
 
-# GoogleTest is a git submodule at third_party/googletest. Compile it
-# into the CMake build directory (build/googletest by default). Do not
-# install it with the library.
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/googletest/CMakeLists.txt")
-    message(FATAL_ERROR
-        "GoogleTest is missing from third_party/googletest. "
-        "Initialize the submodule and re-run CMake:\n"
-        "  git submodule update --init")
+# GoogleTest is the official v1.17.0 source archive at
+# third_party/googletest-1.17.0.tar.gz. Extract it into generated/ in the
+# source tree and compile it in the CMake build directory. Do not install
+# it with the library. Use cmake -E tar for portability; only extract
+# when missing or the archive changed.
+set(GTEST_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/googletest-1.17.0.tar.gz")
+set(GTEST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/generated/googletest-1.17.0")
+set(GTEST_SOURCE_DIR "${GTEST_ROOT}/googletest")
+set(GTEST_STAMP "${GTEST_ROOT}/.extract_stamp")
+
+if(NOT EXISTS "${GTEST_ARCHIVE}")
+    message(FATAL_ERROR "GoogleTest archive not found: ${GTEST_ARCHIVE}")
+endif()
+
+set(GTEST_NEED_EXTRACT FALSE)
+if(NOT EXISTS "${GTEST_SOURCE_DIR}/CMakeLists.txt")
+    set(GTEST_NEED_EXTRACT TRUE)
+elseif(EXISTS "${GTEST_STAMP}" AND EXISTS "${GTEST_ARCHIVE}")
+    file(TIMESTAMP "${GTEST_ARCHIVE}" GTEST_ARCHIVE_TS)
+    file(TIMESTAMP "${GTEST_STAMP}" GTEST_STAMP_TS)
+    if(GTEST_ARCHIVE_TS STRGREATER GTEST_STAMP_TS)
+        set(GTEST_NEED_EXTRACT TRUE)
+    endif()
+endif()
+
+if(GTEST_NEED_EXTRACT)
+    if(EXISTS "${GTEST_ROOT}")
+        file(REMOVE_RECURSE "${GTEST_ROOT}")
+    endif()
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+    message(STATUS "Extracting googletest into generated/ (portable: cmake -E tar)...")
+    execute_process(
+        COMMAND ${CMAKE_COMMAND} -E tar xzf "${GTEST_ARCHIVE}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/generated"
+        RESULT_VARIABLE TAR_RESULT
+    )
+    if(TAR_RESULT)
+        message(FATAL_ERROR "Failed to extract googletest (result=${TAR_RESULT})")
+    endif()
+    file(TIMESTAMP "${GTEST_ARCHIVE}" GTEST_ARCHIVE_TS)
+    file(WRITE "${GTEST_STAMP}" "${GTEST_ARCHIVE_TS}\n")
 endif()
 
 set(INSTALL_GTEST OFF CACHE BOOL "Do not install GoogleTest" FORCE)
 set(BUILD_GMOCK OFF CACHE BOOL "Do not build GoogleMock" FORCE)
 
-add_subdirectory(third_party/googletest "${CMAKE_BINARY_DIR}/googletest" EXCLUDE_FROM_ALL)
+add_subdirectory("${GTEST_ROOT}" "${CMAKE_BINARY_DIR}/googletest" EXCLUDE_FROM_ALL)
 
 # gamUnittests is the unit-test binary. Each source file is a test
 # module (a GoogleTest suite) with its own cases. The public ABI

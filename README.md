@@ -44,8 +44,8 @@ Releases are a periodic, explicit port of `develop` onto `master`. There is no a
 - CMake 3.16 or newer
 - A C++17 compiler (GCC or Clang)
 - Ninja, if you want the default generator (`build.sh` uses Ninja when `ninja` is on PATH)
-- The official GoogleTest v1.17.0 release, checked out as a git submodule at
-  `third_party/googletest`
+- The official GoogleTest v1.17.0 source archive at
+  `third_party/googletest-1.17.0.tar.gz`
 - clang-format 18.1.8, used by CI to check first-party C/C++ formatting. The Ubuntu
   `clang-format` package is 14.0.0 and does not match this check.
 
@@ -61,16 +61,10 @@ The user install puts `clang-format` in `~/.local/bin`. That directory must be o
 On macOS, install the Xcode Command Line Tools for the compiler, and CMake and Ninja (for example
 with Homebrew: `brew install cmake ninja`).
 
-Clone the repository with submodules:
+Clone the repository:
 
 ```bash
-git clone --recurse-submodules https://github.com/GPGPU-PerfX/OpenGAM.git
-```
-
-If the tree was cloned without submodules, initialize them before configuring a build:
-
-```bash
-git submodule update --init
+git clone https://github.com/GPGPU-PerfX/OpenGAM.git
 ```
 
 ## Building
@@ -85,14 +79,14 @@ also produces internal static libraries, `build/libutil.a`, `build/libsettings.a
 `build/libsm.a`, `build/libtpc.a`, `build/libgpc.a`, `build/libmemory.a`,
 `build/libgmmu.a`, `build/libcp.a`, and `build/libcore.a`, used by the shared
 library and the unit tests. They are not installed and are not part of the public
-C ABI. GoogleTest is compiled into the CMake build directory
-(`build/googletest` by default), not into `third_party/`. Other modes:
+C ABI. The build extracts GoogleTest into `generated/googletest-1.17.0`
+and compiles it into `build/googletest`. Other modes:
 
 ```bash
 ./build.sh dbg              # Debug
 ./build.sh dbg_asan         # Debug with AddressSanitizer and UndefinedBehaviorSanitizer
 ./build.sh rel install      # Build, test, and install to ./install
-./build.sh clean            # Remove the build directory and ./install
+./build.sh clean            # Remove the build, generated, and ./install directories
 ```
 
 To install somewhere other than `./install`, pass an absolute `--prefix`:
@@ -131,9 +125,8 @@ exits with a short message to build first. Extra arguments are passed through, s
 ## Continuous integration
 
 Pushes and pull requests to `develop` and `master` run GitHub Actions on Ubuntu 24.04 and
-macos-latest. The workflow installs the dependencies above, checks out the GoogleTest submodule, and
-runs `./build.sh rel`, `./build.sh dbg`, and `./build.sh dbg_asan`, each followed by
-`./run_tests.sh`.
+macos-latest. The workflow installs the dependencies above and runs `./build.sh rel`,
+`./build.sh dbg`, and `./build.sh dbg_asan`, each followed by `./run_tests.sh`.
 
 ## Contributing
 
