@@ -3116,11 +3116,11 @@ bool Sm::canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const
                                       static_cast<std::uint64_t>(descriptor.ctaThreadDimension1) *
                                       static_cast<std::uint64_t>(descriptor.ctaThreadDimension2);
     const std::uint64_t warpCount = (threadCount + kWarpThreadCount - 1U) / kWarpThreadCount;
-    const std::uint64_t registerUse =
+    const std::uint64_t ctaRegisterFileCount =
         static_cast<std::uint64_t>(descriptor.registerCount) * warpCount * static_cast<std::uint64_t>(kWarpThreadCount);
 
-    std::uint64_t residentWarpCount   = 0;
-    std::uint64_t residentRegisterUse = 0;
+    std::uint64_t residentWarpCount         = 0;
+    std::uint64_t residentRegisterFileCount = 0;
     for (std::size_t residentIndex = 0; residentIndex < m_residentCtas.size(); ++residentIndex)
     {
         const ResidentCta&                  resident           = m_residentCtas[residentIndex];
@@ -3131,8 +3131,8 @@ bool Sm::canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const
         const std::uint64_t residentWarps = (residentThreadCount + kWarpThreadCount - 1U) / kWarpThreadCount;
 
         residentWarpCount += residentWarps;
-        residentRegisterUse += static_cast<std::uint64_t>(residentDescriptor.registerCount) * residentWarps *
-                               static_cast<std::uint64_t>(kWarpThreadCount);
+        residentRegisterFileCount += static_cast<std::uint64_t>(residentDescriptor.registerCount) * residentWarps *
+                                     static_cast<std::uint64_t>(kWarpThreadCount);
     }
 
     if ((residentWarpCount + warpCount) > kMaxResidentWarpsPerSm)
@@ -3140,7 +3140,7 @@ bool Sm::canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const
         return false;
     }
 
-    if ((residentRegisterUse + registerUse) > kSmRegisterFileSize)
+    if ((residentRegisterFileCount + ctaRegisterFileCount) > kSmRegisterFileSize)
     {
         return false;
     }
@@ -3167,12 +3167,12 @@ std::uint32_t Sm::residentCtaCapacity(const compute::CtaLaunchDescriptor& descri
                                       static_cast<std::uint64_t>(descriptor.ctaThreadDimension1) *
                                       static_cast<std::uint64_t>(descriptor.ctaThreadDimension2);
     const std::uint64_t warpCount = (threadCount + kWarpThreadCount - 1U) / kWarpThreadCount;
-    const std::uint64_t registerUse =
+    const std::uint64_t ctaRegisterFileCount =
         static_cast<std::uint64_t>(descriptor.registerCount) * warpCount * static_cast<std::uint64_t>(kWarpThreadCount);
     const std::uint64_t carveoutBytes =
         static_cast<std::uint64_t>(descriptor.effectiveSharedMemoryCarveoutKb) * 1024ULL;
 
-    if ((threadCount == 0U) || (warpCount > kMaxResidentWarpsPerSm) || (registerUse > kSmRegisterFileSize) ||
+    if ((threadCount == 0U) || (warpCount > kMaxResidentWarpsPerSm) || (ctaRegisterFileCount > kSmRegisterFileSize) ||
         (static_cast<std::uint64_t>(descriptor.sharedMemorySize) > carveoutBytes))
     {
         return 0U;
@@ -3181,28 +3181,28 @@ std::uint32_t Sm::residentCtaCapacity(const compute::CtaLaunchDescriptor& descri
     std::uint64_t capacity = kMaxResidentCtasPerSm;
     if (warpCount > 0U)
     {
-        const std::uint64_t byWarpSlots = kMaxResidentWarpsPerSm / warpCount;
-        if (byWarpSlots < capacity)
+        const std::uint64_t warpSlotCtaCapacity = kMaxResidentWarpsPerSm / warpCount;
+        if (warpSlotCtaCapacity < capacity)
         {
-            capacity = byWarpSlots;
+            capacity = warpSlotCtaCapacity;
         }
     }
 
-    if (registerUse > 0U)
+    if (ctaRegisterFileCount > 0U)
     {
-        const std::uint64_t byRegisters = kSmRegisterFileSize / registerUse;
-        if (byRegisters < capacity)
+        const std::uint64_t registerCtaCapacity = kSmRegisterFileSize / ctaRegisterFileCount;
+        if (registerCtaCapacity < capacity)
         {
-            capacity = byRegisters;
+            capacity = registerCtaCapacity;
         }
     }
 
     if (descriptor.sharedMemorySize > 0U)
     {
-        const std::uint64_t bySharedMemory = carveoutBytes / descriptor.sharedMemorySize;
-        if (bySharedMemory < capacity)
+        const std::uint64_t sharedMemoryCtaCapacity = carveoutBytes / descriptor.sharedMemorySize;
+        if (sharedMemoryCtaCapacity < capacity)
         {
-            capacity = bySharedMemory;
+            capacity = sharedMemoryCtaCapacity;
         }
     }
 

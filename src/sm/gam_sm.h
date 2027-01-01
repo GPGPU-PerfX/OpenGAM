@@ -130,9 +130,9 @@ public:
 
     // Return true when this Streaming Multiprocessor (SM) has room for one more Cooperative Thread Array (CTA) of
     // descriptor: a free Cooperative Thread Array (CTA) slot, enough free warp slots, enough free registers, and a free
-    // shared-memory range large enough for its shared memory allocation. The register use of one Cooperative Thread
-    // Array (CTA) is its register count times its thread count rounded up to a whole warp, the same estimate as the
-    // per-CTA register-file limit.
+    // shared-memory range large enough for its shared memory allocation. The register-file count of one Cooperative
+    // Thread Array (CTA) is its register count times its thread count rounded up to a whole warp, the same estimate as
+    // the per-CTA register-file limit.
     bool canLaunchCta(const compute::CtaLaunchDescriptor& descriptor) const;
 
     // Return how many Cooperative Thread Arrays (CTAs) of descriptor fit on this Streaming Multiprocessor (SM) when no
