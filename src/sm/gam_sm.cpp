@@ -308,6 +308,7 @@ GAMresult Sm::readVirtual(gmmu::Gmmu*             pGmmu,
                           std::uint64_t           virtAddr,
                           void*                   pDst,
                           std::uint64_t           size,
+                          gmmu::AccessType        accessType,
                           bool*                   pMmuTranslationFault) const
 {
     GAMresult result = GAM_SUCCESS;
@@ -355,7 +356,7 @@ GAMresult Sm::readVirtual(gmmu::Gmmu*             pGmmu,
                            instBlockAperture,
                            instBlockPhysAddr,
                            currentAddress,
-                           gmmu::AccessType::Read,
+                           accessType,
                            &physAddr,
                            &leafAperture,
                            pMmuTranslationFault);
@@ -388,6 +389,7 @@ GAMresult Sm::writeVirtual(gmmu::Gmmu*             pGmmu,
                            std::uint64_t           virtAddr,
                            const void*             pSrc,
                            std::uint64_t           size,
+                           gmmu::AccessType        accessType,
                            bool*                   pMmuTranslationFault) const
 {
     GAMresult result = GAM_SUCCESS;
@@ -435,7 +437,7 @@ GAMresult Sm::writeVirtual(gmmu::Gmmu*             pGmmu,
                            instBlockAperture,
                            instBlockPhysAddr,
                            currentAddress,
-                           gmmu::AccessType::Write,
+                           accessType,
                            &physAddr,
                            &leafAperture,
                            pMmuTranslationFault);
@@ -521,6 +523,7 @@ GAMresult Sm::readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
                          virtAddr,
                          pDst,
                          accessBytes,
+                         gmmu::AccessType::Read,
                          pMmuTranslationFault);
     if (result != GAM_SUCCESS)
     {
@@ -564,6 +567,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                          pThreadState->programCounter,
                          instructionBytes,
                          kInstructionWordBytes,
+                         gmmu::AccessType::Read,
                          pMmuTranslationFault);
     if (result != GAM_SUCCESS)
     {
@@ -977,6 +981,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                      virtAddr,
                                      data,
                                      decoded.accessBytes,
+                                     gmmu::AccessType::Write,
                                      pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -1024,6 +1029,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                     virtAddr,
                                     data,
                                     decoded.accessBytes,
+                                    gmmu::AccessType::Read,
                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -1645,6 +1651,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                     virtAddr,
                                     &oldValue,
                                     sizeof(oldValue),
+                                    gmmu::AccessType::Atomic,
                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -1661,6 +1668,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                      virtAddr,
                                      &newValue,
                                      sizeof(newValue),
+                                     gmmu::AccessType::Atomic,
                                      pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -1698,6 +1706,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                     virtAddr,
                                     &oldValue,
                                     sizeof(oldValue),
+                                    gmmu::AccessType::Atomic,
                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -1749,6 +1758,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                      virtAddr,
                                      &newValue,
                                      sizeof(newValue),
+                                     gmmu::AccessType::Atomic,
                                      pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -1778,6 +1788,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                     virtAddr,
                                     &value,
                                     sizeof(value),
+                                    gmmu::AccessType::Read,
                                     pMmuTranslationFault);
         if (result != GAM_SUCCESS)
         {
@@ -2425,6 +2436,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                         virtAddr,
                                         &value,
                                         sizeof(value),
+                                        gmmu::AccessType::Read,
                                         pMmuTranslationFault);
             if (result != GAM_SUCCESS)
             {
@@ -2445,6 +2457,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                          virtAddr,
                                          &value,
                                          sizeof(value),
+                                         gmmu::AccessType::Write,
                                          pMmuTranslationFault);
             if (result != GAM_SUCCESS)
             {
@@ -2900,10 +2913,18 @@ GAMresult Sm::L1DataCache::read(const Sm*               pSm,
                                 std::uint64_t           virtAddr,
                                 void*                   pDst,
                                 std::uint64_t           size,
+                                gmmu::AccessType        accessType,
                                 bool*                   pMmuTranslationFault) const
 {
-    return pSm->readVirtual(
-        pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pDst, size, pMmuTranslationFault);
+    return pSm->readVirtual(pGmmu,
+                            pPhysicalMemory,
+                            instBlockAperture,
+                            instBlockPhysAddr,
+                            virtAddr,
+                            pDst,
+                            size,
+                            accessType,
+                            pMmuTranslationFault);
 }
 
 // =====================================================================================================================
@@ -2915,10 +2936,18 @@ GAMresult Sm::L1DataCache::write(const Sm*               pSm,
                                  std::uint64_t           virtAddr,
                                  const void*             pSrc,
                                  std::uint64_t           size,
+                                 gmmu::AccessType        accessType,
                                  bool*                   pMmuTranslationFault) const
 {
-    return pSm->writeVirtual(
-        pGmmu, pPhysicalMemory, instBlockAperture, instBlockPhysAddr, virtAddr, pSrc, size, pMmuTranslationFault);
+    return pSm->writeVirtual(pGmmu,
+                             pPhysicalMemory,
+                             instBlockAperture,
+                             instBlockPhysAddr,
+                             virtAddr,
+                             pSrc,
+                             size,
+                             accessType,
+                             pMmuTranslationFault);
 }
 
 // =====================================================================================================================

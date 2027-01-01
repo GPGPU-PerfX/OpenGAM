@@ -157,7 +157,7 @@ struct PageAttributes
     // True when only privileged requesters may access the page. Not enforced yet.
     bool privileged;
 
-    // True when atomic accesses to the page are disabled. Not enforced yet.
+    // True when atomic accesses to the page are disabled. An atomic access to such a page is not permitted.
     bool atomicDisabled;
 
     // True when the page is not cached. Device-memory leaves still enter L2 in this model; system-memory leaves
