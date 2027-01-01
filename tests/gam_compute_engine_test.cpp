@@ -13757,3 +13757,99 @@ TEST_F(GamComputeEngineTest, Uiadd3NegatesMinimumSignedSourceAndOtherValues)
         EXPECT_EQ(results[i], expected[i]) << "i=" << i;
     }
 }
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, ScheduleDeviceGlobalProgramWritesSum)
+{
+    // C version of this program:
+    //     __device__ int g = 7;
+    //     __device__ int h = 9;
+    //
+    //     __global__ void useBoth(int* out)
+    //     {
+    //         g    = g + h;
+    //         *out = g;
+    //     }
+    setupChannel(1);
+
+    const std::uint64_t outputVirt        = kResultVirtBase;
+    const std::uint64_t deviceGlobalVirt  = kInputVirtBase;
+    const std::uint64_t globalAddressVirt = kConstantBufferVirtBase + kPageSize;
+    const std::uint64_t deviceGlobalGVirt = deviceGlobalVirt;
+    const std::uint64_t deviceGlobalHVirt = deviceGlobalVirt + sizeof(std::int32_t);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t globalAddressPage  = mapFreshPage(m_root, globalAddressVirt);
+    const std::uint64_t deviceGlobalPage   = mapFreshPage(m_root, deviceGlobalVirt);
+    const std::uint64_t outputPage         = mapFreshPage(m_root, outputVirt);
+
+    const std::int32_t initialGlobals[2] = {7, 9};
+    const std::int32_t initialOut        = 0;
+    ASSERT_EQ(writePhys(deviceGlobalPage, initialGlobals, sizeof(initialGlobals)), GAM_SUCCESS);
+    ASSERT_EQ(writePhys(outputPage, &initialOut, sizeof(initialOut)), GAM_SUCCESS);
+
+    // Parameter bank 0 holds the memory descriptor at 0x358 and the output pointer at 0x380. The parameter image
+    // ends at 0x388. The slot size is stored in 16-byte units, so the slot is 0x400 bytes.
+    std::uint8_t constantBytes[0x400];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t descriptor = 0ULL;
+    std::memcpy(constantBytes + 0x358, &descriptor, sizeof(descriptor));
+    std::memcpy(constantBytes + 0x380, &outputVirt, sizeof(outputVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // Constant bank 4 holds the address of g at offset 0 and the address of h at offset 8. The image is 16 bytes,
+    // which is already a multiple of the 16-byte slot unit.
+    std::uint8_t globalAddressBytes[16];
+    std::memset(globalAddressBytes, 0, sizeof(globalAddressBytes));
+    std::memcpy(globalAddressBytes, &deviceGlobalGVirt, sizeof(deviceGlobalGVirt));
+    std::memcpy(globalAddressBytes + 8, &deviceGlobalHVirt, sizeof(deviceGlobalHVirt));
+    ASSERT_EQ(writePhys(globalAddressPage, globalAddressBytes, sizeof(globalAddressBytes)), GAM_SUCCESS);
+
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 11U];
+    std::uint32_t w = 0U;
+    // Instruction version of this program:
+    //     0000: LDC R1, c[0x0][0x37c]
+    //     0010: LDCU.64 UR4, c[0x0][0x358]
+    //     0020: LDC.64 R4, c[0x4][0x8]
+    //     0030: LDC.64 R2, c[0x4][RZ]
+    //     0040: LDG.E R5, desc[UR4][R4.64]
+    //     0050: LDG.E R0, desc[UR4][R2.64]
+    //     0060: LDC.64 R6, c[0x0][0x380]
+    //     0070: IADD3 R9, PT, PT, R0, R5, RZ
+    //     0080: STG.E desc[UR4][R2.64], R9
+    //     0090: STG.E desc[UR4][R6.64], R9
+    //     00a0: EXIT
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 1U, 0U, 0x37cU, 4U);
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x358U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 4U, 0x8U, 8U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 4U, 0U, 8U);
+    gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 5U, 4U, 4U, 0, 4U);
+    gam::sm::encodeLdgEDescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 0U, 4U, 2U, 0, 4U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 6U, 0U, 0x380U, 8U);
+    gam::sm::encodeIadd3RegisterInstruction(program + (gam::sm::kInstructionWordBytes * w++), 9U, 0U, 5U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 0, 9U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 6U, 0, 9U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    ASSERT_EQ(w, 11U);
+    writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x400U);
+    encodeConstantBufferSlot(qmd, 4U, globalAddressVirt, 16U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0x65656565U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0x65656565U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::int32_t resultOut        = 0;
+    std::int32_t resultGlobals[2] = {};
+    ASSERT_EQ(readPhys(outputPage, &resultOut, sizeof(resultOut)), GAM_SUCCESS);
+    ASSERT_EQ(readPhys(deviceGlobalPage, resultGlobals, sizeof(resultGlobals)), GAM_SUCCESS);
+    EXPECT_EQ(resultOut, 16);
+    EXPECT_EQ(resultGlobals[0], 16);
+    EXPECT_EQ(resultGlobals[1], 9);
+}
