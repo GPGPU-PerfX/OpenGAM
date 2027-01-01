@@ -23,8 +23,8 @@ Modes
   rel        Release build
   dbg        Debug build
   dbg_asan   Debug build with AddressSanitizer and UndefinedBehaviorSanitizer
-  clean      Delete the build directory and the default ./install
-             directory, then exit
+  clean      Delete the build directory, the extracted generated/
+             directory, and the default ./install directory, then exit
 
 Options
   check                    After a successful build, run ./run_tests.sh
@@ -93,6 +93,10 @@ if [[ "$mode" == clean ]]; then
     default_install="$root/install"
     rm -rf -- "$build_dir"
     printf 'Removed %s\n' "$build_dir"
+    if [[ -e "$root/generated" || -L "$root/generated" ]]; then
+        rm -rf -- "$root/generated"
+        printf 'Removed %s\n' "$root/generated"
+    fi
     if [[ -e "$default_install" || -L "$default_install" ]]; then
         rm -rf -- "$default_install"
         printf 'Removed %s\n' "$default_install"

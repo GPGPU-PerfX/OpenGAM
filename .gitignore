@@ -1,3 +1,4 @@
 /build/
 /install/
+/generated/
 /compile_commands.json
