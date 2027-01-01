@@ -293,8 +293,8 @@ protected:
 
     void TearDown() override
     {
-        // gamDeinit destroys the GPU, which stops and joins the worker thread.
-        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        // gamExit destroys the GPU, which stops and joins the worker thread.
+        EXPECT_EQ(gamExit(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
         ::unsetenv("OPENGAM_GPC_COUNT");
         ::unsetenv("OPENGAM_TPC_COUNT_PER_GPC");

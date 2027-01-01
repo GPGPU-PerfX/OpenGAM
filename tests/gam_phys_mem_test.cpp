@@ -31,7 +31,7 @@ protected:
 
     void TearDown() override
     {
-        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        EXPECT_EQ(gamExit(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
     }
 
@@ -161,7 +161,7 @@ TEST_F(GamPhysMemTest, InvalidHandleDoesNotAccessMemory)
 
 TEST_F(GamPhysMemTest, AfterDeinitReturnsDeinitializedAndDoesNotWriteDestination)
 {
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamExit(), GAM_SUCCESS);
 
     std::uint8_t       dst = kSentinelByte;
     const std::uint8_t src = 0x11U;

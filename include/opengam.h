@@ -16,7 +16,7 @@
  * GAMAPI gamModelGetVersion(int* version)`. Opaque handles such as ::GAMgpu are declared in a dedicated section of
  * this header.
  *
- * The currently published entry points are ::gamInit, ::gamDeinit, ::gamModelGetVersion, ::gamGpuGetCount,
+ * The currently published entry points are ::gamInit, ::gamExit, ::gamModelGetVersion, ::gamGpuGetCount,
  * ::gamGpuGet, ::gamGpuCreate, ::gamGpuDestroy, ::gamGpuReset, ::gamGpuGetAttribute, ::gamGpuReadPhysicalMemory,
  * ::gamGpuWritePhysicalMemory, ::gamGpuReadRegister, ::gamGpuWriteRegister, ::gamGpuReadBar,
  * ::gamGpuWriteBar, ::gamGpuSetSystemMemoryInterface, and ::gamGpuSetBarBusAddress. Register offsets and fields are
@@ -281,7 +281,7 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
  * GPUs are created with ::gamGpuCreate after a successful initialization.
  *
  * The call is idempotent: a second successful call returns ::GAM_SUCCESS and does not reload settings or create a
- * GPU. After ::gamDeinit, a later call with \p flags 0 starts a new initialized session.
+ * GPU. After ::gamExit, a later call with \p flags 0 starts a new initialized session.
  *
  * ::gamModelGetVersion does not require this call and remains usable before initialization and after teardown.
  *
@@ -295,12 +295,12 @@ GAMresult GAMAPI gamModelGetVersion(int* version);
 GAMresult GAMAPI gamInit(int flags);
 
 /**
- * @brief Deinitializes the OpenGAM library.
+ * @brief Tears down the OpenGAM library.
  *
  * Destroys any remaining registered GPUs and tears down process settings and logging.
  *
  * The call is idempotent: if the library is uninitialized or already deinitialized, the function returns
- * ::GAM_SUCCESS. After a successful deinit, entry points that require initialization return
+ * ::GAM_SUCCESS. After a successful ::gamExit, entry points that require initialization return
  * ::GAM_ERROR_DEINITIALIZED. A subsequent ::gamInit(0) is allowed and starts a new initialized session.
  *
  * ::gamModelGetVersion does not require initialization and remains usable after teardown.
@@ -308,7 +308,7 @@ GAMresult GAMAPI gamInit(int flags);
  * @return
  * ::GAM_SUCCESS
  */
-GAMresult GAMAPI gamDeinit(void);
+GAMresult GAMAPI gamExit(void);
 
 /**
  * @defgroup GAM_GPU Physical GPU enumeration
@@ -397,7 +397,7 @@ GAMresult GAMAPI gamGpuCreate(GAMgpu* gpu, int flags);
  * required. An invalid handle, including handle value 0, a handle that was never issued, or a handle that was already
  * destroyed, returns ::GAM_ERROR_INVALID_HANDLE.
  *
- * This call does not deinitialize the library. Remaining GPUs stay registered. ::gamDeinit destroys any GPUs that have
+ * This call does not deinitialize the library. Remaining GPUs stay registered. ::gamExit destroys any GPUs that have
  * not already been destroyed.
  *
  * @param gpu Handle of the GPU to destroy.
@@ -423,7 +423,7 @@ GAMresult GAMAPI gamGpuDestroy(GAMgpu gpu);
  *
  * @todo Drain and free GPU-owned work through this entry point when the GPU model owns outstanding work.
  *
- * This call is not a substitute for ::gamGpuDestroy or ::gamDeinit.
+ * This call is not a substitute for ::gamGpuDestroy or ::gamExit.
  *
  * @param gpu Handle of the GPU to reset.
  *

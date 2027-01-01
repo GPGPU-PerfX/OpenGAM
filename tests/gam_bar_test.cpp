@@ -211,7 +211,7 @@ protected:
 
     void TearDown() override
     {
-        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        EXPECT_EQ(gamExit(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
     }
 
@@ -998,7 +998,7 @@ TEST_F(GamBarTest, InvalidHandleAndDeinitAreRejected)
     EXPECT_EQ(gamGpuReadBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
     EXPECT_EQ(gamGpuWriteBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_INVALID_HANDLE);
 
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamExit(), GAM_SUCCESS);
     EXPECT_EQ(gamGpuReadBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_DEINITIALIZED);
     EXPECT_EQ(gamGpuWriteBar(destroyed, GAM_BAR_1, 0, &value, 1), GAM_ERROR_DEINITIALIZED);
     EXPECT_EQ(value, kSentinelByte);

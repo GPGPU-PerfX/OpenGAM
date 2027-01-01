@@ -268,7 +268,7 @@ protected:
 
     void TearDown() override
     {
-        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        EXPECT_EQ(gamExit(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
     }
 
@@ -437,7 +437,7 @@ TEST_F(GamRegisterTest, InvalidHandleDoesNotAccessRegisters)
 
 TEST_F(GamRegisterTest, AfterDeinitReturnsDeinitializedAndDoesNotWriteValue)
 {
-    ASSERT_EQ(gamDeinit(), GAM_SUCCESS);
+    ASSERT_EQ(gamExit(), GAM_SUCCESS);
 
     std::uint32_t value = kSentinelValue;
     EXPECT_EQ(gamGpuReadRegister(m_gpu, GAM_REG_MC_BOOT_0, &value), GAM_ERROR_DEINITIALIZED);

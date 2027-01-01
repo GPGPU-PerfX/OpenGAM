@@ -7,8 +7,8 @@
  * @file gam_global_manager.h
  * @brief Internal process singleton that owns OpenGAM initialization and teardown.
  *
- * `gamInit` calls ::gam::core::GlobalManager::init. Teardown is performed by ::gam::core::GlobalManager::deinit, which
- * is registered with `atexit` after a successful init and is also invoked from a shared-library destructor. The second
+ * `gamInit` calls ::gam::core::GlobalManager::init. `gamExit` calls ::gam::core::GlobalManager::deinit. Teardown is
+ * also registered with `atexit` after a successful init and is invoked from a shared-library destructor. The second
  * call is a no-op. The manager owns the process `GpuRegistry` and the process `PciFabric`. GPUs are created only
  * through `gamGpuCreate`.
  */

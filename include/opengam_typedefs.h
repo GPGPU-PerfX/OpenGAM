@@ -60,18 +60,18 @@ typedef GAMresult GAMAPI (*PFN_gamModelGetVersion_v10)(int* version);
 typedef GAMresult GAMAPI (*PFN_gamInit_v10)(int flags);
 
 /**
- * @def PFN_gamDeinit
- * @brief Latest function-pointer type for ::gamDeinit.
+ * @def PFN_gamExit
+ * @brief Latest function-pointer type for ::gamExit.
  */
-#define PFN_gamDeinit PFN_gamDeinit_v10
+#define PFN_gamExit PFN_gamExit_v30
 
 /**
- * @brief Function pointer for ::gamDeinit, introduced in OpenGAM 0.1.
+ * @brief Function pointer for ::gamExit, introduced in OpenGAM 0.3.
  *
  * The pointed-to function has the same contract as the declaration in `opengam.h`: a successful call is idempotent
  * and returns ::GAM_SUCCESS.
  */
-typedef GAMresult GAMAPI (*PFN_gamDeinit_v10)(void);
+typedef GAMresult GAMAPI (*PFN_gamExit_v30)(void);
 
 /**
  * @def PFN_gamGpuGetCount

@@ -4,16 +4,16 @@ OpenGAM (Open-Source GPU Architecture Model) is an open-source GPU architecture 
 licensed under the Apache License 2.0.
 
 The public C API is declared in [`include/opengam.h`](include/opengam.h). The exported entry
-points are `gamInit`, `gamDeinit`, `gamModelGetVersion`, `gamGpuGetCount`, `gamGpuGet`,
+points are `gamInit`, `gamExit`, `gamModelGetVersion`, `gamGpuGetCount`, `gamGpuGet`,
 `gamGpuCreate`, `gamGpuDestroy`, and `gamGpuReset`. `gamInit(int flags)` loads process
 settings and applies the log destination; it does not register a GPU. `flags` must be 0,
-and a second successful call does not reload settings or create a GPU. `gamDeinit` tears
+and a second successful call does not reload settings or create a GPU. `gamExit` tears
 that state down and is idempotent. `gamGpuGetCount` and `gamGpuGet` enumerate physical
 GPUs after a successful `gamInit`. `gamGpuCreate` registers a software GPU,
 `gamGpuDestroy` removes one, and `gamGpuReset` resets one GPU's state. `gamGpuCreate`
 takes `flags`, which must be 0. `GAMgpu` is an opaque handle for one physical GPU, and
 `GAM_MAX_GPUS` is 16. `gamModelGetVersion` stays callable without `gamInit` and after
-deinit. `gamGpuReadRegister` and `gamGpuWriteRegister` access a GPU's 32-bit register
+`gamExit`. `gamGpuReadRegister` and `gamGpuWriteRegister` access a GPU's 32-bit register
 space; register offsets and fields are in
 [`include/opengam_registers.h`](include/opengam_registers.h). `gamGpuReadBar` and
 `gamGpuWriteBar` access BAR1 and BAR2 after software binds

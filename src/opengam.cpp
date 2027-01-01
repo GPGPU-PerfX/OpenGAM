@@ -55,7 +55,7 @@ GAMresult GAMAPI gamInit(int flags)
 }
 
 // =====================================================================================================================
-GAMresult GAMAPI gamDeinit(void)
+GAMresult GAMAPI gamExit(void)
 {
     GAMresult result = GAM_SUCCESS;
 

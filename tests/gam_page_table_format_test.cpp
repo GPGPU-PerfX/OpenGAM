@@ -131,7 +131,7 @@ TEST(GamPageTableFormatTest, PtePeerDecodesAndIsRejectedByWalker)
                   gam::memory::Aperture::DeviceMemory, root, va, &physAddrPage, &leaf, &attributes),
               GAM_ERROR_INVALID_VALUE);
 
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamExit(), GAM_SUCCESS);
     ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
 }
 
@@ -191,6 +191,6 @@ TEST(GamPageTableFormatTest, MixedApertureWalkUsesEachLevel)
     EXPECT_EQ(leafAperture, gam::memory::Aperture::DeviceMemory);
     EXPECT_FALSE(systemMemory.getRequests().empty());
 
-    EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+    EXPECT_EQ(gamExit(), GAM_SUCCESS);
     ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
 }

@@ -148,7 +148,7 @@ protected:
     void TearDown() override
     {
         gam::util::unregisterLogCallback();
-        EXPECT_EQ(gamDeinit(), GAM_SUCCESS);
+        EXPECT_EQ(gamExit(), GAM_SUCCESS);
         ::unsetenv("OPENGAM_DEVICE_MEMORY_SIZE");
     }
 
