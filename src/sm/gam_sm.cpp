@@ -1081,17 +1081,17 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         std::uint32_t right = b;
         if (decoded.iadd3NegateFirstSource)
         {
-            left = static_cast<std::uint32_t>(-static_cast<std::int32_t>(left));
+            left = 0U - left;
         }
         if (decoded.iadd3NegateSecondSource)
         {
-            right = static_cast<std::uint32_t>(-static_cast<std::int32_t>(right));
+            right = 0U - right;
         }
 
         std::uint32_t third = Sm::readRegister(pThreadState->registers, decoded.iadd3ThirdSourceRegister);
         if (decoded.iadd3NegateThirdSource)
         {
-            third = static_cast<std::uint32_t>(-static_cast<std::int32_t>(third));
+            third = 0U - third;
         }
 
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, left + right + third);
@@ -1260,7 +1260,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         if (decoded.imadNegateAddend)
         {
-            addend = static_cast<std::uint32_t>(-static_cast<std::int32_t>(addend));
+            addend = 0U - addend;
         }
 
         std::uint32_t resultLow = 0;
@@ -1323,7 +1323,7 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         const std::uint32_t third = Sm::readUniformRegister(pUniformRegisters, decoded.uniformAddendRegister);
         if (decoded.iadd3NegateFirstSource)
         {
-            left = static_cast<std::uint32_t>(-static_cast<std::int32_t>(left));
+            left = 0U - left;
         }
 
         Sm::writeUniformRegister(pUniformRegisters, decoded.destinationRegister, left + right + third);
