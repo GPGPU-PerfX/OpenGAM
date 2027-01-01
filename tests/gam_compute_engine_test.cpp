@@ -12880,7 +12880,7 @@ TEST_F(GamComputeEngineTest, FaddRoundingAbsoluteSaturateFlushAndSpecialValues)
     std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
     ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
 
-    std::uint8_t  program[gam::sm::kInstructionWordBytes * 96U];
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 128U];
     std::uint32_t w            = 0U;
     std::uint32_t resultOffset = 0U;
     gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
@@ -12939,6 +12939,21 @@ TEST_F(GamComputeEngineTest, FaddRoundingAbsoluteSaturateFlushAndSpecialValues)
     emitFaddStore(0xbf800000U, 0x3f000000U, false, false, true, false, false, false, gam::sm::kFaddRoundingNearestEven);
     emitFaddStore(0xbf800000U, 0xbf000000U, false, false, true, true, false, false, gam::sm::kFaddRoundingNearestEven);
     emitFaddStore(0x3f800000U, 0xbf000000U, false, true, false, true, false, false, gam::sm::kFaddRoundingNearestEven);
+    // Exact zero under directed rounding. Toward negative infinity yields negative zero unless both sources are
+    // positive zero. Two negative zeros stay negative zero for every rounding mode.
+    emitFaddStore(
+        0x00000000U, 0x80000000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardNegInf);
+    emitFaddStore(
+        0x00000000U, 0x80000000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardPosInf);
+    emitFaddStore(0x00000000U, 0x80000000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardZero);
+    emitFaddStore(
+        0x00000000U, 0x00000000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardNegInf);
+    emitFaddStore(
+        0x80000000U, 0x80000000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardPosInf);
+    emitFaddStore(
+        0x3f800000U, 0xbf800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingTowardNegInf);
+    emitFaddStore(
+        0x3f800000U, 0xbf800000U, false, false, false, false, false, false, gam::sm::kFaddRoundingNearestEven);
 
     gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
     writeProgramBytes(0, program, gam::sm::kInstructionWordBytes * w);
@@ -12961,6 +12976,13 @@ TEST_F(GamComputeEngineTest, FaddRoundingAbsoluteSaturateFlushAndSpecialValues)
         0x3fc00000U, // |-1| + 0.5 = 1.5
         0x3fc00000U, // |-1| + |-0.5| = 1.5
         0x3f000000U, // 1 + -|-0.5| = 0.5
+        0x80000000U, // RM +0 + -0 = -0
+        0x00000000U, // RP +0 + -0 = +0
+        0x00000000U, // RZ +0 + -0 = +0
+        0x00000000U, // RM +0 + +0 = +0
+        0x80000000U, // RP -0 + -0 = -0
+        0x80000000U, // RM 1 + -1 = -0
+        0x00000000U, // RN 1 + -1 = +0
     };
     for (std::uint32_t i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)
     {

@@ -540,10 +540,8 @@ GAMresult Sm::readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
 }
 
 // =====================================================================================================================
-
-// =====================================================================================================================
 // Flush a denormal floating-point bit pattern to a zero that keeps the sign bit.
-static std::uint32_t flushDenormalFloatBitsToSignedZero(std::uint32_t bits)
+std::uint32_t Sm::flushDenormalFloatBitsToSignedZero(std::uint32_t bits)
 {
     const std::uint32_t exponent = (bits >> 23) & 0xffU;
     const std::uint32_t mantissa = bits & 0x7fffffU;
@@ -556,13 +554,13 @@ static std::uint32_t flushDenormalFloatBitsToSignedZero(std::uint32_t bits)
 }
 
 // =====================================================================================================================
-static bool floatBitsAreNan(std::uint32_t bits)
+bool Sm::floatBitsAreNan(std::uint32_t bits)
 {
     return (((bits >> 23) & 0xffU) == 0xffU) && ((bits & 0x7fffffU) != 0U);
 }
 
 // =====================================================================================================================
-static bool floatBitsAreInfinity(std::uint32_t bits)
+bool Sm::floatBitsAreInfinity(std::uint32_t bits)
 {
     return (((bits >> 23) & 0xffU) == 0xffU) && ((bits & 0x7fffffU) == 0U);
 }
@@ -596,13 +594,14 @@ std::uint32_t Sm::evaluateFadd(std::uint32_t aBits,
     }
     if (flushToZero)
     {
-        aBits = flushDenormalFloatBitsToSignedZero(aBits);
-        bBits = flushDenormalFloatBitsToSignedZero(bBits);
+        aBits = Sm::flushDenormalFloatBitsToSignedZero(aBits);
+        bBits = Sm::flushDenormalFloatBitsToSignedZero(bBits);
     }
 
     std::uint32_t resultBits = 0U;
-    if (floatBitsAreNan(aBits) || floatBitsAreNan(bBits) ||
-        (floatBitsAreInfinity(aBits) && floatBitsAreInfinity(bBits) && (((aBits ^ bBits) & 0x80000000U) != 0U)))
+    bool          exactZero  = false;
+    if (Sm::floatBitsAreNan(aBits) || Sm::floatBitsAreNan(bBits) ||
+        (Sm::floatBitsAreInfinity(aBits) && Sm::floatBitsAreInfinity(bBits) && (((aBits ^ bBits) & 0x80000000U) != 0U)))
     {
         resultBits = 0x7fffffffU;
     }
@@ -612,8 +611,13 @@ std::uint32_t Sm::evaluateFadd(std::uint32_t aBits,
         float bValue = 0.0f;
         std::memcpy(&aValue, &aBits, sizeof(aValue));
         std::memcpy(&bValue, &bBits, sizeof(bValue));
-        const double exactSum = static_cast<double>(aValue) + static_cast<double>(bValue);
-        const float  nearest  = static_cast<float>(exactSum);
+        const double exactSum      = static_cast<double>(aValue) + static_cast<double>(bValue);
+        const float  nearest       = static_cast<float>(exactSum);
+        const bool   aZero         = (aBits & 0x7fffffffU) == 0U;
+        const bool   bZero         = (bBits & 0x7fffffffU) == 0U;
+        const bool   oppositeSigns = ((aBits ^ bBits) & 0x80000000U) != 0U;
+        const bool   sameMagnitude = (aBits & 0x7fffffffU) == (bBits & 0x7fffffffU);
+        exactZero = (aZero && bZero) || (oppositeSigns && sameMagnitude && !Sm::floatBitsAreInfinity(aBits));
         if ((roundingMode == kFaddRoundingNearestEven) || (static_cast<double>(nearest) == exactSum))
         {
             std::memcpy(&resultBits, &nearest, sizeof(resultBits));
@@ -649,7 +653,7 @@ std::uint32_t Sm::evaluateFadd(std::uint32_t aBits,
             std::memcpy(&resultBits, &chosen, sizeof(resultBits));
         }
 
-        if (floatBitsAreNan(resultBits))
+        if (Sm::floatBitsAreNan(resultBits))
         {
             resultBits = 0x7fffffffU;
         }
@@ -657,12 +661,32 @@ std::uint32_t Sm::evaluateFadd(std::uint32_t aBits,
 
     if (flushToZero)
     {
-        resultBits = flushDenormalFloatBitsToSignedZero(resultBits);
+        resultBits = Sm::flushDenormalFloatBitsToSignedZero(resultBits);
+    }
+
+    if (exactZero)
+    {
+        if ((aBits == 0x80000000U) && (bBits == 0x80000000U))
+        {
+            resultBits = 0x80000000U;
+        }
+        else if ((aBits == 0U) && (bBits == 0U))
+        {
+            resultBits = 0U;
+        }
+        else if (roundingMode == kFaddRoundingTowardNegInf)
+        {
+            resultBits = 0x80000000U;
+        }
+        else
+        {
+            resultBits = 0U;
+        }
     }
 
     if (saturate)
     {
-        if (floatBitsAreNan(resultBits))
+        if (Sm::floatBitsAreNan(resultBits))
         {
             resultBits = 0U;
         }
@@ -684,6 +708,7 @@ std::uint32_t Sm::evaluateFadd(std::uint32_t aBits,
     return resultBits;
 }
 
+// =====================================================================================================================
 GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
                                  gmmu::Gmmu*                         pGmmu,
                                  memory::PhysicalMemory*             pPhysicalMemory,

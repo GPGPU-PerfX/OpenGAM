@@ -219,9 +219,19 @@ private:
     // True when a decoded instruction names an illegal uniform-register index.
     static bool decodedInstructionHasIllegalUniformRegister(const DecodedInstruction& decoded);
 
+    // Flush a denormal floating-point bit pattern to a zero that keeps the sign bit.
+    static std::uint32_t flushDenormalFloatBitsToSignedZero(std::uint32_t bits);
+
+    // True when the bit pattern is a NaN.
+    static bool floatBitsAreNan(std::uint32_t bits);
+
+    // True when the bit pattern is positive or negative infinity.
+    static bool floatBitsAreInfinity(std::uint32_t bits);
+
     // Evaluate FADD on IEEE-754 bit patterns. Absolute value is applied before negation. Flush-to-zero keeps the sign
     // bit. NaN results use the canonical payload 0x7fffffff before saturation. Saturation maps NaN to 0 and clamps to
-    // the closed interval [0, 1].
+    // the closed interval [0, 1]. An exact zero result is negative when both sources are negative zero, or when the
+    // rounding mode is toward negative infinity and the sources are not both positive zero.
     static std::uint32_t evaluateFadd(std::uint32_t aBits,
                                       std::uint32_t bBits,
                                       bool          negateFirstSource,
