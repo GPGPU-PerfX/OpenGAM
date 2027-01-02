@@ -3195,7 +3195,7 @@ void Sm::cancelResidentCta()
 }
 
 // =====================================================================================================================
-void Sm::discardNewestResidentCta()
+void Sm::rollbackResidentCta()
 {
     if (m_residentCtas.empty())
     {

@@ -128,7 +128,7 @@ public:
 
     // Remove the most recently installed resident Cooperative Thread Array (CTA) without counting it as completed.
     // Used to take back a partially installed cluster.
-    void discardNewestResidentCta();
+    void rollbackResidentCta();
 
     // Return true when at least one Cooperative Thread Array (CTA) is resident on this Streaming Multiprocessor (SM).
     bool hasResidentCta() const;

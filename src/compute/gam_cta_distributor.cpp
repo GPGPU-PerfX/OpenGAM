@@ -322,7 +322,7 @@ GAMresult CtaDistributor::launchNextCluster(const CtaLaunchDescriptor& descripto
                 {
                     for (std::size_t i = installedSms.size(); i > 0U; --i)
                     {
-                        m_pSms[installedSms[i - 1U]]->discardNewestResidentCta();
+                        m_pSms[installedSms[i - 1U]]->rollbackResidentCta();
                     }
                     return result;
                 }
@@ -338,7 +338,7 @@ GAMresult CtaDistributor::launchNextCluster(const CtaLaunchDescriptor& descripto
                 {
                     for (std::size_t i = installedSms.size(); i > 0U; --i)
                     {
-                        m_pSms[installedSms[i - 1U]]->discardNewestResidentCta();
+                        m_pSms[installedSms[i - 1U]]->rollbackResidentCta();
                     }
                     GAM_LOG_ERROR("failed to install cluster cta, result=%d", result);
                     return result;
