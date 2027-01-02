@@ -10,6 +10,7 @@
 #include "gam_sm_instruction.h"
 
 #include <new>
+#include <vector>
 
 namespace gam
 {
@@ -234,6 +235,16 @@ GAMresult CtaDistributor::launchNextCta(const CtaLaunchDescriptor& descriptor,
         return result;
     }
 
+    if (descriptor.clusterLaunch)
+    {
+        result = launchNextCluster(descriptor, pNextCtaX, pNextCtaY, pNextCtaZ, pLaunched);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to launch cluster, result=%d", result);
+        }
+        return result;
+    }
+
     const std::uint32_t ctaX = *pNextCtaX;
     const std::uint32_t ctaY = *pNextCtaY;
     const std::uint32_t ctaZ = *pNextCtaZ;
@@ -256,6 +267,99 @@ GAMresult CtaDistributor::launchNextCta(const CtaLaunchDescriptor& descriptor,
         if (*pNextCtaY >= gridHeight)
         {
             *pNextCtaY = 0;
+            ++(*pNextCtaZ);
+        }
+    }
+
+    return result;
+}
+
+// =====================================================================================================================
+GAMresult CtaDistributor::launchNextCluster(const CtaLaunchDescriptor& descriptor,
+                                            std::uint32_t*             pNextCtaX,
+                                            std::uint32_t*             pNextCtaY,
+                                            std::uint32_t*             pNextCtaZ,
+                                            bool*                      pLaunched)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    const std::uint32_t clusterGridWidth  = descriptor.clusterGridWidth;
+    const std::uint32_t clusterGridHeight = descriptor.clusterGridHeight;
+    const std::uint32_t clusterGridDepth  = descriptor.clusterGridDepth;
+
+    if ((clusterGridWidth == 0U) || (clusterGridHeight == 0U) || (clusterGridDepth == 0U) ||
+        (*pNextCtaZ >= clusterGridDepth))
+    {
+        return result;
+    }
+
+    const std::uint32_t clusterX = *pNextCtaX;
+    const std::uint32_t clusterY = *pNextCtaY;
+    const std::uint32_t clusterZ = *pNextCtaZ;
+
+    // Streaming Multiprocessor (SM) index of each Cooperative Thread Array (CTA) installed for this cluster, in
+    // installation order, so a cluster that does not fit can be removed again.
+    std::vector<int> installedSms;
+
+    for (std::uint32_t rankZ = 0U; rankZ < descriptor.clusterDepth; ++rankZ)
+    {
+        for (std::uint32_t rankY = 0U; rankY < descriptor.clusterHeight; ++rankY)
+        {
+            for (std::uint32_t rankX = 0U; rankX < descriptor.clusterWidth; ++rankX)
+            {
+                int freeSmIndex = -1;
+                for (int offset = 0; offset < m_smCount; ++offset)
+                {
+                    const int smIndex = (m_nextSmIndex + offset) % m_smCount;
+                    if (m_pSms[smIndex]->canLaunchCta(descriptor))
+                    {
+                        freeSmIndex = smIndex;
+                        break;
+                    }
+                }
+
+                if (freeSmIndex < 0)
+                {
+                    for (std::size_t i = installedSms.size(); i > 0U; --i)
+                    {
+                        m_pSms[installedSms[i - 1U]]->discardNewestResidentCta();
+                    }
+                    return result;
+                }
+
+                const std::uint32_t ctaX = (clusterX * descriptor.clusterWidth) + rankX;
+                const std::uint32_t ctaY = (clusterY * descriptor.clusterHeight) + rankY;
+                const std::uint32_t ctaZ = (clusterZ * descriptor.clusterDepth) + rankZ;
+                const std::uint32_t rank =
+                    rankX + (descriptor.clusterWidth * (rankY + (descriptor.clusterHeight * rankZ)));
+
+                result = m_pSms[freeSmIndex]->installCta(descriptor, ctaX, ctaY, ctaZ, rank);
+                if (result != GAM_SUCCESS)
+                {
+                    for (std::size_t i = installedSms.size(); i > 0U; --i)
+                    {
+                        m_pSms[installedSms[i - 1U]]->discardNewestResidentCta();
+                    }
+                    GAM_LOG_ERROR("failed to install cluster cta, result=%d", result);
+                    return result;
+                }
+
+                installedSms.push_back(freeSmIndex);
+                m_nextSmIndex = (freeSmIndex + 1) % m_smCount;
+            }
+        }
+    }
+
+    *pLaunched = true;
+
+    ++(*pNextCtaX);
+    if (*pNextCtaX >= clusterGridWidth)
+    {
+        *pNextCtaX = 0U;
+        ++(*pNextCtaY);
+        if (*pNextCtaY >= clusterGridHeight)
+        {
+            *pNextCtaY = 0U;
             ++(*pNextCtaZ);
         }
     }

@@ -1436,6 +1436,12 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         {
             value = ctaX;
         }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterCgaCtaId)
+        {
+            // The Cooperative Group Array (CGA) Cooperative Thread Array (CTA) id is the rank of this Cooperative
+            // Thread Array (CTA) within its cluster, and 0 when the launch is not a cluster.
+            value = pCtaContext->cgaCtaRank;
+        }
         else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexY)
         {
             value = ctaY;
@@ -1489,9 +1495,9 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         if (decoded.specialRegisterIndex == kSpecialRegisterCgaCtaId)
         {
-            // Cluster launch is not available; the local Cooperative Group Array (CGA) Cooperative Thread Array
-            // (CTA) id is 0.
-            value = 0U;
+            // The Cooperative Group Array (CGA) Cooperative Thread Array (CTA) id is the rank of this Cooperative
+            // Thread Array (CTA) within its cluster, and 0 when the launch is not a cluster.
+            value = pCtaContext->cgaCtaRank;
         }
         else if (decoded.specialRegisterIndex == kSpecialRegisterSharedWindowHigh)
         {
@@ -3188,6 +3194,29 @@ void Sm::cancelResidentCta()
 }
 
 // =====================================================================================================================
+void Sm::discardNewestResidentCta()
+{
+    if (m_residentCtas.empty())
+    {
+        return;
+    }
+
+    ResidentCta& resident = m_residentCtas.back();
+    delete resident.pDescriptor;
+    resident.pDescriptor = nullptr;
+    m_residentCtas.pop_back();
+    --m_nextResidentSerial;
+
+    if (m_residentCtas.empty())
+    {
+        for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+        {
+            m_warpSchedulers[partitionIndex].clearNextWarp();
+        }
+    }
+}
+
+// =====================================================================================================================
 void Sm::releaseResidentCta(std::uint32_t residentIndex)
 {
     GAM_ASSERT(residentIndex < m_residentCtas.size());
@@ -3445,7 +3474,8 @@ std::uint32_t Sm::residentCtaCapacity(const compute::CtaLaunchDescriptor& descri
 GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
-                         std::uint32_t                       ctaZ)
+                         std::uint32_t                       ctaZ,
+                         std::uint32_t                       cgaCtaRank)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -3606,6 +3636,7 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     residentCta.ctaX                  = ctaX;
     residentCta.ctaY                  = ctaY;
     residentCta.ctaZ                  = ctaZ;
+    residentCta.cgaCtaRank            = cgaCtaRank;
     residentCta.warps                 = std::move(warps);
     residentCta.barriers              = std::move(barriers);
     residentCta.sharedAllocationBase  = sharedAllocationBase;
@@ -3711,6 +3742,7 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
         ctaContext.barrierCount              = resident.pDescriptor->barrierCount;
         ctaContext.warpCount                 = static_cast<std::uint32_t>(resident.warps.size());
         ctaContext.pWarps                    = resident.warps.data();
+        ctaContext.cgaCtaRank                = resident.cgaCtaRank;
 
         *pResult = issueWarpInstruction(*resident.pDescriptor,
                                         pGmmu,

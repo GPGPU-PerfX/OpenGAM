@@ -2699,6 +2699,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             (specialRegisterIndex == kSpecialRegisterCtaIndexY) ||
             (specialRegisterIndex == kSpecialRegisterCtaIndexZ) || (specialRegisterIndex == kSpecialRegisterLaneId) ||
             (specialRegisterIndex == kSpecialRegisterLaneThreadMask) ||
+            (specialRegisterIndex == kSpecialRegisterCgaCtaId) ||
             (specialRegisterIndex == kSpecialRegisterSharedWindowHigh))
         {
             decoded.opcode               = DecodedOpcode::S2r;

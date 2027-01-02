@@ -180,6 +180,27 @@
 /** DWORD 41: grid depth. */
 #define GAM_QMD_DWORD_41_GRID_DEPTH 15 : 0
 
+/** DWORD 64: GPC Cooperative Group Array (CGA) width, in Cooperative Thread Arrays (CTAs). */
+#define GAM_QMD_DWORD_64_GPC_CGA_WIDTH 5 : 0
+
+/** DWORD 64: GPC Cooperative Group Array (CGA) height, in Cooperative Thread Arrays (CTAs). */
+#define GAM_QMD_DWORD_64_GPC_CGA_HEIGHT 13 : 8
+
+/** DWORD 64: GPC Cooperative Group Array (CGA) depth, in Cooperative Thread Arrays (CTAs). */
+#define GAM_QMD_DWORD_64_GPC_CGA_DEPTH 21 : 16
+
+/** DWORD 65: Cooperative Group Array (CGA) Cooperative Thread Array (CTA) distribution mode. */
+#define GAM_QMD_DWORD_65_CGA_CTA_DISTRIBUTION_MODE 31 : 31
+
+/** DWORD 66: GPU Cooperative Group Array (CGA) width. */
+#define GAM_QMD_DWORD_66_GPU_CGA_WIDTH 15 : 0
+
+/** DWORD 66: GPU Cooperative Group Array (CGA) height. */
+#define GAM_QMD_DWORD_66_GPU_CGA_HEIGHT 31 : 16
+
+/** DWORD 67: GPU Cooperative Group Array (CGA) depth. */
+#define GAM_QMD_DWORD_67_GPU_CGA_DEPTH 15 : 0
+
 /** Constant-buffer slot dword stride (two dwords per slot). */
 #define GAM_QMD_CONSTANT_BUFFER_DWORD_STRIDE 2U
 
@@ -306,6 +327,28 @@ struct DecodedQmd
 
     // Barrier count from DWORD 35.
     std::uint32_t barrierCount;
+
+    // GPC Cooperative Group Array (CGA) width from DWORD 64. For a GPC CGA grid this is the cluster width in
+    // Cooperative Thread Arrays (CTAs).
+    std::uint32_t gpcCgaWidth;
+
+    // GPC Cooperative Group Array (CGA) height from DWORD 64.
+    std::uint32_t gpcCgaHeight;
+
+    // GPC Cooperative Group Array (CGA) depth from DWORD 64.
+    std::uint32_t gpcCgaDepth;
+
+    // Cooperative Group Array (CGA) Cooperative Thread Array (CTA) distribution mode from DWORD 65.
+    std::uint32_t cgaCtaDistributionMode;
+
+    // GPU Cooperative Group Array (CGA) width from DWORD 66.
+    std::uint32_t gpuCgaWidth;
+
+    // GPU Cooperative Group Array (CGA) height from DWORD 66.
+    std::uint32_t gpuCgaHeight;
+
+    // GPU Cooperative Group Array (CGA) depth from DWORD 67.
+    std::uint32_t gpuCgaDepth;
 
     // Program virtual address from DWORDs 32 and 33.
     std::uint64_t programAddress;
