@@ -669,11 +669,11 @@ The workflow:
 - The current model version is 0.3, which is 30.
 - A null out-pointer returns `GAM_ERROR_INVALID_VALUE`.
 
-- Process settings come from catalog defaults, then `opengamSettings.cfg`, then
+- Process settings come from catalog defaults, then `gamModelSettings.cfg`, then
   `OPENGAM_*` environment variables.
 - If `OPENGAM_SETTINGS_FILE` is set to a valid path, that file is used.
   Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/perfx`) plus
-  `/opengamSettings.cfg`.
+  `/gamModelSettings.cfg`.
 - A missing configuration file is not an error.
 - Unknown or invalid keys are reported and skipped.
 - Topology counts are process settings, not public ABI constants, and are not

@@ -5,6 +5,8 @@
 
 #include "gam_settings.h"
 
+#include "gam_log.h"
+
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -43,6 +45,26 @@ void writeFile(const std::string& path, const std::string& contents)
     out.close();
 }
 
+struct WarningCapture
+{
+    int         warningCount = 0;
+    std::string messages;
+};
+
+void captureWarnings(gam::util::LogLevel level, const char* pMessage, void* pUser)
+{
+    auto* pCapture = static_cast<WarningCapture*>(pUser);
+    if (level == gam::util::LogLevel::Warn)
+    {
+        ++pCapture->warningCount;
+        if (pMessage != nullptr)
+        {
+            pCapture->messages += pMessage;
+            pCapture->messages += '\n';
+        }
+    }
+}
+
 } // namespace
 
 class GamUtilSettingsLoadTest : public ::testing::Test
@@ -58,6 +80,7 @@ protected:
 
     void TearDown() override
     {
+        gam::util::unregisterLogCallback();
         unsetOpenGamEnv();
         std::remove(m_cfg.c_str());
     }
@@ -68,7 +91,7 @@ protected:
 
 TEST_F(GamUtilSettingsLoadTest, ParsesCommentsCommaEqualsAndQuotes)
 {
-    const std::string cfg = m_dir + "opengamSettings.cfg";
+    const std::string cfg = m_dir + "gamModelSettings.cfg";
     writeFile(cfg,
               "# this is a comment\n"
               "// another comment\n"
@@ -99,11 +122,16 @@ TEST_F(GamUtilSettingsLoadTest, SemicolonCommentIsInvalidValue)
               "DumpSettings=true\n");
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", m_cfg.c_str(), 1), 0);
 
+    WarningCapture capture;
+    gam::util::registerLogCallback(captureWarnings, &capture);
+
     gam::util::settings::Settings settings{};
     gam::util::settings::load(&settings);
 
     EXPECT_TRUE(settings.dumpSettings);
     EXPECT_EQ(settings.dumpSettingsSource, gam::util::settings::Source::File);
+    EXPECT_GE(capture.warningCount, 1);
+    EXPECT_NE(capture.messages.find("ignoring invalid value"), std::string::npos);
 }
 
 TEST_F(GamUtilSettingsLoadTest, InvalidEnvironmentKeepsFileValue)
@@ -140,7 +168,7 @@ TEST_F(GamUtilSettingsLoadTest, EnvOverridesConfigFile)
 
 TEST_F(GamUtilSettingsLoadTest, SettingsFileAndConfigDirDiscovery)
 {
-    const std::string dirCfg = m_dir + "opengamSettings.cfg";
+    const std::string dirCfg = m_dir + "gamModelSettings.cfg";
     writeFile(dirCfg, "LogFile=stderr\n");
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
 
@@ -159,7 +187,7 @@ TEST_F(GamUtilSettingsLoadTest, SettingsFileAndConfigDirDiscovery)
 
 TEST_F(GamUtilSettingsLoadTest, InvalidSettingsFileEnvFallsBackToConfigDir)
 {
-    const std::string dirCfg = m_dir + "opengamSettings.cfg";
+    const std::string dirCfg = m_dir + "gamModelSettings.cfg";
     writeFile(dirCfg, "LogFile=stderr\n");
     ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", "   ", 1), 0);

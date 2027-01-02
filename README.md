@@ -23,10 +23,10 @@ loading the library dynamically (for example with `dlopen`) are in
 tree produces the shared library `libopengam.so` on Linux, or `libopengam.dylib` on macOS.
 Linux and macOS are the supported platforms.
 
-Settings come from catalog defaults, then `opengamSettings.cfg`, then `OPENGAM_*`
+Settings come from catalog defaults, then `gamModelSettings.cfg`, then `OPENGAM_*`
 environment variables. If `OPENGAM_SETTINGS_FILE` is set to a valid path, that file is used.
 Otherwise the file is `OPENGAM_CONFIG_DIR` (default `/etc/perfx`) plus
-`/opengamSettings.cfg`. A missing file is not an error. Unknown or invalid keys are
+`/gamModelSettings.cfg`. A missing file is not an error. Unknown or invalid keys are
 reported and skipped.
 
 ## Branches

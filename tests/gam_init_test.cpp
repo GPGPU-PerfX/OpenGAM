@@ -78,7 +78,7 @@ protected:
         gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
-        std::remove((m_dir + "opengamSettings.cfg").c_str());
+        std::remove((m_dir + "gamModelSettings.cfg").c_str());
         // A private config directory keeps tests off the host /etc/perfx path.
         ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
     }
@@ -88,7 +88,7 @@ protected:
         gam::util::unregisterLogCallback();
         gam::core::GlobalManager::getInstance().deinit();
         unsetOpenGamEnv();
-        std::remove((m_dir + "opengamSettings.cfg").c_str());
+        std::remove((m_dir + "gamModelSettings.cfg").c_str());
     }
 
     std::string m_dir;
@@ -194,14 +194,14 @@ TEST_F(GamInitTest, GetVersionWorksAfterInit)
 
 TEST_F(GamInitTest, MissingConfigFileSucceeds)
 {
-    const std::string missing = m_dir + "missing-dir/opengamSettings.cfg";
+    const std::string missing = m_dir + "missing-dir/gamModelSettings.cfg";
     ASSERT_EQ(::setenv("OPENGAM_SETTINGS_FILE", missing.c_str(), 1), 0);
     EXPECT_EQ(gamInit(0), GAM_SUCCESS);
 }
 
 TEST_F(GamInitTest, UnknownAndInvalidKeysDoNotFailInit)
 {
-    writeFile(m_dir + "opengamSettings.cfg",
+    writeFile(m_dir + "gamModelSettings.cfg",
               "NotAKey=1\n"
               "DumpSettings=maybe\n"
               "LogFile=stderr\n");

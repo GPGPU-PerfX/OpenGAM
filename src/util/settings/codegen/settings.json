@@ -2,7 +2,7 @@
     "ComponentName": "gam",
     "ConfigDir": "/etc/perfx",
     "ConfigDirEnv": "OPENGAM_CONFIG_DIR",
-    "SettingsFileName": "opengamSettings.cfg",
+    "SettingsFileName": "gamModelSettings.cfg",
     "SettingsFileEnv": "OPENGAM_SETTINGS_FILE",
     "Modules": [
         "SETTINGS",
@@ -21,7 +21,7 @@
             "Type": "path",
             "EnvName": "OPENGAM_CONFIG_DIR",
             "Default": "/etc/perfx",
-            "Description": "Directory used to discover opengamSettings.cfg when OPENGAM_SETTINGS_FILE is unset."
+            "Description": "Directory used to discover gamModelSettings.cfg when OPENGAM_SETTINGS_FILE is unset."
         },
         {
             "Name": "SettingsFile",
@@ -30,7 +30,7 @@
             "Type": "path",
             "EnvName": "OPENGAM_SETTINGS_FILE",
             "Default": "",
-            "Description": "Explicit settings file path. Empty means discover opengamSettings.cfg from the config directory."
+            "Description": "Explicit settings file path. Empty means discover gamModelSettings.cfg from the config directory."
         },
         {
             "Name": "DumpSettings",

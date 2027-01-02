@@ -8,7 +8,7 @@
  * @brief Internal process settings for OpenGAM.
  *
  * Settings are loaded when `gamInit` runs. Each key starts at its catalog default, is then updated by
- * `opengamSettings.cfg` if that file is present, and is finally updated by the matching `OPENGAM_*` environment
+ * `gamModelSettings.cfg` if that file is present, and is finally updated by the matching `OPENGAM_*` environment
  * variable. A missing configuration file is not an error. Unknown keys and invalid values are reported and skipped.
  */
 
