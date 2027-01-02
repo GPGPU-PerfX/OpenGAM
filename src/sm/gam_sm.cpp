@@ -2962,11 +2962,11 @@ GAMresult Sm::arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* 
     }
 
     CtaBarrierState& barrier = context->pBarriers[barrierIndex];
-    if (!barrier.roundInProgress)
+    if (!barrier.barrierPhaseActive)
     {
-        barrier.roundInProgress = true;
-        barrier.arrivedCount    = 0U;
-        barrier.requiredCount   = 0U;
+        barrier.barrierPhaseActive = true;
+        barrier.arrivedCount       = 0U;
+        barrier.requiredCount      = 0U;
         for (std::uint32_t warpIndex = 0; warpIndex < context->warpCount; ++warpIndex)
         {
             if (Sm::isWarpReady(context->pWarps[warpIndex]))
@@ -2992,8 +2992,8 @@ GAMresult Sm::arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* 
             context->pWarps[warpIndex].waitingAtBarrier = false;
         }
 
-        barrier.roundInProgress = false;
-        barrier.arrivedCount    = 0U;
+        barrier.barrierPhaseActive = false;
+        barrier.arrivedCount       = 0U;
     }
 
     return result;
@@ -3075,13 +3075,13 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
     }
 
     // A warp whose threads have all executed EXIT can no longer arrive at a barrier, so drop it from every barrier
-    // whose synchronization round is in progress and release the waiters when the remaining arrivals are enough.
+    // whose phase is active and release the waiters when the remaining arrivals are enough.
     if (!Sm::isWarpReady(*pWarp))
     {
         for (std::uint32_t barrierIndex = 0; barrierIndex < pCtaContext->barrierCount; ++barrierIndex)
         {
             CtaBarrierState& barrier = pCtaContext->pBarriers[barrierIndex];
-            if (!barrier.roundInProgress)
+            if (!barrier.barrierPhaseActive)
             {
                 continue;
             }
@@ -3098,8 +3098,8 @@ GAMresult Sm::issueWarpInstruction(const compute::CtaLaunchDescriptor& descripto
                     pCtaContext->pWarps[warpIndex].waitingAtBarrier = false;
                 }
 
-                barrier.roundInProgress = false;
-                barrier.arrivedCount    = 0U;
+                barrier.barrierPhaseActive = false;
+                barrier.arrivedCount       = 0U;
             }
         }
     }
@@ -3580,9 +3580,9 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     std::vector<CtaBarrierState> barriers(descriptor.barrierCount);
     for (std::uint32_t barrierIndex = 0; barrierIndex < descriptor.barrierCount; ++barrierIndex)
     {
-        barriers[barrierIndex].arrivedCount    = 0U;
-        barriers[barrierIndex].requiredCount   = 0U;
-        barriers[barrierIndex].roundInProgress = false;
+        barriers[barrierIndex].arrivedCount       = 0U;
+        barriers[barrierIndex].requiredCount      = 0U;
+        barriers[barrierIndex].barrierPhaseActive = false;
     }
 
     compute::CtaLaunchDescriptor* pDescriptor = new (std::nothrow) compute::CtaLaunchDescriptor(descriptor);

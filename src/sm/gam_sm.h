@@ -344,15 +344,14 @@ private:
     // One Cooperative Thread Array (CTA) barrier slot.
     struct CtaBarrierState
     {
-        // Number of warps that have arrived in the current synchronization round.
+        // Number of warps that have arrived in the current barrier phase.
         std::uint32_t arrivedCount;
 
         // Number of warps that must arrive before waiters are released.
         std::uint32_t requiredCount;
 
-        // True while a synchronization round is in progress: at least one warp has arrived and the round has not yet
-        // been released.
-        bool roundInProgress;
+        // True while a barrier phase is active: at least one warp has arrived and the phase has not yet been released.
+        bool barrierPhaseActive;
     };
 
     // Per-CTA shared-memory and barrier state passed through warp issue for one Streaming Multiprocessor (SM) step.
