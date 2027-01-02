@@ -240,8 +240,9 @@ inline constexpr std::uint16_t kOpcodeLdg = 0x7981U;
 // hi[15:8] = special register index. The admitted indices are 0x21, 0x22, and 0x23 for the thread-index special
 // register X, Y, and Z components, 0x25, 0x26, and 0x27 for the Cooperative Thread Array (CTA) index special
 // register X, Y, and Z components, 0x00 for the lane index within the warp, 0x39 for the mask of lanes whose
-// lane id is less than the current lane, and 0x2f for the shared-window high word, printed as SR_SWINHI. Other
-// indices are not admitted by this S2R form.
+// lane id is less than the current lane, 0x2f for the shared-window high word, printed as SR_SWINHI, and 0x88 for
+// the rank of the Cooperative Thread Array (CTA) within its Cooperative Group Array (CGA), printed as
+// SR_CgaCtaId. Other indices are not admitted by this S2R form.
 // hi[23:16] = 0 and hi[31:24] = 0 in every S2R dump. hi[40:32] = 0.
 // hi[45:41] and hi[48:46] are control bits that vary between dumps. hi[54:49] = 7 and hi[63:55] = 0 in every S2R
 // dump.
@@ -2699,6 +2700,7 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             (specialRegisterIndex == kSpecialRegisterCtaIndexY) ||
             (specialRegisterIndex == kSpecialRegisterCtaIndexZ) || (specialRegisterIndex == kSpecialRegisterLaneId) ||
             (specialRegisterIndex == kSpecialRegisterLaneThreadMask) ||
+            (specialRegisterIndex == kSpecialRegisterCgaCtaId) ||
             (specialRegisterIndex == kSpecialRegisterSharedWindowHigh))
         {
             decoded.opcode               = DecodedOpcode::S2r;

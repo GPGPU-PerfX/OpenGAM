@@ -1406,7 +1406,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
     else if (decoded.opcode == DecodedOpcode::Cs2r)
     {
-        // Observed non-cluster launches returned SR_CgaSize 0. Cluster launch is not modeled here.
+        // SR_CgaSize is 0 for launches without clusters and for launches with one cluster size. Launches with a
+        // large Cooperative Group Array (CGA), where it can be nonzero, are rejected at validation.
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, 0U);
         pThreadState->programCounter += kInstructionWordBytes;
     }
@@ -1435,6 +1436,12 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
         else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexX)
         {
             value = ctaX;
+        }
+        else if (decoded.specialRegisterIndex == kSpecialRegisterCgaCtaId)
+        {
+            // The Cooperative Group Array (CGA) Cooperative Thread Array (CTA) id is the rank of this Cooperative
+            // Thread Array (CTA) within its cluster, and 0 when the launch is not a cluster.
+            value = pCtaContext->cgaCtaRank;
         }
         else if (decoded.specialRegisterIndex == kSpecialRegisterCtaIndexY)
         {
@@ -1489,9 +1496,9 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
 
         if (decoded.specialRegisterIndex == kSpecialRegisterCgaCtaId)
         {
-            // Cluster launch is not available; the local Cooperative Group Array (CGA) Cooperative Thread Array
-            // (CTA) id is 0.
-            value = 0U;
+            // The Cooperative Group Array (CGA) Cooperative Thread Array (CTA) id is the rank of this Cooperative
+            // Thread Array (CTA) within its cluster, and 0 when the launch is not a cluster.
+            value = pCtaContext->cgaCtaRank;
         }
         else if (decoded.specialRegisterIndex == kSpecialRegisterSharedWindowHigh)
         {
@@ -2844,9 +2851,9 @@ GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
     const std::uint32_t rank   = (rawAddress >> 24) & 0xffU;
     const std::uint32_t offset = rawAddress & 0x00ffffffU;
 
-    // Cluster launch is not available. Only the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA)
-    // rank 0 shared segment can be addressed.
-    if (rank != 0U)
+    // Only the shared segment of the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA) rank can be
+    // addressed. TODO: Support access to the shared segments of other ranks in the cluster.
+    if (rank != context.cgaCtaRank)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to map shared address, non-local cluster rank, rank=%u result=%d", rank, result);
@@ -3188,6 +3195,29 @@ void Sm::cancelResidentCta()
 }
 
 // =====================================================================================================================
+void Sm::rollbackResidentCta()
+{
+    if (m_residentCtas.empty())
+    {
+        return;
+    }
+
+    ResidentCta& resident = m_residentCtas.back();
+    delete resident.pDescriptor;
+    resident.pDescriptor = nullptr;
+    m_residentCtas.pop_back();
+    --m_nextResidentSerial;
+
+    if (m_residentCtas.empty())
+    {
+        for (std::uint32_t partitionIndex = 0; partitionIndex < kSmPartitionCount; ++partitionIndex)
+        {
+            m_warpSchedulers[partitionIndex].clearNextWarp();
+        }
+    }
+}
+
+// =====================================================================================================================
 void Sm::releaseResidentCta(std::uint32_t residentIndex)
 {
     GAM_ASSERT(residentIndex < m_residentCtas.size());
@@ -3445,7 +3475,8 @@ std::uint32_t Sm::residentCtaCapacity(const compute::CtaLaunchDescriptor& descri
 GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
-                         std::uint32_t                       ctaZ)
+                         std::uint32_t                       ctaZ,
+                         std::uint32_t                       cgaCtaRank)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -3606,6 +3637,7 @@ GAMresult Sm::installCta(const compute::CtaLaunchDescriptor& descriptor,
     residentCta.ctaX                  = ctaX;
     residentCta.ctaY                  = ctaY;
     residentCta.ctaZ                  = ctaZ;
+    residentCta.cgaCtaRank            = cgaCtaRank;
     residentCta.warps                 = std::move(warps);
     residentCta.barriers              = std::move(barriers);
     residentCta.sharedAllocationBase  = sharedAllocationBase;
@@ -3711,6 +3743,7 @@ Sm::StepStatus Sm::step(gmmu::Gmmu*             pGmmu,
         ctaContext.barrierCount              = resident.pDescriptor->barrierCount;
         ctaContext.warpCount                 = static_cast<std::uint32_t>(resident.warps.size());
         ctaContext.pWarps                    = resident.warps.data();
+        ctaContext.cgaCtaRank                = resident.cgaCtaRank;
 
         *pResult = issueWarpInstruction(*resident.pDescriptor,
                                         pGmmu,

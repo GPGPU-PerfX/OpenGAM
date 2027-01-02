@@ -61,6 +61,14 @@ void ComputeEngine::decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded
     decoded.ctaThreadDimension2         = GAM_FIELD_GET(GAM_QMD_DWORD_35_CTA_THREAD_DIMENSION2, pDwords[35]);
     decoded.registerCount               = GAM_FIELD_GET(GAM_QMD_DWORD_35_REGISTER_COUNT, pDwords[35]);
     decoded.barrierCount                = GAM_FIELD_GET(GAM_QMD_DWORD_35_BARRIER_COUNT, pDwords[35]);
+    decoded.gpcCgaWidth                 = GAM_FIELD_GET(GAM_QMD_DWORD_64_GPC_CGA_WIDTH, pDwords[64]);
+    decoded.gpcCgaHeight                = GAM_FIELD_GET(GAM_QMD_DWORD_64_GPC_CGA_HEIGHT, pDwords[64]);
+    decoded.gpcCgaDepth                 = GAM_FIELD_GET(GAM_QMD_DWORD_64_GPC_CGA_DEPTH, pDwords[64]);
+    decoded.largeGpcCgaWidthMinusOne    = GAM_FIELD_GET(GAM_QMD_DWORD_64_LARGE_GPC_CGA_WIDTH_MINUS_ONE, pDwords[64]);
+    decoded.largeGpcCgaHeightMinusOne   = GAM_FIELD_GET(GAM_QMD_DWORD_64_LARGE_GPC_CGA_HEIGHT_MINUS_ONE, pDwords[64]);
+    decoded.gpuCgaWidth                 = GAM_FIELD_GET(GAM_QMD_DWORD_66_GPU_CGA_WIDTH, pDwords[66]);
+    decoded.gpuCgaHeight                = GAM_FIELD_GET(GAM_QMD_DWORD_66_GPU_CGA_HEIGHT, pDwords[66]);
+    decoded.gpuCgaDepth                 = GAM_FIELD_GET(GAM_QMD_DWORD_67_GPU_CGA_DEPTH, pDwords[67]);
 
     const std::uint64_t programLower = GAM_FIELD_GET(GAM_QMD_DWORD_32_PROGRAM_ADDRESS_LOWER_SHIFTED4, pDwords[32]);
     const std::uint64_t programUpper = GAM_FIELD_GET(GAM_QMD_DWORD_33_PROGRAM_ADDRESS_UPPER_SHIFTED4, pDwords[33]);
@@ -384,19 +392,21 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
         return result;
     }
 
-    if ((decoded.qmdType != GAM_QMD_TYPE_GRID_CTA) && (decoded.qmdType != GAM_QMD_TYPE_GRID_NULL))
+    if ((decoded.qmdType != GAM_QMD_TYPE_GRID_CTA) && (decoded.qmdType != GAM_QMD_TYPE_GRID_NULL) &&
+        (decoded.qmdType != GAM_QMD_TYPE_GRID_GPC_CGA) && (decoded.qmdType != GAM_QMD_TYPE_GRID_GPU_CGA) &&
+        (decoded.qmdType != GAM_QMD_TYPE_GRID_GPU_GPC_CGA))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to validate qmd type, result=%d", result);
         return result;
     }
 
-    if (decoded.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    if (decoded.qmdType != GAM_QMD_TYPE_GRID_NULL)
     {
         if (decoded.programAddress == 0U)
         {
             result = GAM_ERROR_INVALID_VALUE;
-            GAM_LOG_ERROR("failed to validate grid cta program address, result=%d", result);
+            GAM_LOG_ERROR("failed to validate grid program address, result=%d", result);
             return result;
         }
     }
@@ -482,7 +492,34 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
         return result;
     }
 
-    if (decoded.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    const bool clusterGrid =
+        (decoded.qmdType == GAM_QMD_TYPE_GRID_GPC_CGA) || (decoded.qmdType == GAM_QMD_TYPE_GRID_GPU_GPC_CGA);
+    if (clusterGrid && ((decoded.gpcCgaWidth == 0U) || (decoded.gpcCgaHeight == 0U) || (decoded.gpcCgaDepth == 0U)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate cluster dimension, result=%d", result);
+        return result;
+    }
+
+    // With a large GPC Cooperative Group Array (CGA) the grid fields count large clusters, and a launch may mix two
+    // cluster sizes. TODO: Support large GPC CGA clusters.
+    if (clusterGrid && ((decoded.largeGpcCgaWidthMinusOne != 0U) || (decoded.largeGpcCgaHeightMinusOne != 0U)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate large cluster dimension, unsupported, result=%d", result);
+        return result;
+    }
+
+    // Only the 32-bit grid width of a GPC Cooperative Group Array (CGA) grid can overflow when multiplied by the
+    // 6-bit cluster dimension. Every other grid dimension field is 16 bits wide.
+    if ((decoded.qmdType == GAM_QMD_TYPE_GRID_GPC_CGA) && (decoded.gridWidth > (0xFFFFFFFFU / decoded.gpcCgaWidth)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate cluster grid width, result=%d", result);
+        return result;
+    }
+
+    if (decoded.qmdType != GAM_QMD_TYPE_GRID_NULL)
     {
         std::uint32_t effectiveKb = 0U;
         result                    = ComputeEngine::chooseEffectiveSharedMemoryCarveoutKb(decoded, &effectiveKb);
@@ -737,7 +774,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             return stepResult;
         }
 
-        if (m_activeGrid.descriptor.cooperativeLaunch)
+        if (m_activeGrid.descriptor.residentGridRequired)
         {
             const std::uint64_t ctaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.gridWidth) *
                                            static_cast<std::uint64_t>(m_activeGrid.descriptor.gridHeight) *
@@ -787,17 +824,35 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             m_activeGrid             = {};
             return stepResult;
         }
+
+        if (m_activeGrid.descriptor.clusterLaunch)
+        {
+            const std::uint64_t clusterCtaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterWidth) *
+                                                  static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterHeight) *
+                                                  static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterDepth);
+            if (clusterCtaCount > m_pCtaDistributor->cooperativeResidentCapacity(m_activeGrid.descriptor))
+            {
+                result            = GAM_ERROR_INVALID_VALUE;
+                stepResult.failed = true;
+                stepResult.result = result;
+                m_hasActiveGrid   = false;
+                m_activeGrid      = {};
+                GAM_LOG_ERROR("failed to activate cluster grid, cluster size exceeds resident capacity, result=%d",
+                              result);
+                return stepResult;
+            }
+        }
     }
 
     stepResult.channelId = m_activeGrid.channelId;
 
     if (!m_allCtasLaunched)
     {
-        if (m_activeGrid.descriptor.cooperativeLaunch)
+        if (m_activeGrid.descriptor.residentGridRequired)
         {
             // Cooperative launch: place every Cooperative Thread Array (CTA) before the first issue round so a
             // waiting CTA cannot depend on a CTA that has not been launched onto a Streaming Multiprocessor (SM) yet.
-            while (m_nextCtaZ < m_activeGrid.descriptor.gridDepth)
+            while (m_nextCtaZ < m_activeGrid.descriptor.clusterGridDepth)
             {
                 bool launched = false;
                 result        = m_pCtaDistributor->launchNextCta(
@@ -849,7 +904,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
                 return stepResult;
             }
 
-            if (m_nextCtaZ >= m_activeGrid.descriptor.gridDepth)
+            if (m_nextCtaZ >= m_activeGrid.descriptor.clusterGridDepth)
             {
                 m_allCtasLaunched = true;
             }
@@ -1032,7 +1087,6 @@ GAMresult ComputeEngine::detectAndApplyCooperativeLaunch(CtaLaunchDescriptor* pD
 
     GAM_ASSERT(pDescriptor != nullptr);
 
-    pDescriptor->cooperativeLaunch    = false;
     pDescriptor->gridWorkspaceAddress = 0;
 
     if (!pDescriptor->constantBufferValid[0])
@@ -1080,7 +1134,7 @@ GAMresult ComputeEngine::detectAndApplyCooperativeLaunch(CtaLaunchDescriptor* pD
         return result;
     }
 
-    pDescriptor->cooperativeLaunch    = true;
+    pDescriptor->residentGridRequired = true;
     pDescriptor->gridWorkspaceAddress = workspace;
     return result;
 }
@@ -1244,9 +1298,54 @@ void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
         descriptor.constantBuffers[i]     = decoded.constantBuffers[i];
     }
 
-    descriptor.gridWidth                       = decoded.gridWidth;
-    descriptor.gridHeight                      = decoded.gridHeight;
-    descriptor.gridDepth                       = decoded.gridDepth;
+    descriptor.clusterLaunch =
+        (decoded.qmdType == GAM_QMD_TYPE_GRID_GPC_CGA) || (decoded.qmdType == GAM_QMD_TYPE_GRID_GPU_GPC_CGA);
+    descriptor.residentGridRequired =
+        (decoded.qmdType == GAM_QMD_TYPE_GRID_GPU_CGA) || (decoded.qmdType == GAM_QMD_TYPE_GRID_GPU_GPC_CGA);
+    if (descriptor.clusterLaunch)
+    {
+        descriptor.clusterWidth  = decoded.gpcCgaWidth;
+        descriptor.clusterHeight = decoded.gpcCgaHeight;
+        descriptor.clusterDepth  = decoded.gpcCgaDepth;
+    }
+    else
+    {
+        descriptor.clusterWidth  = 1U;
+        descriptor.clusterHeight = 1U;
+        descriptor.clusterDepth  = 1U;
+    }
+
+    if (decoded.qmdType == GAM_QMD_TYPE_GRID_GPC_CGA)
+    {
+        // For a GPC Cooperative Group Array (CGA) grid the grid fields count clusters.
+        descriptor.clusterGridWidth  = decoded.gridWidth;
+        descriptor.clusterGridHeight = decoded.gridHeight;
+        descriptor.clusterGridDepth  = decoded.gridDepth;
+    }
+    else if (decoded.qmdType == GAM_QMD_TYPE_GRID_GPU_GPC_CGA)
+    {
+        // For a GPU and GPC Cooperative Group Array (CGA) grid the GPU CGA fields count clusters.
+        descriptor.clusterGridWidth  = decoded.gpuCgaWidth;
+        descriptor.clusterGridHeight = decoded.gpuCgaHeight;
+        descriptor.clusterGridDepth  = decoded.gpuCgaDepth;
+    }
+    else if (decoded.qmdType == GAM_QMD_TYPE_GRID_GPU_CGA)
+    {
+        // For a GPU Cooperative Group Array (CGA) grid the GPU CGA fields count Cooperative Thread Arrays (CTAs).
+        descriptor.clusterGridWidth  = decoded.gpuCgaWidth;
+        descriptor.clusterGridHeight = decoded.gpuCgaHeight;
+        descriptor.clusterGridDepth  = decoded.gpuCgaDepth;
+    }
+    else
+    {
+        descriptor.clusterGridWidth  = decoded.gridWidth;
+        descriptor.clusterGridHeight = decoded.gridHeight;
+        descriptor.clusterGridDepth  = decoded.gridDepth;
+    }
+
+    descriptor.gridWidth                       = descriptor.clusterGridWidth * descriptor.clusterWidth;
+    descriptor.gridHeight                      = descriptor.clusterGridHeight * descriptor.clusterHeight;
+    descriptor.gridDepth                       = descriptor.clusterGridDepth * descriptor.clusterDepth;
     descriptor.ctaThreadDimension0             = decoded.ctaThreadDimension0;
     descriptor.ctaThreadDimension1             = decoded.ctaThreadDimension1;
     descriptor.ctaThreadDimension2             = decoded.ctaThreadDimension2;
@@ -1258,7 +1357,7 @@ void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
     descriptor.targetSmConfigSharedMemSize     = decoded.targetSmConfigSharedMemSize;
     descriptor.sharedAllocationEnable          = decoded.sharedAllocationEnable;
     descriptor.effectiveSharedMemoryCarveoutKb = 0U;
-    if (decoded.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    if (decoded.qmdType != GAM_QMD_TYPE_GRID_NULL)
     {
         std::uint32_t   effectiveKb    = 0U;
         const GAMresult carveoutResult = ComputeEngine::chooseEffectiveSharedMemoryCarveoutKb(decoded, &effectiveKb);
@@ -1295,7 +1394,7 @@ GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockA
     grid.instanceBlockPhysAddr = instBlockPhysAddr;
     grid.decoded               = pMethodState->lastDecodedQmd;
 
-    if (pMethodState->lastDecodedQmd.qmdType == GAM_QMD_TYPE_GRID_CTA)
+    if (pMethodState->lastDecodedQmd.qmdType != GAM_QMD_TYPE_GRID_NULL)
     {
         grid.isGridNull = false;
         buildCtaLaunchDescriptor(pMethodState->lastDecodedQmd, instBlockAperture, instBlockPhysAddr, &grid.descriptor);

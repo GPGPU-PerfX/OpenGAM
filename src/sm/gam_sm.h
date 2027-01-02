@@ -123,7 +123,12 @@ public:
     GAMresult installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
-                         std::uint32_t                       ctaZ);
+                         std::uint32_t                       ctaZ,
+                         std::uint32_t                       cgaCtaRank = 0U);
+
+    // Remove the most recently installed resident Cooperative Thread Array (CTA) without counting it as completed.
+    // Used to take back a partially installed cluster.
+    void rollbackResidentCta();
 
     // Return true when at least one Cooperative Thread Array (CTA) is resident on this Streaming Multiprocessor (SM).
     bool hasResidentCta() const;
@@ -380,6 +385,9 @@ private:
 
         // Warps of this Cooperative Thread Array (CTA); used to clear waitingAtBarrier on release.
         WarpExecutionState* pWarps;
+
+        // Rank of the current Cooperative Thread Array (CTA) within its cluster.
+        std::uint32_t cgaCtaRank;
     };
 
     // Execution state of one resident Cooperative Thread Array (CTA).
@@ -396,6 +404,9 @@ private:
         std::uint32_t ctaX;
         std::uint32_t ctaY;
         std::uint32_t ctaZ;
+
+        // Rank of this Cooperative Thread Array (CTA) within its cluster. Zero when the launch is not a cluster.
+        std::uint32_t cgaCtaRank;
 
         // Warp states.
         std::vector<WarpExecutionState> warps;
@@ -549,9 +560,8 @@ private:
                                    std::uint32_t                       ctaZ,
                                    bool*                               pMmuTranslationFault);
 
-    // Resolve a shared-memory address into an allocation offset. Cluster rank must match the local Cooperative Group
-    // Array (CGA) Cooperative Thread Array (CTA) id supported by this launch; other ranks are rejected until cluster
-    // launch is available.
+    // Resolve a shared-memory address into an allocation offset. The cluster rank in bits 31:24 must match the rank
+    // of the current Cooperative Thread Array (CTA) within its cluster; other ranks are rejected.
     GAMresult mapSharedAddress(const CtaExecutionContext& context,
                                std::uint32_t              rawAddress,
                                std::uint32_t*             pOffset) const;

@@ -121,6 +121,16 @@ public:
     StepResult stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
 private:
+    // Install every Cooperative Thread Array (CTA) of the next cluster of a cluster launch. The cluster is installed
+    // only when every one of its Cooperative Thread Arrays (CTAs) finds a Streaming Multiprocessor (SM) with room;
+    // otherwise none of them is installed and *pLaunched stays false. Coordinates in *pNextCtaX / *pNextCtaY /
+    // *pNextCtaZ are cluster coordinates and advance by one cluster on success.
+    GAMresult launchNextCluster(const CtaLaunchDescriptor& descriptor,
+                                std::uint32_t*             pNextCtaX,
+                                std::uint32_t*             pNextCtaY,
+                                std::uint32_t*             pNextCtaZ,
+                                bool*                      pLaunched);
+
     // Construct a distributor over pSms[0 .. smCount-1].
     CtaDistributor(sm::Sm** pSms, int smCount);
 

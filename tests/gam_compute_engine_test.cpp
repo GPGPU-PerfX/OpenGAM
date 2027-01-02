@@ -169,6 +169,34 @@ void encodeSharedAndBarrierFields(std::uint32_t* pDwords,
     pDwords[36] = GAM_FIELD_SET(GAM_QMD_DWORD_36_TARGET_SM_CONFIG_SHARED_MEM_SIZE, pDwords[36], targetEncoding);
 }
 
+constexpr std::uint32_t kCgaReleasePayload = 0xc5c5c5c5U;
+
+// Set the Queue Meta Data (QMD) type and the GPC Cooperative Group Array (CGA) dimensions.
+void encodeGpcCgaFields(std::uint32_t* pDwords,
+                        std::uint32_t  qmdType,
+                        std::uint32_t  width,
+                        std::uint32_t  height,
+                        std::uint32_t  depth)
+{
+    pDwords[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, pDwords[4], qmdType);
+    pDwords[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_WIDTH, pDwords[64], width);
+    pDwords[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_HEIGHT, pDwords[64], height);
+    pDwords[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_DEPTH, pDwords[64], depth);
+}
+
+// Set the Queue Meta Data (QMD) type and the GPU Cooperative Group Array (CGA) dimensions.
+void encodeGpuCgaFields(std::uint32_t* pDwords,
+                        std::uint32_t  qmdType,
+                        std::uint32_t  width,
+                        std::uint32_t  height,
+                        std::uint32_t  depth)
+{
+    pDwords[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, pDwords[4], qmdType);
+    pDwords[66] = GAM_FIELD_SET(GAM_QMD_DWORD_66_GPU_CGA_WIDTH, pDwords[66], width);
+    pDwords[66] = GAM_FIELD_SET(GAM_QMD_DWORD_66_GPU_CGA_HEIGHT, pDwords[66], height);
+    pDwords[67] = GAM_FIELD_SET(GAM_QMD_DWORD_67_GPU_CGA_DEPTH, pDwords[67], depth);
+}
+
 void encodeValidGridNullQmd(std::uint32_t* pDwords)
 {
     std::memset(pDwords, 0, GAM_QMD_SIZE_BYTES);
@@ -813,9 +841,32 @@ TEST_F(GamComputeEngineTest, ValidationRejectsBadFields)
     expectReject([](std::uint32_t* q) { q[14] = GAM_FIELD_SET(GAM_QMD_DWORD_14_MINOR_VERSION, q[14], 1U); }, "minor");
     expectReject([](std::uint32_t* q) { q[4] = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, q[4], GAM_QMD_TYPE_QUEUE); },
                  "queue");
+    expectReject([](std::uint32_t* q) { q[4] = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, q[4], 6U); }, "unknown-type");
+    expectReject([](std::uint32_t* q) { encodeGpcCgaFields(q, GAM_QMD_TYPE_GRID_GPC_CGA, 0U, 1U, 1U); },
+                 "cga-zero-width");
+    expectReject([](std::uint32_t* q) { encodeGpcCgaFields(q, GAM_QMD_TYPE_GRID_GPC_CGA, 1U, 0U, 1U); },
+                 "cga-zero-height");
+    expectReject([](std::uint32_t* q) { encodeGpcCgaFields(q, GAM_QMD_TYPE_GRID_GPU_GPC_CGA, 1U, 1U, 0U); },
+                 "cga-zero-depth");
     expectReject(
-        [](std::uint32_t* q) { q[4] = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, q[4], GAM_QMD_TYPE_GRID_GPC_CGA); },
-        "cga");
+        [](std::uint32_t* q) {
+            encodeGpcCgaFields(q, GAM_QMD_TYPE_GRID_GPC_CGA, 2U, 1U, 1U);
+            q[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_LARGE_GPC_CGA_WIDTH_MINUS_ONE, q[64], 3U);
+        },
+        "large-cga-width");
+    expectReject(
+        [](std::uint32_t* q) {
+            encodeGpcCgaFields(q, GAM_QMD_TYPE_GRID_GPC_CGA, 1U, 2U, 1U);
+            q[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_LARGE_GPC_CGA_HEIGHT_MINUS_ONE, q[64], 3U);
+        },
+        "large-cga-height");
+    // 0x80000000 clusters of two Cooperative Thread Arrays (CTAs) do not fit in a 32-bit grid width.
+    expectReject(
+        [](std::uint32_t* q) {
+            encodeGpcCgaFields(q, GAM_QMD_TYPE_GRID_GPC_CGA, 2U, 1U, 1U);
+            q[39] = 0x80000000U;
+        },
+        "cga-grid-width-overflow");
     expectReject(
         [](std::uint32_t* q) {
             q[32] = 0;
@@ -14066,4 +14117,718 @@ TEST_F(GamComputeEngineTest, ScheduleDeviceConstantGlobalProgramWritesSums)
     EXPECT_EQ(resultGlobals[0], deviceInit);
     EXPECT_EQ(resultGlobals[4], deviceZero);
     EXPECT_EQ(resultGlobals[5], deviceWritten);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, ClusterLaunchWritesCtaIndexRankAndCgaSize)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // C version of this program, run by every thread of every Cooperative Thread Array (CTA):
+    //     unsigned int* out = output;
+    //     unsigned int  i   = blockIdx.x;
+    //     out[i * 4 + 0] = blockIdx.x;
+    //     out[i * 4 + 1] = cluster rank of this CTA;
+    //     out[i * 4 + 2] = SR_CgaSize;
+    //     out[i * 4 + 3] = blockIdx.y;
+    //
+    // Instruction list:
+    //     S2R R4, SR_CTAID.X
+    //     S2R R5, SR_CgaCtaId
+    //     CS2R.32 R6, SR_CgaSize
+    //     S2R R7, SR_CTAID.Y
+    //     LDCU.64 UR4, c[0x0][0x208]
+    //     LDC.64 R2, c[0x0][0x210]
+    //     IMAD R8, R4, 0x10, RZ
+    //     IMAD.WIDE.U32 R2, R8, 0x1, R2
+    //     STG.E desc[UR4][R2.64], R4
+    //     STG.E desc[UR4][R2.64+0x4], R5
+    //     STG.E desc[UR4][R2.64+0x8], R6
+    //     STG.E desc[UR4][R2.64+0xc], R7
+    //     EXIT
+    constexpr std::uint32_t kWord = gam::sm::kInstructionWordBytes;
+    std::uint8_t            program[kWord * 13U];
+    gam::sm::encodeS2rInstruction(program, 4U, gam::sm::kSpecialRegisterCtaIndexX);
+    gam::sm::encodeS2rInstruction(program + (kWord * 1U), 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeCs2r32CgaSizeInstruction(program + (kWord * 2U), 6U);
+    gam::sm::encodeS2rInstruction(program + (kWord * 3U), 7U, gam::sm::kSpecialRegisterCtaIndexY);
+    gam::sm::encodeLdcu64Instruction(program + (kWord * 4U), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (kWord * 5U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeImadImmediateInstruction(program + (kWord * 6U), 8U, 4U, 0x10U, gam::sm::kZeroRegisterIndex, true);
+    gam::sm::encodeImadWideImmediateInstruction(program + (kWord * 7U), 2U, 8U, 1U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 8U), 4U, 2U, 0, 4U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 9U), 4U, 2U, 4, 5U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 10U), 4U, 2U, 8, 6U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 11U), 4U, 2U, 12, 7U);
+    gam::sm::encodeExitInstruction(program + (kWord * 12U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 1U, 1U, 1U, 1U, 1U);
+    // GPC Cooperative Group Array (CGA) grid: the grid fields count clusters, here 2 clusters of 2 CTAs each.
+    qmd[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, qmd[4], GAM_QMD_TYPE_GRID_GPC_CGA);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_WIDTH, qmd[64], 2U);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_HEIGHT, qmd[64], 1U);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_DEPTH, qmd[64], 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc1c1c1c1U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc1c1c1c1U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[16] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 4U; ++i)
+    {
+        EXPECT_EQ(results[(i * 4U) + 0U], i) << i;
+        EXPECT_EQ(results[(i * 4U) + 1U], i % 2U) << i;
+        EXPECT_EQ(results[(i * 4U) + 2U], 0U) << i;
+        EXPECT_EQ(results[(i * 4U) + 3U], 0U) << i;
+    }
+    EXPECT_EQ(getLaunchSm()->lastLaunchResult().completedCtaCount, 4U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, TwoDimensionalClusterRanksFollowClusterShape)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // C version of this program, run by every thread of every Cooperative Thread Array (CTA):
+    //     unsigned int i = blockIdx.y * 2u + blockIdx.x;
+    //     output[i * 4 + 0] = blockIdx.x;
+    //     output[i * 4 + 1] = cluster rank of this CTA;
+    //     output[i * 4 + 2] = SR_CgaSize;
+    //     output[i * 4 + 3] = blockIdx.y;
+    //
+    // Instruction list:
+    //     S2R R4, SR_CTAID.X
+    //     S2R R5, SR_CgaCtaId
+    //     CS2R.32 R6, SR_CgaSize
+    //     S2R R7, SR_CTAID.Y
+    //     LDCU.64 UR4, c[0x0][0x208]
+    //     LDC.64 R2, c[0x0][0x210]
+    //     IMAD R8, R7, 0x2, R4
+    //     IMAD R8, R8, 0x10, RZ
+    //     IMAD.WIDE.U32 R2, R8, 0x1, R2
+    //     STG.E desc[UR4][R2.64], R4
+    //     STG.E desc[UR4][R2.64+0x4], R5
+    //     STG.E desc[UR4][R2.64+0x8], R6
+    //     STG.E desc[UR4][R2.64+0xc], R7
+    //     EXIT
+    constexpr std::uint32_t kWord = gam::sm::kInstructionWordBytes;
+    std::uint8_t            program[kWord * 14U];
+    gam::sm::encodeS2rInstruction(program, 4U, gam::sm::kSpecialRegisterCtaIndexX);
+    gam::sm::encodeS2rInstruction(program + (kWord * 1U), 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeCs2r32CgaSizeInstruction(program + (kWord * 2U), 6U);
+    gam::sm::encodeS2rInstruction(program + (kWord * 3U), 7U, gam::sm::kSpecialRegisterCtaIndexY);
+    gam::sm::encodeLdcu64Instruction(program + (kWord * 4U), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (kWord * 5U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeImadImmediateInstruction(program + (kWord * 6U), 8U, 7U, 2U, 4U, true);
+    gam::sm::encodeImadImmediateInstruction(program + (kWord * 7U), 8U, 8U, 0x10U, gam::sm::kZeroRegisterIndex, true);
+    gam::sm::encodeImadWideImmediateInstruction(program + (kWord * 8U), 2U, 8U, 1U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 9U), 4U, 2U, 0, 4U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 10U), 4U, 2U, 4, 5U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 11U), 4U, 2U, 8, 6U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 12U), 4U, 2U, 12, 7U);
+    gam::sm::encodeExitInstruction(program + (kWord * 13U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    // One cluster of 2 by 2 Cooperative Thread Arrays (CTAs).
+    qmd[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, qmd[4], GAM_QMD_TYPE_GRID_GPC_CGA);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_WIDTH, qmd[64], 2U);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_HEIGHT, qmd[64], 2U);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_DEPTH, qmd[64], 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc2c2c2c2U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc2c2c2c2U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[16] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t y = 0; y < 2U; ++y)
+    {
+        for (std::uint32_t x = 0; x < 2U; ++x)
+        {
+            const std::uint32_t i = (y * 2U) + x;
+            EXPECT_EQ(results[(i * 4U) + 0U], x) << i;
+            EXPECT_EQ(results[(i * 4U) + 1U], i) << i;
+            EXPECT_EQ(results[(i * 4U) + 2U], 0U) << i;
+            EXPECT_EQ(results[(i * 4U) + 3U], y) << i;
+        }
+    }
+    EXPECT_EQ(getLaunchSm()->lastLaunchResult().completedCtaCount, 4U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, GpuCgaGridUsesGpuCgaDimensionsAsCtaGrid)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // Same program as ClusterLaunchWritesCtaIndexRankAndCgaSize:
+    //     output[blockIdx.x * 4 + 0] = blockIdx.x;
+    //     output[blockIdx.x * 4 + 1] = cluster rank of this CTA;
+    //     output[blockIdx.x * 4 + 2] = SR_CgaSize;
+    //     output[blockIdx.x * 4 + 3] = blockIdx.y;
+    //
+    // Instruction list:
+    //     S2R R4, SR_CTAID.X
+    //     S2R R5, SR_CgaCtaId
+    //     CS2R.32 R6, SR_CgaSize
+    //     S2R R7, SR_CTAID.Y
+    //     LDCU.64 UR4, c[0x0][0x208]
+    //     LDC.64 R2, c[0x0][0x210]
+    //     IMAD R8, R4, 0x10, RZ
+    //     IMAD.WIDE.U32 R2, R8, 0x1, R2
+    //     STG.E desc[UR4][R2.64], R4
+    //     STG.E desc[UR4][R2.64+0x4], R5
+    //     STG.E desc[UR4][R2.64+0x8], R6
+    //     STG.E desc[UR4][R2.64+0xc], R7
+    //     EXIT
+    constexpr std::uint32_t kWord = gam::sm::kInstructionWordBytes;
+    std::uint8_t            program[kWord * 13U];
+    gam::sm::encodeS2rInstruction(program, 4U, gam::sm::kSpecialRegisterCtaIndexX);
+    gam::sm::encodeS2rInstruction(program + (kWord * 1U), 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeCs2r32CgaSizeInstruction(program + (kWord * 2U), 6U);
+    gam::sm::encodeS2rInstruction(program + (kWord * 3U), 7U, gam::sm::kSpecialRegisterCtaIndexY);
+    gam::sm::encodeLdcu64Instruction(program + (kWord * 4U), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (kWord * 5U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeImadImmediateInstruction(program + (kWord * 6U), 8U, 4U, 0x10U, gam::sm::kZeroRegisterIndex, true);
+    gam::sm::encodeImadWideImmediateInstruction(program + (kWord * 7U), 2U, 8U, 1U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 8U), 4U, 2U, 0, 4U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 9U), 4U, 2U, 4, 5U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 10U), 4U, 2U, 8, 6U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 11U), 4U, 2U, 12, 7U);
+    gam::sm::encodeExitInstruction(program + (kWord * 12U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    // GPU Cooperative Group Array (CGA) grid: the grid fields are 1 and the GPU CGA fields hold the CTA grid.
+    qmd[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, qmd[4], GAM_QMD_TYPE_GRID_GPU_CGA);
+    qmd[66] = GAM_FIELD_SET(GAM_QMD_DWORD_66_GPU_CGA_WIDTH, qmd[66], 3U);
+    qmd[66] = GAM_FIELD_SET(GAM_QMD_DWORD_66_GPU_CGA_HEIGHT, qmd[66], 1U);
+    qmd[67] = GAM_FIELD_SET(GAM_QMD_DWORD_67_GPU_CGA_DEPTH, qmd[67], 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc3c3c3c3U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc3c3c3c3U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[12] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 3U; ++i)
+    {
+        EXPECT_EQ(results[(i * 4U) + 0U], i) << i;
+        EXPECT_EQ(results[(i * 4U) + 1U], 0U) << i;
+        EXPECT_EQ(results[(i * 4U) + 2U], 0U) << i;
+    }
+    EXPECT_EQ(getLaunchSm()->lastLaunchResult().completedCtaCount, 3U);
+}
+
+// =====================================================================================================================
+TEST_F(GamComputeEngineTest, GpuGpcCgaGridUsesGpuCgaDimensionsAsClusterGrid)
+{
+    setupChannel(1);
+
+    const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+    const std::uint64_t resultPage         = mapFreshPage(m_root, kResultVirtBase);
+
+    std::uint8_t constantBytes[0x220];
+    std::memset(constantBytes, 0, sizeof(constantBytes));
+    const std::uint64_t resultVirt = kResultVirtBase;
+    std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+    ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+
+    // Same program as ClusterLaunchWritesCtaIndexRankAndCgaSize:
+    //     output[blockIdx.x * 4 + 0] = blockIdx.x;
+    //     output[blockIdx.x * 4 + 1] = cluster rank of this CTA;
+    //     output[blockIdx.x * 4 + 2] = SR_CgaSize;
+    //     output[blockIdx.x * 4 + 3] = blockIdx.y;
+    //
+    // Instruction list:
+    //     S2R R4, SR_CTAID.X
+    //     S2R R5, SR_CgaCtaId
+    //     CS2R.32 R6, SR_CgaSize
+    //     S2R R7, SR_CTAID.Y
+    //     LDCU.64 UR4, c[0x0][0x208]
+    //     LDC.64 R2, c[0x0][0x210]
+    //     IMAD R8, R4, 0x10, RZ
+    //     IMAD.WIDE.U32 R2, R8, 0x1, R2
+    //     STG.E desc[UR4][R2.64], R4
+    //     STG.E desc[UR4][R2.64+0x4], R5
+    //     STG.E desc[UR4][R2.64+0x8], R6
+    //     STG.E desc[UR4][R2.64+0xc], R7
+    //     EXIT
+    constexpr std::uint32_t kWord = gam::sm::kInstructionWordBytes;
+    std::uint8_t            program[kWord * 13U];
+    gam::sm::encodeS2rInstruction(program, 4U, gam::sm::kSpecialRegisterCtaIndexX);
+    gam::sm::encodeS2rInstruction(program + (kWord * 1U), 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeCs2r32CgaSizeInstruction(program + (kWord * 2U), 6U);
+    gam::sm::encodeS2rInstruction(program + (kWord * 3U), 7U, gam::sm::kSpecialRegisterCtaIndexY);
+    gam::sm::encodeLdcu64Instruction(program + (kWord * 4U), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (kWord * 5U), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeImadImmediateInstruction(program + (kWord * 6U), 8U, 4U, 0x10U, gam::sm::kZeroRegisterIndex, true);
+    gam::sm::encodeImadWideImmediateInstruction(program + (kWord * 7U), 2U, 8U, 1U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 8U), 4U, 2U, 0, 4U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 9U), 4U, 2U, 4, 5U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 10U), 4U, 2U, 8, 6U);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (kWord * 11U), 4U, 2U, 12, 7U);
+    gam::sm::encodeExitInstruction(program + (kWord * 12U));
+    writeProgramBytes(0, program, sizeof(program));
+
+    fillSemaphorePage(0x00);
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    // GPU and GPC Cooperative Group Array (CGA) grid: the GPU CGA fields count clusters, here 2 clusters of 2 CTAs.
+    qmd[4]  = GAM_FIELD_SET(GAM_QMD_DWORD_4_QMD_TYPE, qmd[4], GAM_QMD_TYPE_GRID_GPU_GPC_CGA);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_WIDTH, qmd[64], 2U);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_HEIGHT, qmd[64], 1U);
+    qmd[64] = GAM_FIELD_SET(GAM_QMD_DWORD_64_GPC_CGA_DEPTH, qmd[64], 1U);
+    qmd[66] = GAM_FIELD_SET(GAM_QMD_DWORD_66_GPU_CGA_WIDTH, qmd[66], 2U);
+    qmd[66] = GAM_FIELD_SET(GAM_QMD_DWORD_66_GPU_CGA_HEIGHT, qmd[66], 1U);
+    qmd[67] = GAM_FIELD_SET(GAM_QMD_DWORD_67_GPU_CGA_DEPTH, qmd[67], 1U);
+    encodeConstantBufferSlot(qmd, 0U, kConstantBufferVirtBase, 0x220U);
+    encodeReleaseSlot(
+        qmd, 0U, true, GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD, false, false, kSemaphoreVirtBase, 0xc4c4c4c4U, 0U);
+    writeQmdAtVirt(kQmdVirtBase, qmd);
+    submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+    ASSERT_TRUE(waitForSemaphoreDword(0, 0xc4c4c4c4U));
+    EXPECT_FALSE(getChannel(1)->isFaulted());
+
+    std::uint32_t results[16] = {};
+    ASSERT_EQ(readPhys(resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 4U; ++i)
+    {
+        EXPECT_EQ(results[(i * 4U) + 0U], i) << i;
+        EXPECT_EQ(results[(i * 4U) + 1U], i % 2U) << i;
+        EXPECT_EQ(results[(i * 4U) + 2U], 0U) << i;
+    }
+    EXPECT_EQ(getLaunchSm()->lastLaunchResult().completedCtaCount, 4U);
+}
+
+// =====================================================================================================================
+// Fixture for Cooperative Group Array (CGA) launches. Constant bank 0 holds the result pointer at 0x210.
+class GamCgaLaunchTest : public GamComputeEngineTest
+{
+protected:
+    GamCgaLaunchTest()
+    {
+        m_gpcCountEnv       = "1";
+        m_tpcCountPerGpcEnv = "1";
+        m_smCountPerTpcEnv  = "1";
+    }
+
+    void setUpLaunch()
+    {
+        setupChannel(1);
+        setupMarkerChannel();
+        fillSemaphorePage(0x00);
+
+        const std::uint64_t constantBufferPage = mapFreshPage(m_root, kConstantBufferVirtBase);
+        m_resultPage                           = mapFreshPage(m_root, kResultVirtBase);
+
+        std::uint8_t constantBytes[0x220];
+        std::memset(constantBytes, 0, sizeof(constantBytes));
+        const std::uint64_t resultVirt = kResultVirtBase;
+        std::memcpy(constantBytes + 0x210, &resultVirt, sizeof(resultVirt));
+        ASSERT_EQ(writePhys(constantBufferPage, constantBytes, sizeof(constantBytes)), GAM_SUCCESS);
+    }
+
+    // Submit the grid in pQmd with constant bank 0 and a completion release, and wait until the grid has been
+    // processed.
+    void runLaunch(std::uint32_t* pQmd)
+    {
+        encodeConstantBufferSlot(pQmd, 0U, kConstantBufferVirtBase, 0x220U);
+        encodeReleaseSlot(pQmd,
+                          0U,
+                          true,
+                          GAM_QMD_RELEASE_STRUCTURE_SIZE_ONE_WORD,
+                          false,
+                          false,
+                          kSemaphoreVirtBase,
+                          kCgaReleasePayload,
+                          0U);
+        writeQmdAtVirt(kQmdVirtBase, pQmd);
+        submitAndRing(makeSchedulePb(0, kQmdVirtBase, true, true));
+        runMarkerNullGridAndWait(64, 0x33333333U);
+    }
+
+    void expectCompleted()
+    {
+        EXPECT_FALSE(getChannel(1)->isFaulted());
+        EXPECT_EQ(readSemaphoreDword(0), kCgaReleasePayload);
+    }
+
+    void expectFaulted()
+    {
+        EXPECT_TRUE(getChannel(1)->isFaulted());
+        EXPECT_EQ(readSemaphoreDword(0), 0U);
+    }
+
+    // Every Cooperative Thread Array (CTA) increments the arrival counter in output[0], reads the counter again one
+    // instruction later, and stores both values at output[2 + 2 * blockIdx.x]. Cooperative Thread Arrays (CTAs)
+    // installed together read a counter value that includes all of them.
+    void writeArrivalProgram()
+    {
+        // C version of this program:
+        //     unsigned int index = atomicAdd(&output[0], 1u);
+        //     unsigned int seen  = output[0];
+        //     output[2 + 2 * blockIdx.x] = index;
+        //     output[3 + 2 * blockIdx.x] = seen;
+        //
+        // Instruction version of this program:
+        //     0000: LDCU.64 UR4, c[0x0][0x208]
+        //     0010: LDC.64 R2, c[0x0][0x210]
+        //     0020: S2R R4, SR_CTAID.X
+        //     0030: MOV R5, 0x1
+        //     0040: ATOMG.E.ADD.STRONG.GPU PT, R6, desc[UR4][R2.64], R5
+        //     0050: IMAD.WIDE.U32 R8, R4, 0x8, R2
+        //     0060: LD.E.STRONG.GPU R7, desc[UR4][R2.64]
+        //     0070: STG.E desc[UR4][R8.64+0x8], R6
+        //     0080: STG.E desc[UR4][R8.64+0xc], R7
+        //     0090: EXIT
+        std::uint8_t  program[gam::sm::kInstructionWordBytes * 10U];
+        std::uint32_t w = 0U;
+        gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+        gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x210U, 8U);
+        gam::sm::encodeS2rInstruction(
+            program + (gam::sm::kInstructionWordBytes * w++), 4U, gam::sm::kSpecialRegisterCtaIndexX);
+        gam::sm::encodeMovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 5U, 1U);
+        gam::sm::encodeAtomGInstruction(program + (gam::sm::kInstructionWordBytes * w++), 6U, 2U, 5U, 4U, 0, 0U);
+        gam::sm::encodeImadWideImmediateInstruction(
+            program + (gam::sm::kInstructionWordBytes * w++), 8U, 4U, 8U, 2U, true);
+        gam::sm::encodeLdEStrongGpuInstruction(program + (gam::sm::kInstructionWordBytes * w++), 7U, 2U, 4U, 0);
+        gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 8U, 8, 6U);
+        gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 8U, 12, 7U);
+        gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+        writeProgramBytes(0, program, sizeof(program));
+    }
+
+    std::uint64_t m_resultPage = 0;
+};
+
+class GamCgaLaunch2SmTest : public GamCgaLaunchTest
+{
+public:
+    GamCgaLaunch2SmTest() { m_smCountPerTpcEnv = "2"; }
+};
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunch2SmTest, ThreeDimensionalClusterGridWritesRankPerCta)
+{
+    setUpLaunch();
+
+    // C version of this program:
+    //     unsigned int i = (blockIdx.z * 4u + blockIdx.y) * 6u + blockIdx.x;
+    //     output[i] = cluster rank of this CTA;
+    //
+    // Instruction version of this program:
+    //     0000: LDCU.64 UR4, c[0x0][0x208]
+    //     0010: LDC.64 R2, c[0x0][0x210]
+    //     0020: S2R R4, SR_CTAID.X
+    //     0030: S2R R5, SR_CTAID.Y
+    //     0040: S2R R6, SR_CTAID.Z
+    //     0050: S2UR UR6, SR_CgaCtaId
+    //     0060: IADD3 R7, PT, PT, RZ, UR6, RZ
+    //     0070: IMAD.U32 R8, R6, 0x4, R5
+    //     0080: IMAD.U32 R8, R8, 0x6, R4
+    //     0090: IMAD.WIDE.U32 R2, R8, 0x4, R2
+    //     00a0: STG.E desc[UR4][R2.64], R7
+    //     00b0: EXIT
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 12U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 4U, gam::sm::kSpecialRegisterCtaIndexX);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 5U, gam::sm::kSpecialRegisterCtaIndexY);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 6U, gam::sm::kSpecialRegisterCtaIndexZ);
+    gam::sm::encodeS2urInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 6U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeIadd3UniformInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 7U, gam::sm::kZeroRegisterIndex, 6U);
+    gam::sm::encodeImadImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 8U, 6U, 4U, 5U, true);
+    gam::sm::encodeImadImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 8U, 8U, 6U, 4U, true);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 8U, 4U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 0, 7U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, sizeof(program));
+
+    // 2 x 2 x 2 clusters of 3 x 2 x 2 Cooperative Thread Arrays (CTAs).
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 2U, 2U, 2U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPC_CGA, 3U, 2U, 2U);
+    runLaunch(qmd);
+    expectCompleted();
+
+    std::uint32_t results[96] = {};
+    ASSERT_EQ(readPhys(m_resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 96U; ++i)
+    {
+        const std::uint32_t x = i % 6U;
+        const std::uint32_t y = (i / 6U) % 4U;
+        const std::uint32_t z = i / 24U;
+        EXPECT_EQ(results[i], (x % 3U) + (3U * ((y % 2U) + (2U * (z % 2U))))) << i;
+    }
+    EXPECT_EQ(getSmFlat(0)->lastLaunchResult().completedCtaCount, 48U);
+    EXPECT_EQ(getSmFlat(1)->lastLaunchResult().completedCtaCount, 48U);
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunchTest, ClusterCtasAccessOwnSharedMemoryThroughLocalRank)
+{
+    setUpLaunch();
+
+    // C version of this program:
+    //     __shared__ unsigned int shared;
+    //     shared = cluster rank of this CTA + 0x10u;
+    //     output[blockIdx.x] = shared;
+    //
+    // Instruction version of this program:
+    //     0000: LDCU.64 UR4, c[0x0][0x208]
+    //     0010: LDC.64 R2, c[0x0][0x210]
+    //     0020: S2R R4, SR_CTAID.X
+    //     0030: S2R R5, SR_CgaCtaId
+    //     0040: S2UR UR6, SR_CgaCtaId
+    //     0050: UMOV UR7, 0x400
+    //     0060: ULEA UR7, UR6, UR7, 0x18
+    //     0070: IADD3 R6, PT, PT, R5, 0x10, RZ
+    //     0080: STS [UR7], R6
+    //     0090: LDS R7, [UR7]
+    //     00a0: IMAD.WIDE.U32 R2, R4, 0x4, R2
+    //     00b0: STG.E desc[UR4][R2.64], R7
+    //     00c0: EXIT
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 13U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeLdcu64Instruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 0U, 0x208U);
+    gam::sm::encodeLdcInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 0U, 0x210U, 8U);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 4U, gam::sm::kSpecialRegisterCtaIndexX);
+    gam::sm::encodeS2rInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 5U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeS2urInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 6U, gam::sm::kSpecialRegisterCgaCtaId);
+    gam::sm::encodeUmovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 7U, 0x400U);
+    gam::sm::encodeUleaInstruction(program + (gam::sm::kInstructionWordBytes * w++), 7U, 6U, 7U, 0x18U);
+    gam::sm::encodeIadd3ImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 6U, 5U, 0x10U);
+    gam::sm::encodeStsInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), gam::sm::kZeroRegisterIndex, 6U, 0, 4U, true, 7U);
+    gam::sm::encodeLdsInstruction(
+        program + (gam::sm::kInstructionWordBytes * w++), 7U, gam::sm::kZeroRegisterIndex, 0, 4U, true, 7U);
+    gam::sm::encodeImadWideImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 2U, 4U, 4U, 2U, true);
+    gam::sm::encodeStgE32DescriptorInstruction(program + (gam::sm::kInstructionWordBytes * w++), 4U, 2U, 0, 7U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, sizeof(program));
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPC_CGA, 4U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 0x480U, 0U);
+    runLaunch(qmd);
+    expectCompleted();
+
+    std::uint32_t results[4] = {};
+    ASSERT_EQ(readPhys(m_resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 4U; ++i)
+    {
+        EXPECT_EQ(results[i], i + 0x10U) << i;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunchTest, ClusterCtaAccessToSharedMemoryOfAnotherRankFaultsChannel)
+{
+    setUpLaunch();
+
+    // C version of this program:
+    //     *(unsigned int*)map_shared_rank(shared, 0) = 0u;
+    //
+    // Instruction version of this program:
+    //     0000: UMOV UR7, 0x400
+    //     0010: STS [UR7], RZ
+    //     0020: EXIT
+    std::uint8_t  program[gam::sm::kInstructionWordBytes * 3U];
+    std::uint32_t w = 0U;
+    gam::sm::encodeUmovImmediateInstruction(program + (gam::sm::kInstructionWordBytes * w++), 7U, 0x400U);
+    gam::sm::encodeStsInstruction(program + (gam::sm::kInstructionWordBytes * w++),
+                                  gam::sm::kZeroRegisterIndex,
+                                  gam::sm::kZeroRegisterIndex,
+                                  0,
+                                  4U,
+                                  true,
+                                  7U);
+    gam::sm::encodeExitInstruction(program + (gam::sm::kInstructionWordBytes * w++));
+    writeProgramBytes(0, program, sizeof(program));
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPC_CGA, 2U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 0x480U, 0U);
+    runLaunch(qmd);
+    expectFaulted();
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunchTest, ClusterThatDoesNotFitIsLaunchedWholeLater)
+{
+    setUpLaunch();
+
+    writeArrivalProgram();
+
+    // A 64 KiB carveout holds four 16 KiB Cooperative Thread Arrays (CTAs), so the second cluster of three finds
+    // room for only one of its CTAs while the first cluster is resident.
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 3U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPC_CGA, 3U, 1U, 1U);
+    encodeSharedAndBarrierFields(qmd, 16U * 1024U, 0U, 17U, 17U, 17U);
+    runLaunch(qmd);
+    expectCompleted();
+    EXPECT_EQ(getLaunchSm()->lastLaunchResult().completedCtaCount, 9U);
+
+    std::uint32_t results[20] = {};
+    ASSERT_EQ(readPhys(m_resultPage, results, sizeof(results)), GAM_SUCCESS);
+    EXPECT_EQ(results[0], 9U);
+    for (std::uint32_t i = 0; i < 9U; ++i)
+    {
+        const std::uint32_t cluster = i / 3U;
+        EXPECT_EQ(results[2U + (2U * i)] / 3U, cluster) << i;
+        EXPECT_EQ(results[3U + (2U * i)], 3U * (cluster + 1U)) << i;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunchTest, ClusterLargerThanResidentCapacityFaultsChannel)
+{
+    setUpLaunch();
+
+    // One Streaming Multiprocessor (SM) holds 24 Cooperative Thread Arrays (CTAs).
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPC_CGA, 25U, 1U, 1U);
+    runLaunch(qmd);
+    expectFaulted();
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunchTest, EmptyClusterGridCompletesWithoutCapacityCheck)
+{
+    setUpLaunch();
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 0U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPC_CGA, 25U, 1U, 1U);
+    runLaunch(qmd);
+    expectCompleted();
+    EXPECT_FALSE(getLaunchSm()->lastLaunchResult().launched);
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunch2SmTest, GpuCgaGridInstallsEveryCtaBeforeFirstIssue)
+{
+    setUpLaunch();
+
+    writeArrivalProgram();
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpuCgaFields(qmd, GAM_QMD_TYPE_GRID_GPU_CGA, 8U, 1U, 1U);
+    runLaunch(qmd);
+    expectCompleted();
+
+    std::uint32_t results[18] = {};
+    ASSERT_EQ(readPhys(m_resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 8U; ++i)
+    {
+        EXPECT_EQ(results[3U + (2U * i)], 8U) << i;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunchTest, GpuCgaGridBeyondResidentCapacityFaultsChannel)
+{
+    setUpLaunch();
+
+    // One Streaming Multiprocessor (SM) holds 24 Cooperative Thread Arrays (CTAs).
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpuCgaFields(qmd, GAM_QMD_TYPE_GRID_GPU_CGA, 26U, 1U, 1U);
+    runLaunch(qmd);
+    expectFaulted();
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunch2SmTest, GpuGpcCgaGridInstallsEveryCtaBeforeFirstIssue)
+{
+    setUpLaunch();
+
+    writeArrivalProgram();
+
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPU_GPC_CGA, 2U, 1U, 1U);
+    encodeGpuCgaFields(qmd, GAM_QMD_TYPE_GRID_GPU_GPC_CGA, 4U, 1U, 1U);
+    runLaunch(qmd);
+    expectCompleted();
+
+    std::uint32_t results[18] = {};
+    ASSERT_EQ(readPhys(m_resultPage, results, sizeof(results)), GAM_SUCCESS);
+    for (std::uint32_t i = 0; i < 8U; ++i)
+    {
+        EXPECT_EQ(results[3U + (2U * i)], 8U) << i;
+    }
+}
+
+// =====================================================================================================================
+TEST_F(GamCgaLaunchTest, GpuGpcCgaGridBeyondResidentCapacityFaultsChannel)
+{
+    setUpLaunch();
+
+    // One Streaming Multiprocessor (SM) holds 24 Cooperative Thread Arrays (CTAs).
+    std::uint32_t qmd[GAM_QMD_DWORD_COUNT];
+    encodeGridCtaQmd(qmd, kProgramVirtBase, 1U, 1U, 1U, 1U, 1U, 1U);
+    encodeGpcCgaFields(qmd, GAM_QMD_TYPE_GRID_GPU_GPC_CGA, 2U, 1U, 1U);
+    encodeGpuCgaFields(qmd, GAM_QMD_TYPE_GRID_GPU_GPC_CGA, 13U, 1U, 1U);
+    runLaunch(qmd);
+    expectFaulted();
 }
