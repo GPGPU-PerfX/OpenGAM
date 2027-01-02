@@ -25,6 +25,7 @@
 #include <opengam.h>
 
 #include <cstdint>
+#include <vector>
 
 namespace gam
 {
@@ -45,10 +46,12 @@ class CtaDistributor
 {
 public:
     // Create a Cooperative Thread Array (CTA) distributor over ppSms[0 .. smCount-1] and write the object to
-    // *ppDistributor.
-    static GAMresult create(CtaDistributor** ppDistributor, sm::Sm** ppSms, int smCount);
+    // *ppDistributor. Every smCountPerGpc consecutive entries belong to one Graphics Processing Cluster (GPC). Zero
+    // places every entry in one Graphics Processing Cluster (GPC).
+    static GAMresult create(CtaDistributor** ppDistributor, sm::Sm** ppSms, int smCount, int smCountPerGpc);
 
-    // Destroy this distributor. The Streaming Multiprocessors (SMs) are not owned and are not destroyed.
+    // Destroy this distributor and the Cooperative Group Array (CGA) state it owns. The Streaming Multiprocessors
+    // (SMs) are not owned and are not destroyed.
     ~CtaDistributor();
 
     // Not copyable.
@@ -114,25 +117,41 @@ public:
     };
 
     // Return how many Cooperative Thread Arrays (CTAs) of descriptor can be resident at the same time across every
-    // Streaming Multiprocessor (SM).
+    // Streaming Multiprocessor (SM). For a cluster launch only whole clusters inside one Graphics Processing Cluster
+    // (GPC) count.
     std::uint64_t cooperativeResidentCapacity(const CtaLaunchDescriptor& descriptor) const;
 
     // Advance every Streaming Multiprocessor (SM) by one SM step.
     StepResult stepAll(gmmu::Gmmu* pGmmu, memory::PhysicalMemory* pPhysicalMemory);
 
 private:
-    // Install every Cooperative Thread Array (CTA) of the next cluster of a cluster launch. The cluster is installed
-    // only when every one of its Cooperative Thread Arrays (CTAs) finds a Streaming Multiprocessor (SM) with room;
-    // otherwise none of them is installed and *pLaunched stays false. Coordinates in *pNextCtaX / *pNextCtaY /
-    // *pNextCtaZ are cluster coordinates and advance by one cluster on success.
+    // Install every Cooperative Thread Array (CTA) of the next cluster of a cluster launch inside one Graphics
+    // Processing Cluster (GPC). Graphics Processing Clusters (GPCs) are tried in round-robin order, starting with the
+    // one that holds the next Streaming Multiprocessor (SM). The cluster is installed only when one Graphics
+    // Processing Cluster (GPC) has room for every one of its Cooperative Thread Arrays (CTAs); otherwise none of them
+    // is installed and *pLaunched stays false. Coordinates in *pNextCtaX / *pNextCtaY / *pNextCtaZ are cluster
+    // coordinates and advance by one cluster on success.
     GAMresult launchNextCluster(const CtaLaunchDescriptor& descriptor,
                                 std::uint32_t*             pNextCtaX,
                                 std::uint32_t*             pNextCtaY,
                                 std::uint32_t*             pNextCtaZ,
                                 bool*                      pLaunched);
 
-    // Construct a distributor over pSms[0 .. smCount-1].
-    CtaDistributor(sm::Sm** pSms, int smCount);
+    // Install every Cooperative Thread Array (CTA) of the cluster at (clusterX, clusterY, clusterZ) on the Streaming
+    // Multiprocessors (SMs) of the Graphics Processing Cluster (GPC) that holds firstSmIndex, starting there. When
+    // one does not fit or fails, remove those already installed and leave *pLaunched false.
+    GAMresult installClusterInGpc(const CtaLaunchDescriptor& descriptor,
+                                  int                        firstSmIndex,
+                                  std::uint32_t              clusterX,
+                                  std::uint32_t              clusterY,
+                                  std::uint32_t              clusterZ,
+                                  bool*                      pLaunched);
+
+    // Destroy every owned Cooperative Group Array (CGA) that has no attached member.
+    void releaseFinishedCgas();
+
+    // Construct a distributor over pSms[0 .. smCount-1], grouped by smCountPerGpc.
+    CtaDistributor(sm::Sm** pSms, int smCount, int smCountPerGpc);
 
     // Non-owning Streaming Multiprocessor (SM) list in Graphics Processing Cluster (GPC), Texture Processing Cluster
     // (TPC), SM order.
@@ -143,6 +162,12 @@ private:
 
     // Next Streaming Multiprocessor (SM) index for Cooperative Thread Array (CTA) launch.
     int m_nextSmIndex;
+
+    // Number of consecutive entries of m_pSms that belong to one Graphics Processing Cluster (GPC).
+    int m_smCountPerGpc;
+
+    // Owned state of every resident Cooperative Group Array (CGA).
+    std::vector<sm::Cga*> m_cgas;
 };
 
 } // namespace compute

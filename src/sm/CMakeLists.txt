@@ -6,6 +6,7 @@
 # public C ABI.
 
 add_library(sm STATIC
+    gam_cga.cpp
     gam_sm.cpp
 )
 

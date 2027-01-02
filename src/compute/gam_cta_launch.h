@@ -106,6 +106,10 @@ struct CtaLaunchDescriptor
     // Instance-block physical address for the scheduling channel.
     std::uint64_t instanceBlockPhysAddr;
 
+    // Bits 63:32 of the shader shared-memory window base address programmed on the scheduling channel. The window
+    // covers the 4 GiB generic address range with this high word. Zero means no window is programmed.
+    std::uint32_t sharedMemoryWindowHigh;
+
     // True when the grid is launched as Cooperative Group Array (CGA) clusters: QMD type GPC CGA or GPU and GPC CGA.
     bool clusterLaunch;
 

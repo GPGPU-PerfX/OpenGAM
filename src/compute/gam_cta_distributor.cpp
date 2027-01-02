@@ -18,21 +18,24 @@ namespace compute
 {
 
 // =====================================================================================================================
-CtaDistributor::CtaDistributor(sm::Sm** pSms, int smCount)
+CtaDistributor::CtaDistributor(sm::Sm** pSms, int smCount, int smCountPerGpc)
     : m_pSms(pSms)
     , m_smCount(smCount)
     , m_nextSmIndex(0)
+    , m_smCountPerGpc(smCountPerGpc)
+    , m_cgas()
 {
     GAM_ASSERT(pSms != nullptr);
     GAM_ASSERT(smCount >= 1);
 }
 
 // =====================================================================================================================
-GAMresult CtaDistributor::create(CtaDistributor** ppDistributor, sm::Sm** ppSms, int smCount)
+GAMresult CtaDistributor::create(CtaDistributor** ppDistributor, sm::Sm** ppSms, int smCount, int smCountPerGpc)
 {
     GAMresult result = GAM_SUCCESS;
 
-    if ((ppDistributor == nullptr) || (ppSms == nullptr) || (smCount < 1))
+    if ((ppDistributor == nullptr) || (ppSms == nullptr) || (smCount < 1) || (smCountPerGpc < 0) ||
+        ((smCountPerGpc > 0) && ((smCount % smCountPerGpc) != 0)))
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to create cta distributor, result=%d", result);
@@ -62,7 +65,8 @@ GAMresult CtaDistributor::create(CtaDistributor** ppDistributor, sm::Sm** ppSms,
         pSms[i] = ppSms[i];
     }
 
-    CtaDistributor* pDistributor = new (std::nothrow) CtaDistributor(pSms, smCount);
+    CtaDistributor* pDistributor =
+        new (std::nothrow) CtaDistributor(pSms, smCount, (smCountPerGpc == 0) ? smCount : smCountPerGpc);
     if (pDistributor == nullptr)
     {
         delete[] pSms;
@@ -78,6 +82,11 @@ GAMresult CtaDistributor::create(CtaDistributor** ppDistributor, sm::Sm** ppSms,
 // =====================================================================================================================
 CtaDistributor::~CtaDistributor()
 {
+    if (!m_cgas.empty())
+    {
+        cancelAllResidentCtas();
+    }
+
     delete[] m_pSms;
     m_pSms        = nullptr;
     m_smCount     = 0;
@@ -147,6 +156,27 @@ void CtaDistributor::cancelAllResidentCtas()
     {
         m_pSms[i]->cancelResidentCta();
     }
+
+    releaseFinishedCgas();
+}
+
+// =====================================================================================================================
+void CtaDistributor::releaseFinishedCgas()
+{
+    std::size_t keptCount = 0;
+    for (std::size_t i = 0; i < m_cgas.size(); ++i)
+    {
+        if (m_cgas[i]->hasAttachedCta())
+        {
+            m_cgas[keptCount] = m_cgas[i];
+            ++keptCount;
+        }
+        else
+        {
+            delete m_cgas[i];
+        }
+    }
+    m_cgas.resize(keptCount);
 }
 
 // =====================================================================================================================
@@ -297,60 +327,25 @@ GAMresult CtaDistributor::launchNextCluster(const CtaLaunchDescriptor& descripto
     const std::uint32_t clusterY = *pNextCtaY;
     const std::uint32_t clusterZ = *pNextCtaZ;
 
-    // Streaming Multiprocessor (SM) index of each Cooperative Thread Array (CTA) installed for this cluster, in
-    // installation order, so a cluster that does not fit can be removed again.
-    std::vector<int> installedSms;
-
-    for (std::uint32_t rankZ = 0U; rankZ < descriptor.clusterDepth; ++rankZ)
+    const int gpcCount      = m_smCount / m_smCountPerGpc;
+    const int firstGpcIndex = m_nextSmIndex / m_smCountPerGpc;
+    for (int gpcOffset = 0; (gpcOffset < gpcCount) && (!*pLaunched); ++gpcOffset)
     {
-        for (std::uint32_t rankY = 0U; rankY < descriptor.clusterHeight; ++rankY)
+        const int gpcIndex     = (firstGpcIndex + gpcOffset) % gpcCount;
+        const int firstSmIndex = (gpcOffset == 0) ? m_nextSmIndex : (gpcIndex * m_smCountPerGpc);
+
+        result = installClusterInGpc(descriptor, firstSmIndex, clusterX, clusterY, clusterZ, pLaunched);
+        if (result != GAM_SUCCESS)
         {
-            for (std::uint32_t rankX = 0U; rankX < descriptor.clusterWidth; ++rankX)
-            {
-                int freeSmIndex = -1;
-                for (int offset = 0; offset < m_smCount; ++offset)
-                {
-                    const int smIndex = (m_nextSmIndex + offset) % m_smCount;
-                    if (m_pSms[smIndex]->canLaunchCta(descriptor))
-                    {
-                        freeSmIndex = smIndex;
-                        break;
-                    }
-                }
-
-                if (freeSmIndex < 0)
-                {
-                    for (std::size_t i = installedSms.size(); i > 0U; --i)
-                    {
-                        m_pSms[installedSms[i - 1U]]->rollbackResidentCta();
-                    }
-                    return result;
-                }
-
-                const std::uint32_t ctaX = (clusterX * descriptor.clusterWidth) + rankX;
-                const std::uint32_t ctaY = (clusterY * descriptor.clusterHeight) + rankY;
-                const std::uint32_t ctaZ = (clusterZ * descriptor.clusterDepth) + rankZ;
-                const std::uint32_t rank =
-                    rankX + (descriptor.clusterWidth * (rankY + (descriptor.clusterHeight * rankZ)));
-
-                result = m_pSms[freeSmIndex]->installCta(descriptor, ctaX, ctaY, ctaZ, rank);
-                if (result != GAM_SUCCESS)
-                {
-                    for (std::size_t i = installedSms.size(); i > 0U; --i)
-                    {
-                        m_pSms[installedSms[i - 1U]]->rollbackResidentCta();
-                    }
-                    GAM_LOG_ERROR("failed to install cluster cta, result=%d", result);
-                    return result;
-                }
-
-                installedSms.push_back(freeSmIndex);
-                m_nextSmIndex = (freeSmIndex + 1) % m_smCount;
-            }
+            GAM_LOG_ERROR("failed to install cluster, result=%d", result);
+            return result;
         }
     }
 
-    *pLaunched = true;
+    if (!*pLaunched)
+    {
+        return result;
+    }
 
     ++(*pNextCtaX);
     if (*pNextCtaX >= clusterGridWidth)
@@ -368,12 +363,107 @@ GAMresult CtaDistributor::launchNextCluster(const CtaLaunchDescriptor& descripto
 }
 
 // =====================================================================================================================
+GAMresult CtaDistributor::installClusterInGpc(const CtaLaunchDescriptor& descriptor,
+                                              int                        firstSmIndex,
+                                              std::uint32_t              clusterX,
+                                              std::uint32_t              clusterY,
+                                              std::uint32_t              clusterZ,
+                                              bool*                      pLaunched)
+{
+    GAMresult result = GAM_SUCCESS;
+
+    GAM_ASSERT(pLaunched != nullptr);
+
+    *pLaunched = false;
+
+    const std::uint32_t ctaCount = descriptor.clusterWidth * descriptor.clusterHeight * descriptor.clusterDepth;
+    sm::Cga*            pCga     = new (std::nothrow) sm::Cga(ctaCount);
+    if (pCga == nullptr)
+    {
+        result = GAM_ERROR_OUT_OF_MEMORY;
+        GAM_LOG_ERROR("failed to create cga state, result=%d", result);
+        return result;
+    }
+
+    const int gpcBaseSmIndex = (firstSmIndex / m_smCountPerGpc) * m_smCountPerGpc;
+    int       nextLocalIndex = firstSmIndex - gpcBaseSmIndex;
+
+    // Streaming Multiprocessor (SM) index of each Cooperative Thread Array (CTA) installed for this cluster, in
+    // installation order, so a cluster that does not fit can be removed again.
+    std::vector<int> installedSms;
+
+    for (std::uint32_t rank = 0U; rank < ctaCount; ++rank)
+    {
+        int freeLocalIndex = -1;
+        for (int offset = 0; offset < m_smCountPerGpc; ++offset)
+        {
+            const int localIndex = (nextLocalIndex + offset) % m_smCountPerGpc;
+            if (m_pSms[gpcBaseSmIndex + localIndex]->canLaunchCta(descriptor))
+            {
+                freeLocalIndex = localIndex;
+                break;
+            }
+        }
+
+        if (freeLocalIndex >= 0)
+        {
+            const std::uint32_t rankX = rank % descriptor.clusterWidth;
+            const std::uint32_t rankY = (rank / descriptor.clusterWidth) % descriptor.clusterHeight;
+            const std::uint32_t rankZ = rank / (descriptor.clusterWidth * descriptor.clusterHeight);
+
+            result = m_pSms[gpcBaseSmIndex + freeLocalIndex]->installCta(descriptor,
+                                                                         (clusterX * descriptor.clusterWidth) + rankX,
+                                                                         (clusterY * descriptor.clusterHeight) + rankY,
+                                                                         (clusterZ * descriptor.clusterDepth) + rankZ,
+                                                                         rank,
+                                                                         pCga);
+        }
+
+        if ((freeLocalIndex < 0) || (result != GAM_SUCCESS))
+        {
+            for (std::size_t i = installedSms.size(); i > 0U; --i)
+            {
+                m_pSms[installedSms[i - 1U]]->rollbackResidentCta();
+            }
+            delete pCga;
+            if (result != GAM_SUCCESS)
+            {
+                GAM_LOG_ERROR("failed to install cluster cta, result=%d", result);
+            }
+            return result;
+        }
+
+        installedSms.push_back(gpcBaseSmIndex + freeLocalIndex);
+        nextLocalIndex = (freeLocalIndex + 1) % m_smCountPerGpc;
+    }
+
+    m_cgas.push_back(pCga);
+    m_nextSmIndex = (installedSms.back() + 1) % m_smCount;
+    *pLaunched    = true;
+    return result;
+}
+
+// =====================================================================================================================
 std::uint64_t CtaDistributor::cooperativeResidentCapacity(const CtaLaunchDescriptor& descriptor) const
 {
+    const std::uint64_t clusterCtaCount = static_cast<std::uint64_t>(descriptor.clusterWidth) *
+                                          static_cast<std::uint64_t>(descriptor.clusterHeight) *
+                                          static_cast<std::uint64_t>(descriptor.clusterDepth);
+
     std::uint64_t capacity = 0;
-    for (int i = 0; i < m_smCount; ++i)
+    for (int gpcBaseSmIndex = 0; gpcBaseSmIndex < m_smCount; gpcBaseSmIndex += m_smCountPerGpc)
     {
-        capacity += m_pSms[i]->residentCtaCapacity(descriptor);
+        std::uint64_t gpcCapacity = 0;
+        for (int i = 0; i < m_smCountPerGpc; ++i)
+        {
+            gpcCapacity += m_pSms[gpcBaseSmIndex + i]->residentCtaCapacity(descriptor);
+        }
+
+        if (descriptor.clusterLaunch && (clusterCtaCount != 0U))
+        {
+            gpcCapacity -= gpcCapacity % clusterCtaCount;
+        }
+        capacity += gpcCapacity;
     }
 
     return capacity;
@@ -411,6 +501,7 @@ CtaDistributor::StepResult CtaDistributor::stepAll(gmmu::Gmmu* pGmmu, memory::Ph
             stepResult.failed              = true;
             stepResult.mmuTranslationFault = mmuTranslationFault;
             stepResult.result              = smResult;
+            releaseFinishedCgas();
             return stepResult;
         }
         else
@@ -419,6 +510,7 @@ CtaDistributor::StepResult CtaDistributor::stepAll(gmmu::Gmmu* pGmmu, memory::Ph
         }
     }
 
+    releaseFinishedCgas();
     return stepResult;
 }
 

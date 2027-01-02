@@ -480,8 +480,13 @@ GAMresult Gpu::createComputeEngine()
 
     compute::ComputeEngine* pComputeEngine = nullptr;
 
-    result = compute::ComputeEngine::create(
-        &pComputeEngine, m_pGmmu, m_pPhysicalMemory, ppSms, totalSmCount, &m_computeWorkerCond);
+    result = compute::ComputeEngine::create(&pComputeEngine,
+                                            m_pGmmu,
+                                            m_pPhysicalMemory,
+                                            ppSms,
+                                            totalSmCount,
+                                            &m_computeWorkerCond,
+                                            totalSmCount / m_gpcCount);
     delete[] ppSms;
     if (result != GAM_SUCCESS)
     {
