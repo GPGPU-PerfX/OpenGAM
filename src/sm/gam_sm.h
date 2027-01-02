@@ -560,9 +560,8 @@ private:
                                    std::uint32_t                       ctaZ,
                                    bool*                               pMmuTranslationFault);
 
-    // Resolve a shared-memory address into an allocation offset. Cluster rank must match the local Cooperative Group
-    // Array (CGA) Cooperative Thread Array (CTA) id supported by this launch; other ranks are rejected until cluster
-    // launch is available.
+    // Resolve a shared-memory address into an allocation offset. The cluster rank in bits 31:24 must match the rank
+    // of the current Cooperative Thread Array (CTA) within its cluster; other ranks are rejected.
     GAMresult mapSharedAddress(const CtaExecutionContext& context,
                                std::uint32_t              rawAddress,
                                std::uint32_t*             pOffset) const;

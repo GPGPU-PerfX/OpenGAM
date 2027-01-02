@@ -64,7 +64,8 @@ void ComputeEngine::decodeQmd(const std::uint32_t* pDwords, DecodedQmd* pDecoded
     decoded.gpcCgaWidth                 = GAM_FIELD_GET(GAM_QMD_DWORD_64_GPC_CGA_WIDTH, pDwords[64]);
     decoded.gpcCgaHeight                = GAM_FIELD_GET(GAM_QMD_DWORD_64_GPC_CGA_HEIGHT, pDwords[64]);
     decoded.gpcCgaDepth                 = GAM_FIELD_GET(GAM_QMD_DWORD_64_GPC_CGA_DEPTH, pDwords[64]);
-    decoded.cgaCtaDistributionMode      = GAM_FIELD_GET(GAM_QMD_DWORD_65_CGA_CTA_DISTRIBUTION_MODE, pDwords[65]);
+    decoded.largeGpcCgaWidthMinusOne    = GAM_FIELD_GET(GAM_QMD_DWORD_64_LARGE_GPC_CGA_WIDTH_MINUS_ONE, pDwords[64]);
+    decoded.largeGpcCgaHeightMinusOne   = GAM_FIELD_GET(GAM_QMD_DWORD_64_LARGE_GPC_CGA_HEIGHT_MINUS_ONE, pDwords[64]);
     decoded.gpuCgaWidth                 = GAM_FIELD_GET(GAM_QMD_DWORD_66_GPU_CGA_WIDTH, pDwords[66]);
     decoded.gpuCgaHeight                = GAM_FIELD_GET(GAM_QMD_DWORD_66_GPU_CGA_HEIGHT, pDwords[66]);
     decoded.gpuCgaDepth                 = GAM_FIELD_GET(GAM_QMD_DWORD_67_GPU_CGA_DEPTH, pDwords[67]);
@@ -500,6 +501,24 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
         return result;
     }
 
+    // With a large GPC Cooperative Group Array (CGA) the grid fields count large clusters, and a launch may mix two
+    // cluster sizes. TODO: Support large GPC CGA clusters.
+    if (clusterGrid && ((decoded.largeGpcCgaWidthMinusOne != 0U) || (decoded.largeGpcCgaHeightMinusOne != 0U)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate large cluster dimension, unsupported, result=%d", result);
+        return result;
+    }
+
+    // Only the 32-bit grid width of a GPC Cooperative Group Array (CGA) grid can overflow when multiplied by the
+    // 6-bit cluster dimension. Every other grid dimension field is 16 bits wide.
+    if ((decoded.qmdType == GAM_QMD_TYPE_GRID_GPC_CGA) && (decoded.gridWidth > (0xFFFFFFFFU / decoded.gpcCgaWidth)))
+    {
+        result = GAM_ERROR_INVALID_VALUE;
+        GAM_LOG_ERROR("failed to validate cluster grid width, result=%d", result);
+        return result;
+    }
+
     if (decoded.qmdType != GAM_QMD_TYPE_GRID_NULL)
     {
         std::uint32_t effectiveKb = 0U;
@@ -755,7 +774,7 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             return stepResult;
         }
 
-        if (m_activeGrid.descriptor.cooperativeLaunch || m_activeGrid.descriptor.residentGridRequired)
+        if (m_activeGrid.descriptor.residentGridRequired)
         {
             const std::uint64_t ctaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.gridWidth) *
                                            static_cast<std::uint64_t>(m_activeGrid.descriptor.gridHeight) *
@@ -768,24 +787,6 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
                 m_hasActiveGrid   = false;
                 m_activeGrid      = {};
                 GAM_LOG_ERROR("failed to activate cooperative grid, cta count exceeds resident capacity, result=%d",
-                              result);
-                return stepResult;
-            }
-        }
-
-        if (m_activeGrid.descriptor.clusterLaunch)
-        {
-            const std::uint64_t clusterCtaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterWidth) *
-                                                  static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterHeight) *
-                                                  static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterDepth);
-            if (clusterCtaCount > m_pCtaDistributor->cooperativeResidentCapacity(m_activeGrid.descriptor))
-            {
-                result            = GAM_ERROR_INVALID_VALUE;
-                stepResult.failed = true;
-                stepResult.result = result;
-                m_hasActiveGrid   = false;
-                m_activeGrid      = {};
-                GAM_LOG_ERROR("failed to activate cluster grid, cluster size exceeds resident capacity, result=%d",
                               result);
                 return stepResult;
             }
@@ -823,13 +824,31 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             m_activeGrid             = {};
             return stepResult;
         }
+
+        if (m_activeGrid.descriptor.clusterLaunch)
+        {
+            const std::uint64_t clusterCtaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterWidth) *
+                                                  static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterHeight) *
+                                                  static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterDepth);
+            if (clusterCtaCount > m_pCtaDistributor->cooperativeResidentCapacity(m_activeGrid.descriptor))
+            {
+                result            = GAM_ERROR_INVALID_VALUE;
+                stepResult.failed = true;
+                stepResult.result = result;
+                m_hasActiveGrid   = false;
+                m_activeGrid      = {};
+                GAM_LOG_ERROR("failed to activate cluster grid, cluster size exceeds resident capacity, result=%d",
+                              result);
+                return stepResult;
+            }
+        }
     }
 
     stepResult.channelId = m_activeGrid.channelId;
 
     if (!m_allCtasLaunched)
     {
-        if (m_activeGrid.descriptor.cooperativeLaunch || m_activeGrid.descriptor.residentGridRequired)
+        if (m_activeGrid.descriptor.residentGridRequired)
         {
             // Cooperative launch: place every Cooperative Thread Array (CTA) before the first issue round so a
             // waiting CTA cannot depend on a CTA that has not been launched onto a Streaming Multiprocessor (SM) yet.
@@ -1068,7 +1087,6 @@ GAMresult ComputeEngine::detectAndApplyCooperativeLaunch(CtaLaunchDescriptor* pD
 
     GAM_ASSERT(pDescriptor != nullptr);
 
-    pDescriptor->cooperativeLaunch    = false;
     pDescriptor->gridWorkspaceAddress = 0;
 
     if (!pDescriptor->constantBufferValid[0])
@@ -1116,7 +1134,7 @@ GAMresult ComputeEngine::detectAndApplyCooperativeLaunch(CtaLaunchDescriptor* pD
         return result;
     }
 
-    pDescriptor->cooperativeLaunch    = true;
+    pDescriptor->residentGridRequired = true;
     pDescriptor->gridWorkspaceAddress = workspace;
     return result;
 }
@@ -1280,7 +1298,6 @@ void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
         descriptor.constantBuffers[i]     = decoded.constantBuffers[i];
     }
 
-    descriptor.qmdType = decoded.qmdType;
     descriptor.clusterLaunch =
         (decoded.qmdType == GAM_QMD_TYPE_GRID_GPC_CGA) || (decoded.qmdType == GAM_QMD_TYPE_GRID_GPU_GPC_CGA);
     descriptor.residentGridRequired =

@@ -1406,7 +1406,8 @@ GAMresult Sm::executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
     }
     else if (decoded.opcode == DecodedOpcode::Cs2r)
     {
-        // Observed non-cluster launches returned SR_CgaSize 0. Cluster launch is not modeled here.
+        // SR_CgaSize is 0 for launches without clusters and for launches with one cluster size. Launches with a
+        // large Cooperative Group Array (CGA), where it can be nonzero, are rejected at validation.
         Sm::writeRegister(pThreadState->registers, decoded.destinationRegister, 0U);
         pThreadState->programCounter += kInstructionWordBytes;
     }
@@ -2850,9 +2851,9 @@ GAMresult Sm::mapSharedAddress(const CtaExecutionContext& context,
     const std::uint32_t rank   = (rawAddress >> 24) & 0xffU;
     const std::uint32_t offset = rawAddress & 0x00ffffffU;
 
-    // Cluster launch is not available. Only the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA)
-    // rank 0 shared segment can be addressed.
-    if (rank != 0U)
+    // Only the shared segment of the local Cooperative Group Array (CGA) Cooperative Thread Array (CTA) rank can be
+    // addressed. TODO: Support access to the shared segments of other ranks in the cluster.
+    if (rank != context.cgaCtaRank)
     {
         result = GAM_ERROR_INVALID_VALUE;
         GAM_LOG_ERROR("failed to map shared address, non-local cluster rank, rank=%u result=%d", rank, result);

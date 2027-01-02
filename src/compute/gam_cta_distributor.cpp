@@ -210,6 +210,16 @@ GAMresult CtaDistributor::launchNextCta(const CtaLaunchDescriptor& descriptor,
 
     *pLaunched = false;
 
+    if (descriptor.clusterLaunch)
+    {
+        result = launchNextCluster(descriptor, pNextCtaX, pNextCtaY, pNextCtaZ, pLaunched);
+        if (result != GAM_SUCCESS)
+        {
+            GAM_LOG_ERROR("failed to launch cluster, result=%d", result);
+        }
+        return result;
+    }
+
     const std::uint32_t gridWidth  = descriptor.gridWidth;
     const std::uint32_t gridHeight = descriptor.gridHeight;
     const std::uint32_t gridDepth  = descriptor.gridDepth;
@@ -232,16 +242,6 @@ GAMresult CtaDistributor::launchNextCta(const CtaLaunchDescriptor& descriptor,
 
     if (freeSmIndex < 0)
     {
-        return result;
-    }
-
-    if (descriptor.clusterLaunch)
-    {
-        result = launchNextCluster(descriptor, pNextCtaX, pNextCtaY, pNextCtaZ, pLaunched);
-        if (result != GAM_SUCCESS)
-        {
-            GAM_LOG_ERROR("failed to launch cluster, result=%d", result);
-        }
         return result;
     }
 

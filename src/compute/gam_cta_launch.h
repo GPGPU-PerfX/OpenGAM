@@ -106,13 +106,6 @@ struct CtaLaunchDescriptor
     // Instance-block physical address for the scheduling channel.
     std::uint64_t instanceBlockPhysAddr;
 
-    // True when this grid is a cooperative launch: all Cooperative Thread Arrays (CTAs) must be able to run
-    // concurrently, and constant bank 0 holds a grid workspace pointer at offsets 0x254 and 0x258.
-    bool cooperativeLaunch;
-
-    // Queue Meta Data (QMD) type of this launch.
-    std::uint32_t qmdType;
-
     // True when the grid is launched as Cooperative Group Array (CGA) clusters: QMD type GPC CGA or GPU and GPC CGA.
     bool clusterLaunch;
 
@@ -139,7 +132,7 @@ struct CtaLaunchDescriptor
     std::uint32_t clusterGridDepth;
 
     // Grid workspace virtual address for a cooperative launch. The high 32 bits are visible at constant bank 0
-    // offset 0x254 and the low 32 bits at offset 0x258. Zero when cooperativeLaunch is false.
+    // offset 0x254 and the low 32 bits at offset 0x258. Zero when no workspace pointer was found.
     std::uint64_t gridWorkspaceAddress;
 };
 

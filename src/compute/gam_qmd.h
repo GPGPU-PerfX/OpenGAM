@@ -189,8 +189,11 @@
 /** DWORD 64: GPC Cooperative Group Array (CGA) depth, in Cooperative Thread Arrays (CTAs). */
 #define GAM_QMD_DWORD_64_GPC_CGA_DEPTH 21 : 16
 
-/** DWORD 65: Cooperative Group Array (CGA) Cooperative Thread Array (CTA) distribution mode. */
-#define GAM_QMD_DWORD_65_CGA_CTA_DISTRIBUTION_MODE 31 : 31
+/** DWORD 64: number of GPC Cooperative Group Array (CGA) clusters, minus one, along the width of one large GPC CGA. */
+#define GAM_QMD_DWORD_64_LARGE_GPC_CGA_WIDTH_MINUS_ONE 27 : 24
+
+/** DWORD 64: number of GPC Cooperative Group Array (CGA) clusters, minus one, along the height of one large GPC CGA. */
+#define GAM_QMD_DWORD_64_LARGE_GPC_CGA_HEIGHT_MINUS_ONE 31 : 28
 
 /** DWORD 66: GPU Cooperative Group Array (CGA) width. */
 #define GAM_QMD_DWORD_66_GPU_CGA_WIDTH 15 : 0
@@ -338,8 +341,13 @@ struct DecodedQmd
     // GPC Cooperative Group Array (CGA) depth from DWORD 64.
     std::uint32_t gpcCgaDepth;
 
-    // Cooperative Group Array (CGA) Cooperative Thread Array (CTA) distribution mode from DWORD 65.
-    std::uint32_t cgaCtaDistributionMode;
+    // Large GPC Cooperative Group Array (CGA) width from DWORD 64, as a count of GPC CGA clusters minus one. Zero
+    // when the grid uses one cluster size.
+    std::uint32_t largeGpcCgaWidthMinusOne;
+
+    // Large GPC Cooperative Group Array (CGA) height from DWORD 64, as a count of GPC CGA clusters minus one. Zero
+    // when the grid uses one cluster size.
+    std::uint32_t largeGpcCgaHeightMinusOne;
 
     // GPU Cooperative Group Array (CGA) width from DWORD 66.
     std::uint32_t gpuCgaWidth;
