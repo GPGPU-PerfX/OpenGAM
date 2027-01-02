@@ -16,6 +16,7 @@
 #define OPENGAM_SM_GAM_SM_H
 
 #include "gam_aperture.h"
+#include "gam_cga.h"
 #include "gam_gmmu.h"
 #include "gam_physical_memory.h"
 #include "gam_sm_instruction.h"
@@ -119,12 +120,34 @@ public:
     // shared-memory allocation exceeds the carveout. The new Cooperative Thread Array (CTA) receives a shared-memory
     // allocation that does not overlap the allocation of any other resident Cooperative Thread Array (CTA). All warps
     // become ready together. Virtual translations use the page directory in the instance block carried by the
-    // descriptor.
+    // descriptor. When pCga is not null, the Cooperative Thread Array (CTA) joins that Cooperative Group Array (CGA)
+    // as the member with rank cgaCtaRank and leaves it when it is removed from this Streaming Multiprocessor (SM).
     GAMresult installCta(const compute::CtaLaunchDescriptor& descriptor,
                          std::uint32_t                       ctaX,
                          std::uint32_t                       ctaY,
                          std::uint32_t                       ctaZ,
-                         std::uint32_t                       cgaCtaRank = 0U);
+                         std::uint32_t                       cgaCtaRank = 0U,
+                         Cga*                                pCga       = nullptr);
+
+    // Read accessBytes at byte offset of the shared memory of the member of *pCga with rank cgaCtaRank that is
+    // resident on this Streaming Multiprocessor (SM). Serves remote accesses routed by that Cooperative Group Array
+    // (CGA), which has checked the alignment of offset. An access beyond the shared memory of the member returns
+    // GAM_ERROR_LAUNCH_FAILED.
+    GAMresult readCgaSharedMemory(const Cga*    pCga,
+                                  std::uint32_t cgaCtaRank,
+                                  std::uint32_t offset,
+                                  void*         pData,
+                                  std::uint32_t accessBytes);
+
+    // Write accessBytes at byte offset of the shared memory of the member of *pCga with rank cgaCtaRank that is
+    // resident on this Streaming Multiprocessor (SM). Serves remote accesses routed by that Cooperative Group Array
+    // (CGA), which has checked the alignment of offset. An access beyond the shared memory of the member returns
+    // GAM_ERROR_LAUNCH_FAILED.
+    GAMresult writeCgaSharedMemory(const Cga*    pCga,
+                                   std::uint32_t cgaCtaRank,
+                                   std::uint32_t offset,
+                                   const void*   pData,
+                                   std::uint32_t accessBytes);
 
     // Remove the most recently installed resident Cooperative Thread Array (CTA) without counting it as completed.
     // Used to take back a partially installed cluster.
@@ -212,6 +235,23 @@ private:
     // Write one general-purpose register. Writes to the zero register are discarded.
     static void writeRegister(std::uint32_t* pRegisters, std::uint32_t index, std::uint32_t value);
 
+    // Copy accessBytes of store data from consecutive general-purpose registers starting at index into pData.
+    static void readStoreData(const std::uint32_t* pRegisters,
+                              std::uint32_t        index,
+                              std::uint32_t        accessBytes,
+                              std::uint32_t*       pData);
+
+    // Write accessBytes of loaded data from pData into consecutive general-purpose registers starting at index. An
+    // 8-bit or 16-bit value is zero-extended, or sign-extended when signExtend is true.
+    static void writeLoadData(std::uint32_t*       pRegisters,
+                              std::uint32_t        index,
+                              std::uint32_t        accessBytes,
+                              bool                 signExtend,
+                              const std::uint32_t* pData);
+
+    // Evaluate the three-source logic operation selected by lutByte.
+    static std::uint32_t evaluateLop3(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t lutByte);
+
     // Read one uniform register. The uniform zero register always returns 0.
     static std::uint32_t readUniformRegister(const std::uint32_t* pUniformRegisters, std::uint32_t index);
 
@@ -249,6 +289,16 @@ private:
 
     // True when a decoded IADD.64 names an odd register-pair operand other than the zero register.
     static bool decodedIadd64HasIllegalRegisterPair(const DecodedInstruction& decoded);
+
+    // Return true when opcode is a warp-uniform instruction, which executes once for the whole warp.
+    static bool isWarpUniformOpcode(DecodedOpcode opcode);
+
+    // Return the value that atomic operation atomOperation stores for old value oldValue and operand operand.
+    // signedOperands selects the signed comparison for min and max.
+    static std::uint32_t evaluateAtomicOperation(std::uint32_t atomOperation,
+                                                 bool          signedOperands,
+                                                 std::uint32_t oldValue,
+                                                 std::uint32_t operand);
 
     // Read accessBytes from constant-buffer bank at offset into pDst.
     GAMresult readConstantBuffer(const compute::CtaLaunchDescriptor& descriptor,
@@ -322,6 +372,16 @@ private:
         // True when this warp has arrived at a BAR.SYNC and is waiting for the remaining warps.
         bool waitingAtBarrier;
 
+        // True from UCGABAR_ARV until the UCGABAR_WAIT that consumes the arrival.
+        bool cgaBarrierArrived;
+
+        // Cooperative Group Array (CGA) barrier phase in which this warp last arrived.
+        std::uint64_t cgaBarrierPhase;
+
+        // True when this warp executed UCGABAR_WAIT before cgaBarrierPhase completed. The warp cannot issue until
+        // that phase completes.
+        bool waitingAtCgaBarrier;
+
         // Warp slot of this Streaming Multiprocessor (SM) that holds this warp while its Cooperative Thread Array
         // (CTA) is resident. Warp slots are numbered from 0 across the Streaming Multiprocessor (SM). The slot is
         // assigned when the Cooperative Thread Array (CTA) is installed and becomes free when that Cooperative Thread
@@ -359,20 +419,28 @@ private:
         bool barrierPhaseActive;
     };
 
+    // Shared-memory allocation of one Cooperative Thread Array (CTA) within the storage of its Streaming
+    // Multiprocessor (SM).
+    struct SharedMemoryAllocation
+    {
+        // Shared-memory storage of the Streaming Multiprocessor (SM) that holds the allocation.
+        std::uint8_t* pStorage;
+
+        // Byte offset of the allocation within the shared-memory storage.
+        std::uint32_t base;
+
+        // Byte size of the allocation.
+        std::uint32_t sizeBytes;
+    };
+
     // Per-CTA shared-memory and barrier state passed through warp issue for one Streaming Multiprocessor (SM) step.
     struct CtaExecutionContext
     {
-        // Shared-memory storage for this Streaming Multiprocessor (SM), sized to the effective carveout.
-        std::uint8_t* pSharedMemory;
-
-        // Byte offset of this Cooperative Thread Array (CTA) shared-memory allocation within the shared-memory storage.
-        std::uint32_t sharedAllocationBase;
+        // Shared-memory allocation of the current Cooperative Thread Array (CTA).
+        SharedMemoryAllocation sharedMemoryAllocation;
 
         // Byte size of the shared-memory storage.
         std::uint32_t sharedMemoryCapacityBytes;
-
-        // Byte size of the shared memory allocated to the current Cooperative Thread Array (CTA).
-        std::uint32_t sharedAllocationBytes;
 
         // Barrier slots; length equals descriptor.barrierCount.
         CtaBarrierState* pBarriers;
@@ -388,6 +456,12 @@ private:
 
         // Rank of the current Cooperative Thread Array (CTA) within its cluster.
         std::uint32_t cgaCtaRank;
+
+        // Cooperative Group Array (CGA) of the current Cooperative Thread Array (CTA), or null outside a cluster.
+        Cga* pCga;
+
+        // True when a lane of the current issue has already executed a warp-uniform instruction for the warp.
+        bool warpUniformInstructionIssued;
     };
 
     // Execution state of one resident Cooperative Thread Array (CTA).
@@ -407,6 +481,10 @@ private:
 
         // Rank of this Cooperative Thread Array (CTA) within its cluster. Zero when the launch is not a cluster.
         std::uint32_t cgaCtaRank;
+
+        // Cooperative Group Array (CGA) that this Cooperative Thread Array (CTA) belongs to, or null outside a
+        // cluster. Not owned.
+        Cga* pCga;
 
         // Warp states.
         std::vector<WarpExecutionState> warps;
@@ -527,8 +605,9 @@ private:
     // Return true when the warp has at least one thread that has not executed EXIT.
     static bool isWarpReady(const WarpExecutionState& warp);
 
-    // Return true when the warp can issue: it is ready and not waiting at a barrier.
-    static bool isWarpIssuable(const WarpExecutionState& warp);
+    // Return true when the warp can issue: it is ready and waits neither at a barrier nor for a pending barrier
+    // phase of *pCga.
+    static bool isWarpIssuable(const WarpExecutionState& warp, const Cga* pCga);
 
     // Execute one instruction for one thread. Set *pExited when the instruction is EXIT.
     GAMresult executeInstruction(const compute::CtaLaunchDescriptor& descriptor,
@@ -561,22 +640,59 @@ private:
                                    bool*                               pMmuTranslationFault);
 
     // Resolve a shared-memory address into an allocation offset. The cluster rank in bits 31:24 must match the rank
-    // of the current Cooperative Thread Array (CTA) within its cluster; other ranks are rejected.
+    // of the current Cooperative Thread Array (CTA). A mismatched rank returns GAM_ERROR_ILLEGAL_INSTRUCTION inside
+    // a cluster and GAM_ERROR_ILLEGAL_ADDRESS outside one.
     GAMresult mapSharedAddress(const CtaExecutionContext& context,
                                std::uint32_t              rawAddress,
                                std::uint32_t*             pOffset) const;
 
-    // Read accessBytes from the current Cooperative Thread Array (CTA) shared memory allocation at byte offset.
-    GAMresult readShared(const CtaExecutionContext& context,
-                         std::uint32_t              offset,
-                         void*                      pData,
-                         std::uint32_t              accessBytes) const;
+    // Read accessBytes at the shared-memory address in the low 32 bits of a generic address. The local rank reads
+    // the allocation of the current Cooperative Thread Array (CTA); another rank is routed through its Cooperative
+    // Group Array (CGA).
+    GAMresult readGenericShared(const CtaExecutionContext& context,
+                                std::uint32_t              rawAddress,
+                                void*                      pData,
+                                std::uint32_t              accessBytes);
 
-    // Write accessBytes into the current Cooperative Thread Array (CTA) shared memory allocation at byte offset.
-    GAMresult writeShared(const CtaExecutionContext& context,
-                          std::uint32_t              offset,
-                          const void*                pData,
-                          std::uint32_t              accessBytes);
+    // Write accessBytes at the shared-memory address in the low 32 bits of a generic address, routed as for
+    // readGenericShared.
+    GAMresult writeGenericShared(const CtaExecutionContext& context,
+                                 std::uint32_t              rawAddress,
+                                 const void*                pData,
+                                 std::uint32_t              accessBytes);
+
+    // Return the shared-memory allocation of resident.
+    SharedMemoryAllocation sharedMemoryAllocationOf(const ResidentCta& resident);
+
+    // Return the shared-memory allocation of the resident member of *pCga with rank cgaCtaRank.
+    SharedMemoryAllocation findCgaSharedMemoryAllocation(const Cga* pCga, std::uint32_t cgaCtaRank);
+
+    // Execute UCGABAR_ARV or UCGABAR_WAIT once for the issuing warp.
+    GAMresult executeCgaBarrier(CtaExecutionContext* pCtaContext, WarpExecutionState* pWarp, bool arrive);
+
+    // Decrement the expected arrival count of the barrier of *pCga for warp, which no longer participates in it.
+    static void decrementCgaExpectedArrivalCount(Cga* pCga, const WarpExecutionState& warp);
+
+    // Remove resident from its Cooperative Group Array (CGA), if it belongs to one.
+    static void detachFromCga(ResidentCta& resident);
+
+    // Check an access of accessBytes at byte offset of allocation. An access beyond allocation returns
+    // GAM_ERROR_ILLEGAL_ADDRESS, and otherwise a misaligned offset returns GAM_ERROR_MISALIGNED_ADDRESS.
+    static GAMresult checkSharedAccess(const SharedMemoryAllocation& allocation,
+                                       std::uint32_t                 offset,
+                                       std::uint32_t                 accessBytes);
+
+    // Read accessBytes from allocation at byte offset.
+    GAMresult readShared(const SharedMemoryAllocation& allocation,
+                         std::uint32_t                 offset,
+                         void*                         pData,
+                         std::uint32_t                 accessBytes) const;
+
+    // Write accessBytes into allocation at byte offset.
+    GAMresult writeShared(const SharedMemoryAllocation& allocation,
+                          std::uint32_t                 offset,
+                          const void*                   pData,
+                          std::uint32_t                 accessBytes);
 
     // Arrive at barrierIndex for the issuing warp. On the releasing arrival, clear waitingAtBarrier for every waiter.
     GAMresult arriveAtBarrier(CtaExecutionContext* context, WarpExecutionState* pWarp, std::uint32_t barrierIndex);

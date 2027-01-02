@@ -54,6 +54,9 @@ struct ComputeEngineMethodState
     // OLDEST_SUPPORTED field from the last SET_QMD_VERSION.
     std::uint32_t qmdVersionOldestSupported;
 
+    // Bits 48:32 of the shader shared-memory window base address from SET_SHADER_SHARED_MEMORY_WINDOW_A.
+    std::uint32_t sharedMemoryWindowHigh;
+
     // True after SEND_PCAS_A has written a QMD address.
     bool pcasAddressValid;
 
@@ -131,13 +134,15 @@ class ComputeEngine
 public:
     // Create a compute engine bound to pGmmu, pPhysicalMemory, the Streaming Multiprocessor (SM) list in
     // ppSms[0 .. smCount-1], and the non-owning worker condition pWorkerCond used to wake the compute worker, and write
-    // the object to *ppComputeEngine.
+    // the object to *ppComputeEngine. Every smCountPerGpc consecutive entries of ppSms belong to one Graphics
+    // Processing Cluster (GPC); zero places every entry in one Graphics Processing Cluster (GPC).
     static GAMresult create(ComputeEngine**         ppComputeEngine,
                             gmmu::Gmmu*             pGmmu,
                             memory::PhysicalMemory* pPhysicalMemory,
                             sm::Sm**                ppSms,
                             int                     smCount,
-                            pthread_cond_t*         pWorkerCond);
+                            pthread_cond_t*         pWorkerCond,
+                            int                     smCountPerGpc = 0);
 
     // Destroy this compute engine and the Cooperative Thread Array (CTA) distributor it owns. The GPU Memory
     // Management Unit (GMMU), physical memory, and Streaming Multiprocessors (SMs) are not owned and are not destroyed.
@@ -281,11 +286,11 @@ private:
 
     // After a successful Queue Meta Data (QMD) validation, queue the grid for later execution. GRID_CTA runs on the
     // bound Streaming Multiprocessor (SM) and GRID_NULL does not run on an SM when the queue is executed.
-    GAMresult launchValidatedQmd(memory::Aperture          instBlockAperture,
-                                 std::uint64_t             instBlockPhysAddr,
-                                 std::uint32_t             channelId,
-                                 std::uint64_t             unbindGeneration,
-                                 ComputeEngineMethodState* pMethodState);
+    void launchValidatedQmd(memory::Aperture          instBlockAperture,
+                            std::uint64_t             instBlockPhysAddr,
+                            std::uint32_t             channelId,
+                            std::uint64_t             unbindGeneration,
+                            ComputeEngineMethodState* pMethodState);
 
     // Release each enabled completion-release semaphore slot in slot order after a successful grid completion.
     GAMresult releaseCompletionSemaphores(memory::Aperture  instBlockAperture,

@@ -52,7 +52,12 @@ This file is the working guide for changes in this repository:
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
   - Symbols are not exported from the shared library.
-- `src/sm/` — internal Streaming Multiprocessor type `gam::sm::Sm`.
+- `src/sm/` — internal Streaming Multiprocessor type `gam::sm::Sm` and Cooperative Group
+  Array type `gam::sm::Cga`.
+  - A `Cga` holds the rank-indexed table of the SMs on which the members of one resident
+    cluster run and the cluster barrier state. Remote shared-memory accesses are routed
+    through it to the target SM. The CTA distributor owns it and places every member of a
+    cluster inside one GPC.
   - Built as the static library `libsm.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -171,6 +176,8 @@ This file is the working guide for changes in this repository:
   - Symbols are not exported from the shared library.
 - `src/compute/` — internal compute-engine type `gam::compute::ComputeEngine`
   and QMD v5.0 decode/validate helpers.
+  - The shader shared-memory window is per-channel state set with the
+    `SET_SHADER_SHARED_MEMORY_WINDOW_A` and `_B` methods.
   - Built as the static library `libcompute.a`.
   - Linked privately into `libopengam` and into `gamUnittests`.
   - Headers are not installed.
@@ -407,6 +414,9 @@ The workflow:
   - `GAM_ERROR_NOT_MAPPED` is 211.
   - `GAM_ERROR_INVALID_HANDLE` is 400.
   - `GAM_ERROR_ILLEGAL_STATE` is 401.
+  - `GAM_ERROR_ILLEGAL_ADDRESS` is 700.
+  - `GAM_ERROR_MISALIGNED_ADDRESS` is 716.
+  - `GAM_ERROR_LAUNCH_FAILED` is 719.
   - `GAM_ERROR_NOT_PERMITTED` is 800.
   - `GAM_ERROR_UNKNOWN` is 999.
 

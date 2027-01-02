@@ -36,6 +36,18 @@
 /** SET_QMD_VERSION: OLDEST_SUPPORTED field. */
 #define GAM_COMPUTE_SET_QMD_VERSION_OLDEST_SUPPORTED 31 : 16
 
+/** Compute-engine method: set the upper bits of the shader shared-memory window base address. */
+#define GAM_COMPUTE_METHOD_SET_SHADER_SHARED_MEMORY_WINDOW_A 0x000002A0U
+
+/** SET_SHADER_SHARED_MEMORY_WINDOW_A: bits 48:32 of the window base address. */
+#define GAM_COMPUTE_SET_SHADER_SHARED_MEMORY_WINDOW_A_BASE_ADDRESS_UPPER 16 : 0
+
+/** Compute-engine method: set the lower bits of the shader shared-memory window base address. */
+#define GAM_COMPUTE_METHOD_SET_SHADER_SHARED_MEMORY_WINDOW_B 0x000002A4U
+
+/** SET_SHADER_SHARED_MEMORY_WINDOW_B: bits 31:0 of the window base address. */
+#define GAM_COMPUTE_SET_SHADER_SHARED_MEMORY_WINDOW_B_BASE_ADDRESS 31 : 0
+
 /** Compute-engine method: set the QMD address for a later PCAS schedule. */
 #define GAM_COMPUTE_METHOD_SEND_PCAS_A 0x000002B4U
 

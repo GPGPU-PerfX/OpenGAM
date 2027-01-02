@@ -164,10 +164,30 @@ typedef enum GAMresult_enum
     GAM_ERROR_ILLEGAL_STATE = 401,
 
     /**
+     * An instruction accessed an illegal address. Instruction execution returns this code when a shared-memory
+     * access lies outside the shared memory of the executing thread block, when it names another cluster rank
+     * outside a cluster launch, or when a remote access names an offset beyond the largest shared-memory capacity.
+     */
+    GAM_ERROR_ILLEGAL_ADDRESS = 700,
+
+    /**
      * The instruction is illegal. Instruction execution returns this code when BRA.DIV names a lane-mask uniform
      * register index from 80 through 254.
      */
     GAM_ERROR_ILLEGAL_INSTRUCTION = 715,
+
+    /**
+     * An instruction accessed a misaligned address. Instruction execution returns this code when the address of a
+     * load, store, or atomic access is not a multiple of the access width.
+     */
+    GAM_ERROR_MISALIGNED_ADDRESS = 716,
+
+    /**
+     * An exception occurred during execution. Instruction execution returns this code when a thread block accesses
+     * the shared memory of a cluster member that does not exist or has exited, or accesses beyond the shared memory
+     * of another cluster member.
+     */
+    GAM_ERROR_LAUNCH_FAILED = 719,
 
     /**
      * The attempted operation is not permitted. ::gamGpuWriteBar returns this code when a page of the access is

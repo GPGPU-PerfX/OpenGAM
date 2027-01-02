@@ -410,7 +410,7 @@ GAMresult ComputeEngine::validateQmd(const DecodedQmd& decoded)
             return result;
         }
     }
-    else if (decoded.qmdType == GAM_QMD_TYPE_GRID_NULL)
+    else
     {
         if (decoded.programAddress != 0U)
         {
@@ -574,7 +574,8 @@ GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
                                 memory::PhysicalMemory* pPhysicalMemory,
                                 sm::Sm**                ppSms,
                                 int                     smCount,
-                                pthread_cond_t*         pWorkerCond)
+                                pthread_cond_t*         pWorkerCond,
+                                int                     smCountPerGpc)
 {
     GAMresult result = GAM_SUCCESS;
 
@@ -587,7 +588,7 @@ GAMresult ComputeEngine::create(ComputeEngine**         ppComputeEngine,
     }
 
     CtaDistributor* pCtaDistributor = nullptr;
-    result                          = CtaDistributor::create(&pCtaDistributor, ppSms, smCount);
+    result                          = CtaDistributor::create(&pCtaDistributor, ppSms, smCount, smCountPerGpc);
     if (result != GAM_SUCCESS)
     {
         GAM_LOG_ERROR("failed to create compute engine, result=%d", result);
@@ -830,15 +831,15 @@ ComputeEngine::ComputeStepResult ComputeEngine::stepCompute()
             const std::uint64_t clusterCtaCount = static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterWidth) *
                                                   static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterHeight) *
                                                   static_cast<std::uint64_t>(m_activeGrid.descriptor.clusterDepth);
-            if (clusterCtaCount > m_pCtaDistributor->cooperativeResidentCapacity(m_activeGrid.descriptor))
+            if ((clusterCtaCount > sm::kMaxCgaCtaCount) ||
+                (clusterCtaCount > m_pCtaDistributor->cooperativeResidentCapacity(m_activeGrid.descriptor)))
             {
                 result            = GAM_ERROR_INVALID_VALUE;
                 stepResult.failed = true;
                 stepResult.result = result;
                 m_hasActiveGrid   = false;
                 m_activeGrid      = {};
-                GAM_LOG_ERROR("failed to activate cluster grid, cluster size exceeds resident capacity, result=%d",
-                              result);
+                GAM_LOG_ERROR("failed to activate cluster grid, cluster size exceeds limit, result=%d", result);
                 return stepResult;
             }
         }
@@ -1373,14 +1374,12 @@ void ComputeEngine::buildCtaLaunchDescriptor(const DecodedQmd&    decoded,
 }
 
 // =====================================================================================================================
-GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockAperture,
-                                            std::uint64_t             instBlockPhysAddr,
-                                            std::uint32_t             channelId,
-                                            std::uint64_t             unbindGeneration,
-                                            ComputeEngineMethodState* pMethodState)
+void ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockAperture,
+                                       std::uint64_t             instBlockPhysAddr,
+                                       std::uint32_t             channelId,
+                                       std::uint64_t             unbindGeneration,
+                                       ComputeEngineMethodState* pMethodState)
 {
-    GAMresult result = GAM_SUCCESS;
-
     GAM_ASSERT(pMethodState != nullptr);
     GAM_ASSERT(pMethodState->lastDecodedQmdValid);
     GAM_ASSERT(m_pCtaDistributor != nullptr);
@@ -1398,23 +1397,16 @@ GAMresult ComputeEngine::launchValidatedQmd(memory::Aperture          instBlockA
     {
         grid.isGridNull = false;
         buildCtaLaunchDescriptor(pMethodState->lastDecodedQmd, instBlockAperture, instBlockPhysAddr, &grid.descriptor);
-    }
-    else if (pMethodState->lastDecodedQmd.qmdType == GAM_QMD_TYPE_GRID_NULL)
-    {
-        grid.isGridNull = true;
+        grid.descriptor.sharedMemoryWindowHigh = pMethodState->sharedMemoryWindowHigh;
     }
     else
     {
-        result = GAM_ERROR_INVALID_VALUE;
-        GAM_LOG_ERROR("failed to queue validated qmd, result=%d", result);
-        return result;
+        grid.isGridNull = true;
     }
 
     // Allocation failure aborts under -fno-exceptions, matching other standard-container uses in this tree.
     m_queue.push_back(grid);
     pthread_cond_signal(m_pWorkerCond);
-
-    return result;
 }
 
 // =====================================================================================================================
@@ -1483,12 +1475,28 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
 
     if (methodByteAddr == GAM_COMPUTE_METHOD_NOP)
     {
+        // NOP does nothing.
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_QMD_VERSION)
     {
         pMethodState->qmdVersionCurrent         = GAM_FIELD_GET(GAM_COMPUTE_SET_QMD_VERSION_CURRENT, data);
         pMethodState->qmdVersionOldestSupported = GAM_FIELD_GET(GAM_COMPUTE_SET_QMD_VERSION_OLDEST_SUPPORTED, data);
         pMethodState->qmdVersionValid           = true;
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_SHADER_SHARED_MEMORY_WINDOW_A)
+    {
+        pMethodState->sharedMemoryWindowHigh =
+            GAM_FIELD_GET(GAM_COMPUTE_SET_SHADER_SHARED_MEMORY_WINDOW_A_BASE_ADDRESS_UPPER, data);
+    }
+    else if (methodByteAddr == GAM_COMPUTE_METHOD_SET_SHADER_SHARED_MEMORY_WINDOW_B)
+    {
+        // The window covers one whole 4 GiB range, so its base address is 4 GiB aligned.
+        if (GAM_FIELD_GET(GAM_COMPUTE_SET_SHADER_SHARED_MEMORY_WINDOW_B_BASE_ADDRESS, data) != 0U)
+        {
+            result = GAM_ERROR_INVALID_VALUE;
+            GAM_LOG_ERROR("failed to set shared memory window, base address is not 4 gib aligned, result=%d", result);
+            return result;
+        }
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_PCAS_A)
     {
@@ -1523,12 +1531,7 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
             return result;
         }
 
-        result = launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, unbindGeneration, pMethodState);
-        if (result != GAM_SUCCESS)
-        {
-            GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
-            return result;
-        }
+        launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, unbindGeneration, pMethodState);
     }
     else if (methodByteAddr == GAM_COMPUTE_METHOD_SEND_SIGNALING_PCAS2_B)
     {
@@ -1558,13 +1561,7 @@ GAMresult ComputeEngine::executeMethod(memory::Aperture          instBlockApertu
                 return result;
             }
 
-            result =
-                launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, unbindGeneration, pMethodState);
-            if (result != GAM_SUCCESS)
-            {
-                GAM_LOG_ERROR("failed to schedule qmd, result=%d", result);
-                return result;
-            }
+            launchValidatedQmd(instBlockAperture, instBlockPhysAddr, channelId, unbindGeneration, pMethodState);
         }
         else
         {

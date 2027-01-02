@@ -192,17 +192,19 @@ inline constexpr std::uint16_t kOpcodeIadd3Uniform = 0x7c10U;
 
 // STG.E desc[URd][Ra.64+offset], Rb
 // STG.E.64 desc[URd][Ra.64+offset], Rb
-// 32-bit or 64-bit STG.E desc[uniform register][address register.64 + immediate offset], data register.
+// STG.E.U8 / STG.E.U16 / STG.E.128 desc[URd][Ra.64+offset], Rb
+// 8-bit to 128-bit STG.E desc[uniform register][address register.64 + immediate offset], data register.
 // lo[11:0] = 0x986, opcode bits. lo[15:12] = 0x7, unpredicated predicate field.
 // lo[23:16] = 0 in every STG dump.
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
-// lo[39:32] = data general-purpose register. The 64-bit form stores this register and the next one. When the data
-// register is the zero register, the upper half reads as 0.
+// lo[39:32] = data general-purpose register. The 64-bit and 128-bit forms store two and four consecutive registers.
+// When the data register is the zero register, all stored data is 0.
 // lo[63:40] = signed 24-bit immediate offset added to the address register pair.
 // hi[7:0] = descriptor uniform register, an 8-bit index. Index 255 is the uniform zero register,
 // printed as URZ. The descriptor-form STG dumps print uniform registers 4, 6, and 8 as the descriptor.
-// hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0x1 for 8-bit unsigned, and 0x5 for 16-bit unsigned.
-// Only the 32-bit and 64-bit forms are admitted.
+// hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0xd for 128 bits, 0x1 for 8-bit unsigned, and 0x5 for
+// 16-bit unsigned. 0x3 and 0x7 store the same bytes as 0x1 and 0x5. See decodeExtendedAccessWidth for the register
+// rules and the illegal codes.
 // hi[15:12] = 1, hi[23:16] = 0x10, and hi[31:24] = 0x0c in every STG dump. hi[40:32] = 0.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most STG dumps.
 // Opcode in the first two little-endian bytes of the instruction word.
@@ -210,9 +212,11 @@ inline constexpr std::uint16_t kOpcodeStg = 0x7986U;
 
 // LDG.E Rd, desc[URd][Ra.64+offset]
 // LDG.E.64 Rd, desc[URd][Ra.64+offset]
-// 32-bit or 64-bit LDG.E destination register, desc[uniform register][address register.64 + immediate offset].
+// LDG.E.U8 / LDG.E.S8 / LDG.E.U16 / LDG.E.S16 / LDG.E.128 Rd, desc[URd][Ra.64+offset]
+// 8-bit to 128-bit LDG.E destination register, desc[uniform register][address register.64 + immediate offset].
 // lo[11:0] = 0x981, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
-// lo[23:16] = destination general-purpose register. The 64-bit form writes this register and the next one.
+// lo[23:16] = destination general-purpose register. The 64-bit and 128-bit forms write two and four consecutive
+// registers.
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
 // lo[39:32] = descriptor uniform register, an 8-bit index. Index 255 is the uniform zero register,
 // printed as URZ. The dumps print uniform registers 4, 6, and 8 as the descriptor.
@@ -221,8 +225,8 @@ inline constexpr std::uint16_t kOpcodeStg = 0x7986U;
 // offsets up to 0x400 and the negative offset -0x8.
 // hi[7:0] = 0 in every LDG dump.
 // hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0x1 for 8-bit unsigned, 0x3 for 8-bit signed,
-// 0x5 for 16-bit unsigned, 0x7 for 16-bit signed, and 0xd for 128 bits. Only the 32-bit and 64-bit forms are
-// admitted.
+// 0x5 for 16-bit unsigned, 0x7 for 16-bit signed, and 0xd for 128 bits. See decodeExtendedAccessWidth for the
+// register rules and the illegal codes.
 // hi[15:12] = 1 and hi[23:16] = 0x1e in dumps without a cache modifier. Dumps with a cache modifier change these
 // bits. The decoder admits those forms with the same width, because the loaded value does not depend on the cache
 // modifier.
@@ -407,20 +411,23 @@ inline constexpr std::uint16_t kOpcodeIsetpUniform = 0x7c0cU;
 // STS.64 [Ra], Rb
 // STS.64 [Ra+offset], Rb
 // STS.64 [Ra+URc], Rb
-// Shared store of 32-bit or 64-bit data. The address is a Cooperative Thread Array (CTA) shared-memory byte offset,
+// STS.U8 / STS.U16 / STS.128 [Ra+URc+offset], Rb
+// Shared store of 8-bit to 128-bit data. The address is a Cooperative Thread Array (CTA) shared-memory byte offset,
 // optionally plus a uniform-register window base.
 // Two opcode forms appear in the dumps:
 // - Without a uniform base: lo[15:0] = 0x7388 (lo[11:0] = 0x388, lo[15:12] = predicate field).
 // - With a uniform base: lo[15:0] = 0x7988 (lo[11:0] = 0x988, lo[15:12] = predicate field).
 // lo[23:16] = 0 in every STS dump.
 // lo[31:24] = address general-purpose register Ra.
-// lo[39:32] = data general-purpose register Rb. The 64-bit form stores this register and the next one.
+// lo[39:32] = data general-purpose register Rb. The 64-bit and 128-bit forms store two and four consecutive
+// registers.
 // lo[63:40] = signed 24-bit immediate byte offset added to Ra.
 // hi[7:0] = uniform-register window base when the with-uniform opcode is used, an 8-bit index; otherwise 0 in the
-// dumps. hi[11:8] = access width: 0x8 for 32 bits, 0xa for 64 bits. hi[23:12] = 0 in every STS dump. hi[31:24] = 0x08
-// when the with-uniform opcode is used; otherwise 0 in the dumps. hi[40:32] = 0. hi[45:41], hi[48:46], and hi[54:49]
-// are control bits that vary between dumps. hi[63:55] = 0. Opcode constants keep 0x7 in lo[15:12] as the unpredicated
-// encoding used by the encode helpers.
+// dumps. hi[8] = 0 in every dump and is ignored. hi[11:9] = access width: 0 U8, 1 S8, 2 U16, 3 S16, 4 32 bits, 5 64
+// bits, 6 128 bits. 7 is an illegal encoding. See decodeMemoryAccessWidth for the register rules. hi[23:12] = 0 in
+// every STS dump. hi[31:24] = 0x08 when the with-uniform opcode is used; otherwise 0 in the dumps. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0. Opcode constants keep
+// 0x7 in lo[15:12] as the unpredicated encoding used by the encode helpers.
 inline constexpr std::uint16_t kOpcodeSts = 0x7388U;
 
 // STS with uniform-register window base. See the STS bit layout above.
@@ -433,16 +440,19 @@ inline constexpr std::uint16_t kOpcodeStsUniform = 0x7988U;
 // LDS.64 Rd, [Ra]
 // LDS.64 Rd, [Ra+offset]
 // LDS.64 Rd, [Ra+URc]
-// Shared load of 32-bit or 64-bit data into one or two general-purpose registers. The address is a Cooperative Thread
+// LDS.U8 / LDS.S8 / LDS.U16 / LDS.S16 / LDS.128 Rd, [Ra+URc+offset]
+// Shared load of 8-bit to 128-bit data into one to four general-purpose registers. The address is a Cooperative Thread
 // Array (CTA) shared-memory byte offset, optionally plus a uniform-register window base. When the printed form is
 // [URc] alone, Ra is the zero register (0xff) and the uniform base supplies the address.
 // lo[15:0] = 0x7984 (lo[11:0] = 0x984, lo[15:12] = predicate field) in every LDS dump, with or without a uniform base.
-// lo[23:16] = destination general-purpose register. The 64-bit form writes this register and the next one.
+// lo[23:16] = destination general-purpose register. The 64-bit and 128-bit forms write two and four consecutive
+// registers.
 // lo[31:24] = address general-purpose register Ra, or 0xff for the zero register.
 // lo[39:32] = uniform-register window base when a uniform base is used, an 8-bit index; otherwise 0 in the dumps.
 // lo[63:40] = signed 24-bit immediate byte offset added to Ra.
 // hi[7:0] = 0 in every LDS dump.
-// hi[11:8] = access width: 0x8 for 32 bits, 0xa for 64 bits.
+// hi[8] = 0 in every dump and is ignored.
+// hi[11:9] = access width, encoded as for STS. Code 7 is not admitted.
 // hi[23:12] = 0 in every LDS dump.
 // hi[31:24] = 0x08 when a uniform base is used; otherwise 0 in the dumps.
 // hi[40:32] = 0. hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
@@ -579,7 +589,8 @@ inline constexpr std::uint32_t kSpecialRegisterCtaIndexZ = 0x27U;
 // setup.
 inline constexpr std::uint32_t kSpecialRegisterCgaCtaId = 0x88U;
 
-// Special register index for the shared-window high word used with Distributed Shared Memory (DSM) addressing.
+// Special register index for the shared-window high word, printed as SR_SWINHI. It returns bits 63:32 of the shader
+// shared-memory window base address programmed with SET_SHADER_SHARED_MEMORY_WINDOW_A.
 inline constexpr std::uint32_t kSpecialRegisterSharedWindowHigh = 0x2fU;
 
 // Lane index within the warp for S2R. Printed as SR_LANEID.
@@ -664,6 +675,40 @@ inline constexpr std::uint64_t kR2urInstructionHi = 0x000fdc00000e0000ULL;
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeUiadd3 = 0x7290U;
 
+// UIADD3 URd, UPT, UPT, URa, imm, URc
+// Uniform three-source integer add with an immediate second source: URd = URa + imm + URc.
+// lo[11:0] = 0x890, opcode bits. lo[15:12] = uniform predicate guard field. The decoder admits only 0x7, UPT.
+// lo[23:16] = destination uniform register, an 8-bit index.
+// lo[31:24] = first source uniform register URa, an 8-bit index.
+// lo[63:32] = 32-bit immediate second source.
+// hi[7:0] = third source uniform register URc, an 8-bit index.
+// hi[8] = 1 negates URa, printed as -URa.
+// hi[9] = 0 in the dumped forms. Flipping it does not change the printed instruction.
+// hi[10] = 1 selects UIADD3.X, which adds carry predicates. The decoder admits only 0.
+// hi[11] = 1 negates URc, printed as -URc.
+// hi[16:12] = 0xc in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[19:17] and hi[22:20] = carry predicate destinations. The decoder admits only 7, UPT, for both.
+// hi[26:23] = 0xf and hi[27] = 1 in the dumped forms. hi[31:28] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeUiadd3Immediate = 0x7890U;
+
+// ULOP3.LUT URd, URa, imm, URc, lut, !UPT
+// Uniform three-source logic operation with an 8-bit lookup table, evaluated as for LOP3.LUT. Kernels use lut 0x3c
+// to select the other rank of a two-member cluster.
+// lo[11:0] = 0x892, opcode bits. lo[15:12] = uniform predicate guard field. The decoder admits only 0x7, UPT.
+// lo[23:16] = destination uniform register, an 8-bit index.
+// lo[31:24] = first source uniform register URa, an 8-bit index.
+// lo[63:32] = 32-bit immediate second source.
+// hi[7:0] = third source uniform register URc, an 8-bit index.
+// hi[15:8] = 8-bit lookup table.
+// hi[16] = 1 selects .PAND. The decoder admits only 0.
+// hi[19:17] = destination uniform predicate. The decoder admits only 7, UPT.
+// hi[22:20] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[26:23] = combine uniform predicate field. The decoder admits only 0xf, !UPT.
+// hi[27] = 1 in every form. hi[31:28] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeUlop3Immediate = 0x7892U;
+
 // Evidence control word stored in bytes 8 through 15 of UIADD3, before the first-source negate bit.
 inline constexpr std::uint64_t kUiadd3InstructionHi = 0x004fe2000fffe0ffULL;
 
@@ -704,6 +749,29 @@ inline constexpr std::uint16_t kOpcodeUimadImmediateAddend = 0x74a4U;
 // hi[23] = 1 when the second source uniform predicate is UPT.
 // Opcode in the first two little-endian bytes of the instruction word.
 inline constexpr std::uint16_t kOpcodeUisetp = 0x728cU;
+
+// UISETP.<compare>.U32.AND UPd, UPT, URa, imm, UPT
+// UISETP.<compare>.AND UPd, UPT, URa, imm, UPT
+// Uniform integer compare of a uniform register with a 32-bit immediate that writes a uniform predicate. Kernels
+// launched with a run-time cluster size use UISETP.EQ.U32.AND UPd, UPT, URa, 0x1, UPT to select the cluster barrier.
+// lo[11:0] = 0x88c, opcode bits. lo[15:12] = uniform predicate guard field. The dumped forms hold 0x7, UPT.
+// lo[23:16] = 0 in the dumped forms. Flipping these bits does not change the printed instruction.
+// lo[31:24] = first source uniform register URa, an 8-bit index.
+// lo[63:32] = 32-bit immediate second source.
+// hi[7:0] = 0x70 in the dumped forms. hi[6:4] names the extended input predicate of the .EX form.
+// hi[8] = 1 selects the extended .EX form. The decoder admits only 0.
+// hi[9] = 0 for the unsigned .U32 comparison and 1 for the signed comparison.
+// hi[11:10] = boolean combine: 0 AND, 1 OR, 2 XOR, 3 INVALID3. The decoder admits only AND.
+// hi[14:12] = comparison code: 0 F, 1 LT, 2 EQ, 3 LE, 4 GT, 5 NE, 6 GE, 7 T.
+// hi[15] = 0 in the dumped forms. Flipping it does not change the printed instruction.
+// hi[16] = 1 selects the .U64 form. The decoder admits only 0.
+// hi[19:17] = destination uniform predicate UPd.
+// hi[22:20] = second destination uniform predicate. The decoder admits only 7, UPT.
+// hi[26:23] = combine uniform predicate field, with the same encoding as the instruction predicate field. The
+// decoder admits only 7, UPT.
+// hi[27] = 1 in every form. hi[31:28] = 0 and hi[40:32] = 0 in the dumped forms.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeUisetpImmediate = 0x788cU;
 
 // USEL URd, URa, imm, UPp
 // Select between a uniform register and a 32-bit immediate by a uniform predicate.
@@ -1152,20 +1220,34 @@ inline constexpr std::uint16_t kOpcodeErrbar = 0x19abU;
 // No architectural register or memory side effect is modeled; the precise microarchitectural behavior is unresolved.
 inline constexpr std::uint16_t kOpcodeCgaErrbar = 0x15abU;
 
-// ATOM.E.ADD.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
-// 32-bit GPU-scoped strong atomic add through a descriptor.
-// lo[11:0] = 0x98a, opcode bits. lo[15:12] = predicate field (same encoding as EXIT). The admitted dump uses @P1.
-// lo[23:16] = destination general-purpose register, which receives the value before the add.
-// lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
-// lo[39:32] = addend general-purpose register. The admitted dump uses the destination register as the addend.
-// lo[63:40] = signed 24-bit immediate byte offset added to the address register pair. The admitted dump uses 0x4.
-// hi[7:0] = descriptor uniform register, an 8-bit index. The admitted dump prints UR4.
-// hi[11:8] = 0x1 and hi[15:12] = 0xe in the admitted dump.
-// hi[23:16] = 0x1e and hi[31:24] = 0x08 in the admitted dump. hi[40:32] = 0.
-// hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[63:55] = 0 in the admitted dump.
-// The descriptor contents are not read and do not take part in the address. The printed predicate destination PT
-// is not written.
-inline constexpr std::uint16_t kOpcodeAtomEAddStrongGpu = 0x798aU;
+// UCGABAR_ARV
+// Arrive at the barrier of the Cooperative Group Array (CGA) that holds the issuing warp. The arrival is recorded
+// once for the warp and does not block. A second arrival of the same warp in the same barrier phase is ignored. The
+// phase completes when every warp of the Cooperative Group Array (CGA) that has not exited has arrived. Execution
+// outside a cluster launch is an illegal instruction.
+// lo[11:0] = 0x9c7, opcode bits. lo[10] = 1 selects UCGABAR_WAIT.
+// lo[15:12] = uniform predicate guard field, with the same encoding as the instruction predicate field over UP0
+// through UP6 and UPT. Every dumped form holds 0x7, and the decoder admits only that value.
+// lo[63:16] = 0 in every dump. Flipping any of these bits does not change the printed instruction.
+// hi[7:0] = 0. Flipping any of these bits does not change the printed instruction.
+// hi[8] = 0 in every dump. hi[8] = 1 is an illegal encoding.
+// hi[26:9] = 0 in every dump. Flipping any of these bits does not change the printed instruction.
+// hi[27] = 1 in every dump. hi[27] = 0 is an illegal encoding.
+// hi[31:28] = 0 and hi[40:32] = 0 in every dump.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeUcgabarArv = 0x79c7U;
+
+// UCGABAR_WAIT
+// Wait until the barrier phase in which the issuing warp last arrived with UCGABAR_ARV has completed. A warp with no
+// outstanding arrival continues at once.
+// lo[11:0] = 0xdc7, opcode bits.
+// lo[15:12] = uniform predicate guard field, as for UCGABAR_ARV. The decoder admits only 0x7.
+// lo[63:16] = 0 in every dump. Flipping any of these bits does not change the printed instruction.
+// hi[26:0] = 0 in every dump. Flipping any of these bits does not change the printed instruction.
+// hi[27] = 1 in every dump. hi[27] = 0 is an illegal encoding.
+// hi[31:28] = 0 and hi[40:32] = 0 in every dump.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+inline constexpr std::uint16_t kOpcodeUcgabarWait = 0x7dc7U;
 
 // LD.E.STRONG.GPU Rd, desc[URd][Ra.64+imm]
 // 32-bit GPU-scoped strong load through a descriptor.
@@ -1353,10 +1435,10 @@ enum class DecodedOpcode : std::uint32_t
     // Three-source integer add with the third source fixed to the zero register.
     Iadd3 = 5,
 
-    // 32-bit or 64-bit global store through a descriptor and a 64-bit address register pair.
+    // 8-bit to 128-bit global store through a descriptor and a 64-bit address register pair.
     Stg = 6,
 
-    // 32-bit or 64-bit global load through a descriptor and a 64-bit address register pair.
+    // 8-bit to 128-bit global load through a descriptor and a 64-bit address register pair.
     Ldg = 7,
 
     // Move a special register into a destination general-purpose register.
@@ -1374,10 +1456,10 @@ enum class DecodedOpcode : std::uint32_t
     // Integer set predicate.
     Isetp = 12,
 
-    // 32-bit or 64-bit shared load.
+    // 8-bit to 128-bit shared load.
     Lds = 13,
 
-    // 32-bit or 64-bit shared store.
+    // 8-bit to 128-bit shared store.
     Sts = 14,
 
     // Cooperative Thread Array (CTA) barrier synchronize with deferred blocking.
@@ -1422,8 +1504,8 @@ enum class DecodedOpcode : std::uint32_t
     // Cluster-group error barrier sequencing point.
     CgaErrbar = 28,
 
-    // GPU-scoped strong atomic add.
-    AtomEAddStrongGpu = 29,
+    // Arrive at the Cooperative Group Array (CGA) barrier.
+    UcgabarArv = 29,
 
     // GPU-scoped strong load.
     LdEStrongGpu = 30,
@@ -1470,10 +1552,10 @@ enum class DecodedOpcode : std::uint32_t
     // Warp shuffle by butterfly.
     ShflBfly = 44,
 
-    // Generic 32-bit load.
+    // Generic 8-bit to 128-bit load.
     LdE = 45,
 
-    // Generic 32-bit store.
+    // Generic 8-bit to 128-bit store.
     StE = 46,
 
     // Generic 32-bit atomic.
@@ -1533,8 +1615,14 @@ enum class DecodedOpcode : std::uint32_t
     // 32-bit floating-point add with a register, immediate, or uniform-register second source.
     Fadd = 65,
 
+    // Wait for the Cooperative Group Array (CGA) barrier.
+    UcgabarWait = 66,
+
+    // Uniform three-source logic op with an 8-bit LUT.
+    Ulop3 = 67,
+
     // Opcode outside the supported subset.
-    Unsupported = 66,
+    Unsupported = 68,
 };
 
 /** Fields decoded from one 16-byte instruction word. */
@@ -1571,10 +1659,13 @@ struct DecodedInstruction
     // Special register index for S2R or S2UR.
     std::uint32_t specialRegisterIndex;
 
-    // Access width in bytes for LDC, LDCU, STG, LDG, LDS, and STS.
+    // Access width in bytes for LDC, LDCU, STG, LDG, LDS, STS, LD.E, ST.E, and ATOM.E.
     std::uint32_t accessBytes;
 
-    // Second-source kind for IADD3.
+    // True when an 8-bit or 16-bit load sign-extends the loaded value to 32 bits.
+    bool accessSignExtend;
+
+    // Second-source kind for IADD3. UIADD3 sets Immediate for its immediate form.
     Iadd3SecondSourceKind iadd3SecondSourceKind;
 
     // Second-source kind for IMAD.
@@ -1643,7 +1734,7 @@ struct DecodedInstruction
     // Byte-permute selector for UPRMT. For PRMT, the immediate selector, or the general-purpose register that holds it.
     std::uint32_t permuteSelector;
 
-    // 8-bit logic LUT for LOP3.
+    // 8-bit logic LUT for LOP3 or ULOP3.
     std::uint32_t lutByte;
 
     // True when LOP3 takes its second source from a uniform register.
@@ -1688,7 +1779,7 @@ struct DecodedInstruction
     // Third general-purpose source for IADD3. The zero register contributes 0.
     std::uint32_t iadd3ThirdSourceRegister;
 
-    // True when IADD3 negates its third source.
+    // True when IADD3, or the immediate form of UIADD3, negates its third source.
     bool iadd3NegateThirdSource;
 
     // True when FADD negates its first source.
@@ -1718,8 +1809,11 @@ struct DecodedInstruction
     // Predicate destination for LOP3. 7 means the predicate result is not written.
     std::uint32_t lop3DestinationPredicate;
 
-    // Atomic operation code: 0 add, 5 and, 6 or.
+    // Atomic operation code: 0 add, 1 min, 2 max, 3 inc, 4 dec, 5 and, 6 or, 7 xor, 8 exch.
     std::uint32_t atomOperation;
+
+    // True when ATOM.E uses the signed .S32 comparison for min and max.
+    bool atomSigned;
 
     // Shift amount source for SHF. True when the shift amount is a register.
     bool shfShiftIsRegister;
@@ -1785,7 +1879,7 @@ struct DecodedInstruction
     // Permute mode from PRMT hi[10:8].
     std::uint32_t prmtMode;
 
-    // Uniform-register addend for UIMAD, or third uniform source for UIADD3.
+    // Uniform-register addend for UIMAD, or third uniform source for UIADD3 or ULOP3.
     std::uint32_t uniformAddendRegister;
 };
 
@@ -1930,13 +2024,34 @@ inline constexpr std::uint16_t kOpcodeShfImmediateShift = 0x7819U;
 inline constexpr std::uint16_t kOpcodeShfRegisterShift  = 0x7219U;
 inline constexpr std::uint16_t kOpcodeShfImmediateHigh  = 0x7419U;
 
+// LEA Rd, Ra, Rb, shift
+// General-purpose effective address with a register second source: Rd = (Ra << shift) + Rb. Kernels use shift 0x18
+// to place the cluster rank in bits 31:24 of a shared-memory address.
+// lo[11:0] = 0x211, opcode bits, shared with the register form of LEA.HI. lo[15:12] = predicate field.
+// lo[23:16] = destination general-purpose register.
+// lo[31:24] = first source general-purpose register Ra.
+// lo[39:32] = second source general-purpose register Rb.
+// lo[62:40] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// lo[63] = 1 negates Rb, printed as -Rb. The decoder admits only 0.
+// hi[7:0] = 0xff in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[8] = 1 negates Ra, printed as -Ra. The decoder admits only 0.
+// hi[9] = 0 in the dumped forms. The disassembler rejects hi[9] = 1, and the decoder admits only 0.
+// hi[10] = 1 selects LEA.X, which adds a carry predicate. The decoder admits only 0.
+// hi[15:11] = shift count.
+// hi[16] = 0 for LEA. hi[16] = 1 selects LEA.HI.
+// hi[19:17] = carry predicate destination. 7 is PT and is not printed. The decoder admits only 7.
+// hi[22:20] = 0 and hi[26:23] = 0xf in the dumped forms. hi[31:27] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[58] is set when the dump prints
+// .reuse on Ra.
+inline constexpr std::uint16_t kOpcodeLeaRegister = 0x7211U;
+
 // LEA.HI Rd, Ra, imm, Rc, shift
 // LEA.HI Rd, Ra, Rb, Rc, shift
 // High 32 bits of a shifted effective address.
 // Rd = high32((Ra << shift) + Rb + Rc), with the sum formed before the high half is taken. The dumped forms use
 // shift 0x1b, so the result is (Ra >> 5) + second + third.
 // The immediate form uses lo[11:0] = 0x811, the same opcode bits as LEA. hi[16] = 1 selects LEA.HI.
-// The register form uses lo[11:0] = 0x211.
+// The register form uses lo[11:0] = 0x211, the same opcode bits as the register form of LEA, with hi[16] = 1.
 // lo[15:12] = predicate field (same encoding as EXIT).
 // lo[23:16] = destination general-purpose register.
 // lo[31:24] = first source general-purpose register Ra.
@@ -2073,78 +2188,87 @@ inline constexpr std::uint16_t kOpcodeShflBflyImmediate = 0x7f89U;
 inline constexpr std::uint16_t kOpcodeShflBflyRegister  = 0x7389U;
 
 // LD.E Rd, desc[URd][Ra.64+imm]
+// LD.E.64 Rd, desc[URd][Ra.64+imm]
+// LD.E.U8 / LD.E.S8 / LD.E.U16 / LD.E.S16 / LD.E.128 Rd, desc[URd][Ra.64+imm]
 // LD.E.STRONG.SM Rd, desc[URd][Ra.64+imm]
-// Generic 32-bit load. The same opcode bits 0x980 are used by LD.E.STRONG.GPU.
+// LD.E.STRONG.GPU Rd, desc[URd][Ra.64+imm]
+// Generic 8-bit to 128-bit load. An address inside the shader shared-memory window selects shared memory, including
+// the shared memory of another Cooperative Thread Array (CTA) of the same cluster. Any other address selects global
+// memory.
 // lo[11:0] = 0x980, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
-// lo[23:16] = destination general-purpose register.
+// lo[23:16] = destination general-purpose register. The 64-bit and 128-bit forms write two and four consecutive
+// registers.
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
 // lo[39:32] = descriptor uniform register, an 8-bit index.
 // lo[63:40] = signed 24-bit immediate byte offset added to the address register pair.
-// hi[3:0] = 0 in the dumped forms. Flipping hi[0], hi[1], hi[2], or hi[3] makes the disassembly print P6, P5, P3,
-// or !PT after the address. The dumps do not show whether a nonzero hi[3:0] changes the loaded value, and the
-// decoder does not interpret hi[3:0].
-// hi[5:4] = 0 in the dumped forms. Flipping hi[4] prints .LTC64B and flipping hi[5] prints .LTC128B.
-// hi[7:6] = 0 in the dumped forms.
-// hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0xd for 128 bits, and 0x1 for 8-bit unsigned. Only the
-// 32-bit form is admitted.
-// hi[12] = 0 for the descriptor form. hi[12] = 1 prints the address as [Ra.64+URd+imm].
-// hi[16:13] selects the printed memory modifier. The dumped LD.E form has hi[15:12] = 1 and prints no modifier. The
-// dumped LD.E.STRONG.SM form has hi[15:12] = 0xb. Flipping hi[13], hi[14], hi[15], or hi[16] changes the printed
-// modifier. The decoder admits these forms with the same width, because the loaded value does not depend on the
-// modifier.
-// hi[19:17] = 0 in the dumped forms.
-// hi[20] prints .EF, hi[21] prints .LU, and hi[22] prints .NA. The dumped forms have hi[22:20] = 0.
-// hi[26:23] = 0x8 in the dumped forms.
-// hi[27] = 0 for the descriptor form. hi[27] = 1 prints a non-descriptor address.
+// hi[7:0] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[11:8] = access width: 0x1 U8, 0x3 S8, 0x5 U16, 0x7 S16, 0x9 32 bits, 0xb 64 bits, 0xd 128 bits. See
+// decodeExtendedAccessWidth for the register rules and the illegal codes.
+// hi[12] = 1 for the descriptor form. hi[12] = 0 prints the address as [Ra.64+URd+imm]. The decoder admits only 1.
+// hi[16:13] selects the printed memory modifier: with hi[12] = 1, hi[16:12] = 0x1 prints no modifier, 0xb
+// STRONG.SM, 0xf STRONG.GPU, and 0x15 STRONG.SYS. The decoder admits every modifier, because the loaded value does
+// not depend on it.
+// hi[19:17] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[22:20] = cache operator: 1 prints no operator, 0 .EF, 3 .LU, and 5 .NA. The decoder does not interpret it.
+// hi[26:23] = 0x8 and hi[27] = 1 in the descriptor form. hi[27] = 0 prints a non-descriptor address. The decoder
+// admits only hi[27] = 1.
 // hi[31:28] = 0. hi[40:32] = 0.
-// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
 // The descriptor contents are not read and do not take part in the address.
 inline constexpr std::uint16_t kOpcodeLdE = 0x7980U;
 
 // ST.E desc[URd][Ra.64+imm], Rb
-// Generic 32-bit store.
+// ST.E.64 desc[URd][Ra.64+imm], Rb
+// ST.E.U8 / ST.E.U16 / ST.E.128 desc[URd][Ra.64+imm], Rb
+// ST.E.STRONG.GPU desc[URd][Ra.64+imm], Rb
+// Generic 8-bit to 128-bit store. The address selects shared or global memory as for LD.E.
 // lo[11:0] = 0x985, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
 // lo[23:16] = 0 in the dumped forms. Flipping any bit of lo[23:16] does not change the printed instruction.
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
-// lo[39:32] = data general-purpose register.
+// lo[39:32] = data general-purpose register. The 64-bit and 128-bit forms store two and four consecutive
+// registers.
 // lo[63:40] = signed 24-bit immediate byte offset added to the address register pair.
-// hi[7:0] = descriptor uniform register, an 8-bit index. The dumped forms print UR6.
-// hi[11:8] = access width: 0x9 for 32 bits, 0xb for 64 bits, 0xd for 128 bits, and 0x1 for 8-bit unsigned. Only the
-// 32-bit form is admitted.
-// hi[12] = 0 for the descriptor form. hi[12] = 1 prints the address as [Ra.64+URd+imm].
-// hi[16:13] selects the printed memory modifier. The dumped form has hi[15:12] = 1 and prints no modifier.
-// hi[19:17] = 0 in the dumped forms.
-// hi[20] prints .EF, hi[21] prints .LU, and hi[22] prints .NA. The dumped form has hi[22:20] = 0.
-// hi[26:23] = 0x8 in the dumped forms. hi[31:27] = 1. hi[40:32] = 0.
-// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0.
+// hi[7:0] = descriptor uniform register, an 8-bit index.
+// hi[11:8] = access width, encoded as for LD.E.
+// hi[12] = 1 for the descriptor form. hi[12] = 0 prints the address as [Ra.64+URd+imm]. The decoder admits only 1.
+// hi[16:13] selects the printed memory modifier, encoded as for LD.E. The decoder admits every modifier.
+// hi[19:17] = 0 in the dumped forms. Flipping any of these bits does not change the printed instruction.
+// hi[22:20] = cache operator, encoded as for LD.E. The decoder does not interpret it.
+// hi[26:23] = 0x8 and hi[27] = 1 in the descriptor form. The decoder admits only hi[27] = 1.
+// hi[31:28] = 0. hi[40:32] = 0.
+// hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
 // The descriptor contents are not read and do not take part in the address.
 inline constexpr std::uint16_t kOpcodeStE = 0x7985U;
 
-// ATOM.E.AND.STRONG.SM Pd, Rd, desc[URd][Ra.64+imm], Rb
-// ATOM.E.OR.STRONG.SM Pd, Rd, desc[URd][Ra.64+imm], Rb
-// 32-bit SM-scoped strong atomic through a descriptor. ATOM.E.AND.STRONG.SM and ATOM.E.OR.STRONG.SM share opcode
-// bits 0x98a with ATOM.E.ADD.STRONG.GPU.
-// lo[11:0] = 0x98a, opcode bits. lo[15:12] = predicate field (same encoding as EXIT). The dumped AND forms use @P0,
-// @P1, and @P2.
-// lo[23:16] = destination general-purpose register, which receives the value before the operation. The index 255 is
-// the zero register, and that write is discarded.
+// ATOM.E.<operation>.STRONG.GPU PT, Rd, desc[URd][Ra.64+imm], Rb
+// ATOM.E.<operation>.S32.STRONG.GPU PT, Rd, desc[URd][Ra.64+imm], Rb
+// ATOM.E.<operation>.STRONG.SM PT, Rd, desc[URd][Ra.64+imm], Rb
+// ATOM.E.<operation>.STRONG.SYS PT, Rd, desc[URd][Ra.64+imm], Rb
+// Generic 32-bit atomic read-modify-write. The address selects shared or global memory as for LD.E. Rd receives the
+// value that was in memory before the operation. The index 255 is the zero register, and that write is discarded.
+// lo[11:0] = 0x98a, opcode bits. lo[15:12] = predicate field (same encoding as EXIT).
+// lo[23:16] = destination general-purpose register.
 // lo[31:24] = address general-purpose register. The address is the 64-bit pair of this register and the next one.
-// lo[39:32] = operand general-purpose register.
-// lo[63:40] = signed 24-bit immediate byte offset added to the address register pair.
-// hi[7:0] = descriptor uniform register, an 8-bit index. The dumped forms print UR6.
-// hi[11:8] = 0x1 in the dumped forms. Flipping hi[9] prints .S32, flipping hi[10] prints .64, and flipping hi[11]
-// prints .128.
-// hi[16:12] = 0xa in the dumped forms. Flipping hi[13], hi[14], hi[15], or hi[16] changes the printed scope or
-// cache modifier.
-// hi[19:17] = predicate destination. 7 is PT. The dumped forms print PT. The decoder does not write the predicate
-// destination.
-// hi[22:20] = 0 in the dumped forms. Flipping hi[20] prints .EF, flipping hi[21] prints .LU, and flipping hi[22]
-// prints .NA.
-// hi[26:23] = operation: 0 ADD, 5 AND, 6 OR. Flipping hi[23], hi[24], hi[25], or hi[26] of the AND form prints DEC,
-// XOR, MIN, or INVALID13. The decoder admits only ADD, AND, and OR.
-// hi[31:27] = 1. hi[40:32] = 0.
+// lo[39:32] = operand general-purpose register. The index 255 is the zero register, which reads as 0.
+// lo[62:40] = signed 23-bit immediate byte offset added to the address register pair.
+// lo[63] = 1 in the descriptor form. lo[63] = 0 with hi[12] = 1 is an illegal encoding.
+// hi[7:0] = descriptor uniform register, an 8-bit index. An odd index other than 255 is an illegal encoding.
+// hi[11:8] = operand type: 0x1 unsigned 32-bit, 0x3 .S32, 0x5 .64, 0x7 .S64, 0x9 .128. hi[8] = 0 is an illegal
+// encoding. The decoder admits 0x1 and 0x3.
+// hi[12] = 1 selects the descriptor address form. hi[12] = 0 prints the address as [Ra.64+URd+imm].
+// hi[16:13] selects the printed scope: with hi[12] = 1, hi[16:12] = 0xb STRONG.SM, 0xf STRONG.GPU, and 0x15
+// STRONG.SYS. The model does not distinguish scopes, and the decoder admits every scope.
+// hi[19:17] = predicate destination. 7 is PT. The decoder admits only 7.
+// hi[22:20] = cache operator, encoded as for ATOMG. 6 and 7 are illegal encodings. The decoder admits 0 through 5.
+// hi[26:23] = operation: 0 ADD, 1 MIN, 2 MAX, 3 INC, 4 DEC, 5 AND, 6 OR, 7 XOR, 8 EXCH. 9 through 15 are illegal
+// encodings. MIN and MAX compare signed values in the .S32 form. INC stores 0 when the old value is at least Rb and
+// otherwise the old value plus 1. DEC stores Rb when the old value is 0 or greater than Rb and otherwise the old
+// value minus 1.
+// hi[27] = 1 in the dumped forms. hi[27] = 0 is an illegal encoding.
+// hi[31:28] = 0 and hi[40:32] = 0 in the dumped forms.
 // hi[45:41], hi[48:46], and hi[54:49] are control bits that vary between dumps. hi[63:55] = 0 in most dumps.
 // The descriptor contents are not read and do not take part in the address.
+inline constexpr std::uint16_t kOpcodeAtomE = 0x798aU;
 
 // ATOMG.E.ADD.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
 // ATOMG.E.MIN.STRONG.GPU Pd, Rd, desc[URd][Ra.64+imm], Rb
@@ -2363,8 +2487,70 @@ inline constexpr std::uint16_t kOpcodeEndCollective = 0x791bU;
 // hi[45:41], hi[48:46], and hi[54:49] are control bits. hi[63:55] = 0.
 inline constexpr std::uint16_t kOpcodeUfloU32 = 0x72bdU;
 
-// Constant bank 0 offset of the shared-window base high word. S2R SR_SWINHI returns this word.
-inline constexpr std::uint32_t kSharedWindowBaseHighConstantOffset = 0x1cU;
+// Decode the access width in hi[11:9] of a load or store into *pDecoded: 0 U8, 1 S8, 2 U16, 3 S16, 4 32 bits, 5 64
+// bits, 6 128 bits. An 8-bit or 16-bit load zero-extends or sign-extends into one register. A 64-bit access uses two
+// consecutive registers starting at an even index, and a 128-bit access uses four starting at a multiple of four.
+// The zero register is exempt and stands for zero data. Return false for code 7 and for a misaligned dataRegister.
+inline bool decodeMemoryAccessWidth(std::uint64_t hi, std::uint32_t dataRegister, DecodedInstruction* pDecoded)
+{
+    const std::uint32_t code = static_cast<std::uint32_t>((hi >> 9) & 0x7ULL);
+    if (code == 7U)
+    {
+        return false;
+    }
+
+    const std::uint32_t accessBytes = (code < 2U) ? 1U : ((code < 4U) ? 2U : (4U << (code - 4U)));
+    if ((accessBytes > 4U) && (dataRegister != kZeroRegisterIndex) && ((dataRegister % (accessBytes / 4U)) != 0U))
+    {
+        return false;
+    }
+
+    pDecoded->accessBytes      = accessBytes;
+    pDecoded->accessSignExtend = (code == 1U) || (code == 3U);
+    return true;
+}
+
+// Decode the access width of LDG.E, STG.E, LD.E, or ST.E as decodeMemoryAccessWidth does. hi[8] is 1 in every legal
+// encoding of these instructions. On failure mark *pDecoded as an illegal encoding.
+inline bool decodeExtendedAccessWidth(std::uint64_t hi, std::uint32_t dataRegister, DecodedInstruction* pDecoded)
+{
+    if ((((hi >> 8) & 0x1ULL) == 0ULL) || !decodeMemoryAccessWidth(hi, dataRegister, pDecoded))
+    {
+        pDecoded->opcode                     = DecodedOpcode::Unsupported;
+        pDecoded->illegalInstructionEncoding = true;
+        return false;
+    }
+    return true;
+}
+
+// Return true when an LD.E or ST.E word uses the descriptor address form.
+inline bool isGenericDescriptorForm(std::uint64_t hi)
+{
+    return (((hi >> 12) & 0x1ULL) != 0ULL) && (((hi >> 27) & 0x1ULL) != 0ULL);
+}
+
+// Replace the access width in hi[11:9] of an encoded load or store.
+inline void setInstructionAccessWidth(std::uint8_t* pWord, std::uint32_t accessBytes, bool signExtend)
+{
+    std::uint32_t code = 4U;
+    if (accessBytes == 1U)
+    {
+        code = signExtend ? 1U : 0U;
+    }
+    else if (accessBytes == 2U)
+    {
+        code = signExtend ? 3U : 2U;
+    }
+    else if (accessBytes == 8U)
+    {
+        code = 5U;
+    }
+    else if (accessBytes == 16U)
+    {
+        code = 6U;
+    }
+    pWord[9] = static_cast<std::uint8_t>((pWord[9] & 0xf1U) | (code << 1));
+}
 
 // Decode one 16-byte instruction word.
 inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
@@ -2554,56 +2740,61 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeStg & 0x0fffU))
     {
-        // Admit 32-bit and 64-bit stores. Other store widths are rejected.
-        const std::uint32_t sizeCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
-        if (sizeCode == 0x9U)
+        const std::uint32_t dataRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+        if (decodeExtendedAccessWidth(hi, dataRegister, &decoded))
         {
             decoded.opcode                = DecodedOpcode::Stg;
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.secondSourceRegister  = dataRegister;
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
             decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0xffULL);
-            decoded.accessBytes           = 4U;
-        }
-        else if (sizeCode == 0xbU)
-        {
-            decoded.opcode                = DecodedOpcode::Stg;
-            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
-            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-            decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0xffULL);
-            decoded.accessBytes           = 8U;
-        }
-        else
-        {
-            decoded.opcode = DecodedOpcode::Unsupported;
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLdg & 0x0fffU))
     {
-        // Admit 32-bit and 64-bit loads. Cache-modifier variants keep the same width and are admitted.
-        const std::uint32_t sizeCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
-        if (sizeCode == 0x9U)
+        // Cache-modifier variants keep the same width and are admitted.
+        const std::uint32_t destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        if (decodeExtendedAccessWidth(hi, destinationRegister, &decoded))
         {
             decoded.opcode                = DecodedOpcode::Ldg;
-            decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.destinationRegister   = destinationRegister;
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
             decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-            decoded.accessBytes           = 4U;
         }
-        else if (sizeCode == 0xbU)
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUiadd3Immediate & 0x0fffU))
+    {
+        if ((decoded.predicateField != 0x7U) || (((hi >> 10) & 0x1ULL) != 0ULL) || (((hi >> 17) & 0x3fULL) != 0x3fULL))
         {
-            decoded.opcode                = DecodedOpcode::Ldg;
-            decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
-            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-            decoded.accessBytes           = 8U;
+            decoded.opcode = DecodedOpcode::Unsupported;
         }
         else
         {
+            decoded.opcode                 = DecodedOpcode::Uiadd3;
+            decoded.destinationRegister    = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister         = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.iadd3SecondSourceKind  = Iadd3SecondSourceKind::Immediate;
+            decoded.immediate              = static_cast<std::uint32_t>(lo >> 32);
+            decoded.uniformAddendRegister  = static_cast<std::uint32_t>(hi & 0xffULL);
+            decoded.iadd3NegateFirstSource = ((hi >> 8) & 0x1ULL) != 0ULL;
+            decoded.iadd3NegateThirdSource = ((hi >> 11) & 0x1ULL) != 0ULL;
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUlop3Immediate & 0x0fffU))
+    {
+        if ((decoded.predicateField != 0x7U) || (((hi >> 16) & 0xfULL) != 0xeULL) || (((hi >> 23) & 0xfULL) != 0xfULL))
+        {
             decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode                = DecodedOpcode::Ulop3;
+            decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.immediate             = static_cast<std::uint32_t>(lo >> 32);
+            decoded.uniformAddendRegister = static_cast<std::uint32_t>(hi & 0xffULL);
+            decoded.lutByte               = static_cast<std::uint32_t>((hi >> 8) & 0xffULL);
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUiadd3 & 0x0fffU))
@@ -2659,6 +2850,28 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.isetpCompareCode     = static_cast<std::uint32_t>((hi >> 12) & 0x7U);
             decoded.destinationPredicate = static_cast<std::uint32_t>((hi >> 17) & 0x7U);
             decoded.isetpUnsigned        = false;
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUisetpImmediate & 0x0fffU))
+    {
+        const std::uint32_t modeCode              = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
+        const bool          wide                  = ((hi >> 16) & 0x1ULL) != 0ULL;
+        const std::uint32_t secondDestination     = static_cast<std::uint32_t>((hi >> 20) & 0x7U);
+        const std::uint32_t combinePredicateField = static_cast<std::uint32_t>((hi >> 23) & 0xfU);
+        if (((modeCode != 0x0U) && (modeCode != 0x2U)) || wide || (secondDestination != 0x7U) ||
+            (combinePredicateField != 0x7U) || (decoded.predicateField != 0x7U))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode                = DecodedOpcode::Uisetp;
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.isetpSecondSourceKind = IsetpSecondSourceKind::Immediate;
+            decoded.immediate             = static_cast<std::uint32_t>(lo >> 32);
+            decoded.isetpCompareCode      = static_cast<std::uint32_t>((hi >> 12) & 0x7U);
+            decoded.destinationPredicate  = static_cast<std::uint32_t>((hi >> 17) & 0x7U);
+            decoded.isetpUnsigned         = (modeCode == 0x0U);
         }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeUselImmediate & 0x0fffU))
@@ -2835,10 +3048,10 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeSts & 0x0fffU)) ||
              (opcodeBits == static_cast<std::uint16_t>(kOpcodeStsUniform & 0x0fffU)))
     {
-        const std::uint32_t widthCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
-        if ((widthCode != 0x8U) && (widthCode != 0xaU))
+        if (!decodeMemoryAccessWidth(hi, static_cast<std::uint32_t>((lo >> 32) & 0xffU), &decoded))
         {
-            decoded.opcode = DecodedOpcode::Unsupported;
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
         }
         else
         {
@@ -2847,7 +3060,6 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
             decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-            decoded.accessBytes           = (widthCode == 0xaU) ? 8U : 4U;
             decoded.memoryHasUniformBase  = hasUniformBase;
             if (hasUniformBase)
             {
@@ -2857,10 +3069,14 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLds & 0x0fffU))
     {
-        const std::uint32_t widthCode = static_cast<std::uint32_t>((hi >> 8) & 0xfU);
-        if ((widthCode != 0x8U) && (widthCode != 0xaU))
+        if (((hi >> 9) & 0x7ULL) == 7ULL)
         {
             decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else if (!decodeMemoryAccessWidth(hi, static_cast<std::uint32_t>((lo >> 16) & 0xffU), &decoded))
+        {
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
         }
         else
         {
@@ -2869,7 +3085,6 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
             decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-            decoded.accessBytes           = (widthCode == 0xaU) ? 8U : 4U;
             decoded.memoryHasUniformBase  = hasUniformBase;
             if (hasUniformBase)
             {
@@ -3041,22 +3256,54 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     {
         decoded.opcode = DecodedOpcode::CgaErrbar;
     }
-    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeAtomEAddStrongGpu & 0x0fffU))
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeUcgabarArv & 0x0fffU)) ||
+             (opcodeBits == static_cast<std::uint16_t>(kOpcodeUcgabarWait & 0x0fffU)))
     {
-        const std::uint32_t atomOperation = static_cast<std::uint32_t>((hi >> 23) & 0xfULL);
-        if ((atomOperation != 0U) && (atomOperation != 5U) && (atomOperation != 6U))
+        const bool arrive = (opcodeBits == static_cast<std::uint16_t>(kOpcodeUcgabarArv & 0x0fffU));
+        if ((((hi >> 27) & 0x1ULL) == 0ULL) || (arrive && (((hi >> 8) & 0x1ULL) != 0ULL)))
+        {
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
+        }
+        else if (decoded.predicateField != 0x7U)
         {
             decoded.opcode = DecodedOpcode::Unsupported;
         }
         else
         {
-            decoded.opcode        = (atomOperation == 0U) ? DecodedOpcode::AtomEAddStrongGpu : DecodedOpcode::AtomE;
-            decoded.atomOperation = atomOperation;
+            decoded.opcode = arrive ? DecodedOpcode::UcgabarArv : DecodedOpcode::UcgabarWait;
+        }
+    }
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeAtomE & 0x0fffU))
+    {
+        const std::uint32_t descriptor     = static_cast<std::uint32_t>(hi & 0xffULL);
+        const std::uint32_t sizeField      = static_cast<std::uint32_t>((hi >> 8) & 0xfULL);
+        const std::uint32_t cacheOperator  = static_cast<std::uint32_t>((hi >> 20) & 0x7ULL);
+        const std::uint32_t atomOperation  = static_cast<std::uint32_t>((hi >> 23) & 0xfULL);
+        const bool          descriptorForm = ((hi >> 12) & 0x1ULL) != 0ULL;
+        const bool          oddDescriptor  = ((descriptor & 0x1U) != 0U) && (descriptor != kUniformZeroRegisterIndex);
+
+        if ((((hi >> 27) & 0x1ULL) == 0ULL) || (descriptorForm && (((lo >> 63) & 0x1ULL) == 0ULL)) ||
+            (descriptorForm && oddDescriptor) || ((sizeField & 0x1U) == 0U) || (cacheOperator >= 6U) ||
+            (atomOperation >= 9U))
+        {
+            decoded.opcode                     = DecodedOpcode::Unsupported;
+            decoded.illegalInstructionEncoding = true;
+        }
+        else if (!descriptorForm || ((sizeField != 0x1U) && (sizeField != 0x3U)) || (((hi >> 17) & 0x7ULL) != 7ULL))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode                = DecodedOpcode::AtomE;
+            decoded.atomOperation         = atomOperation;
+            decoded.atomSigned            = (sizeField == 0x3U);
             decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
             decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-            decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0xffULL);
-            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
             decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.uniformRegister       = descriptor;
+            decoded.memoryImmediateOffset = signExtend23(static_cast<std::uint32_t>((lo >> 40) & 0x7fffffULL));
             decoded.accessBytes           = 4U;
         }
     }
@@ -3105,14 +3352,21 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
             decoded.accessBytes           = 4U;
         }
     }
-    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLdEStrongGpu & 0x0fffU))
+    else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLdE & 0x0fffU))
     {
-        decoded.opcode                = DecodedOpcode::LdE;
-        decoded.destinationRegister   = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
-        decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-        decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
-        decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-        decoded.accessBytes           = 4U;
+        const std::uint32_t destinationRegister = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+        if (!isGenericDescriptorForm(hi))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else if (decodeExtendedAccessWidth(hi, destinationRegister, &decoded))
+        {
+            decoded.opcode                = DecodedOpcode::LdE;
+            decoded.destinationRegister   = destinationRegister;
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.uniformRegister       = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
+        }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeCctlIvall & 0x0fffU))
     {
@@ -3207,12 +3461,19 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeStE & 0x0fffU))
     {
-        decoded.opcode                = DecodedOpcode::StE;
-        decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
-        decoded.secondSourceRegister  = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
-        decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0xffULL);
-        decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
-        decoded.accessBytes           = 4U;
+        const std::uint32_t dataRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+        if (!isGenericDescriptorForm(hi))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else if (decodeExtendedAccessWidth(hi, dataRegister, &decoded))
+        {
+            decoded.opcode                = DecodedOpcode::StE;
+            decoded.sourceRegister        = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.secondSourceRegister  = dataRegister;
+            decoded.uniformRegister       = static_cast<std::uint32_t>(hi & 0xffULL);
+            decoded.memoryImmediateOffset = signExtend24(static_cast<std::uint32_t>(lo >> 40));
+        }
     }
     else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeShfImmediateShift & 0x0fffU)) ||
              (opcodeBits == static_cast<std::uint16_t>(kOpcodeShfRegisterShift & 0x0fffU)) ||
@@ -3244,6 +3505,23 @@ inline DecodedInstruction decodeInstructionWord(const std::uint8_t* pBytes)
         decoded.shfWrap = ((hi >> 11) & 0x1ULL) != 0ULL;
         decoded.shfLeft = ((hi >> 12) & 0x1ULL) == 0ULL;
         decoded.shfHigh = ((hi >> 16) & 0x1ULL) != 0ULL;
+    }
+    else if ((opcodeBits == static_cast<std::uint16_t>(kOpcodeLeaRegister & 0x0fffU)) &&
+             (((hi >> 16) & 0x1ULL) == 0ULL))
+    {
+        if ((((lo >> 63) & 0x1ULL) != 0ULL) || (((hi >> 8) & 0x7ULL) != 0ULL) || (((hi >> 17) & 0x7ULL) != 7ULL))
+        {
+            decoded.opcode = DecodedOpcode::Unsupported;
+        }
+        else
+        {
+            decoded.opcode               = DecodedOpcode::Lea;
+            decoded.destinationRegister  = static_cast<std::uint32_t>((lo >> 16) & 0xffU);
+            decoded.sourceRegister       = static_cast<std::uint32_t>((lo >> 24) & 0xffU);
+            decoded.secondSourceRegister = static_cast<std::uint32_t>((lo >> 32) & 0xffU);
+            decoded.leaSecondSourceKind  = LeaSecondSourceKind::GeneralPurposeRegister;
+            decoded.shiftCount           = static_cast<std::uint32_t>((hi >> 11) & 0x1fU);
+        }
     }
     else if (opcodeBits == static_cast<std::uint16_t>(kOpcodeLeaHiRegister & 0x0fffU))
     {
@@ -3964,13 +4242,15 @@ inline void encodeStgE64DescriptorInstruction(std::uint8_t* pOut,
     storeInstructionWord(lo, hi, pOut);
 }
 
-// Encode a 32-bit or 64-bit LDG.E desc[uniformRegister][addressRegister.64+immediateOffset] instruction word.
+// Encode an LDG.E desc[uniformRegister][addressRegister.64+immediateOffset] instruction word of accessBytes.
+// signExtend selects the signed 8-bit or 16-bit form.
 inline void encodeLdgEDescriptorInstruction(std::uint8_t* pOut,
                                             std::uint32_t destinationRegister,
                                             std::uint32_t uniformRegister,
                                             std::uint32_t addressRegister,
                                             std::int32_t  immediateOffset,
-                                            std::uint32_t accessBytes)
+                                            std::uint32_t accessBytes,
+                                            bool          signExtend = false)
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0xffffffU;
     const std::uint64_t lo =
@@ -3980,6 +4260,7 @@ inline void encodeLdgEDescriptorInstruction(std::uint8_t* pOut,
     const std::uint64_t hi = (accessBytes == 8U) ? kLdgE64DescriptorInstructionHi : kLdgE32DescriptorInstructionHi;
 
     storeInstructionWord(lo, hi, pOut);
+    setInstructionAccessWidth(pOut, accessBytes, signExtend);
 }
 
 // Encode an S2R destinationRegister, specialRegisterIndex instruction word into 16 bytes.
@@ -4208,7 +4489,7 @@ inline void encodeIsetpUniformInstruction(std::uint8_t* pOut,
     storeInstructionWord(lo, hi, pOut);
 }
 
-// Encode a 32-bit or 64-bit STS [addressRegister+immediateOffset], dataRegister instruction word. When
+// Encode an STS [addressRegister+immediateOffset], dataRegister instruction word of accessBytes. When
 // memoryHasUniformBase is true, the uniform window base is taken from uniformRegister.
 inline void encodeStsInstruction(std::uint8_t* pOut,
                                  std::uint32_t addressRegister,
@@ -4235,17 +4516,20 @@ inline void encodeStsInstruction(std::uint8_t* pOut,
     }
 
     storeInstructionWord(lo, hi, pOut);
+    setInstructionAccessWidth(pOut, accessBytes, false);
 }
 
-// Encode a 32-bit or 64-bit LDS destinationRegister, [addressRegister+immediateOffset] instruction word. When
-// memoryHasUniformBase is true, the uniform window base is taken from uniformRegister.
+// Encode an LDS destinationRegister, [addressRegister+immediateOffset] instruction word of accessBytes. When
+// memoryHasUniformBase is true, the uniform window base is taken from uniformRegister. signExtend selects the signed
+// 8-bit or 16-bit form.
 inline void encodeLdsInstruction(std::uint8_t* pOut,
                                  std::uint32_t destinationRegister,
                                  std::uint32_t addressRegister,
                                  std::int32_t  immediateOffset,
                                  std::uint32_t accessBytes,
                                  bool          memoryHasUniformBase,
-                                 std::uint32_t uniformRegister)
+                                 std::uint32_t uniformRegister,
+                                 bool          signExtend = false)
 {
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0xffffffU;
     std::uint64_t       lo =
@@ -4263,6 +4547,7 @@ inline void encodeLdsInstruction(std::uint8_t* pOut,
     }
 
     storeInstructionWord(lo, hi, pOut);
+    setInstructionAccessWidth(pOut, accessBytes, signExtend);
 }
 
 // Encode BAR.SYNC.DEFER_BLOCKING barrierIndex.
@@ -4477,6 +4762,28 @@ inline void encodeCctlIvallInstruction(std::uint8_t* pOut)
     storeInstructionWord(static_cast<std::uint64_t>(kOpcodeCctlIvall) | (0xffULL << 16), 0x004fe20002000000ULL, pOut);
 }
 
+// Encode ATOM.E.<operation>.STRONG.GPU PT, Rd, desc[URd][Ra.64+imm], Rb. signedOperands selects the .S32 form.
+inline void encodeAtomEInstruction(std::uint8_t* pOut,
+                                   std::uint32_t destinationRegister,
+                                   std::uint32_t addressRegister,
+                                   std::uint32_t operandRegister,
+                                   std::uint32_t descriptorUniformRegister,
+                                   std::int32_t  immediateOffset,
+                                   std::uint32_t atomOperation,
+                                   bool          signedOperands = false)
+{
+    const std::uint32_t imm23 = static_cast<std::uint32_t>(immediateOffset) & 0x007fffffU;
+    const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeAtomE) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(operandRegister) & 0xffU) << 32) |
+                             (static_cast<std::uint64_t>(imm23) << 40) | (1ULL << 63);
+    const std::uint64_t hi = (signedOperands ? 0x004ea200081ef300ULL : 0x004ea200081ef100ULL) |
+                             (static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffULL) |
+                             ((static_cast<std::uint64_t>(atomOperation) & 0xfULL) << 23);
+    storeInstructionWord(lo, hi, pOut);
+}
+
 // Encode ATOM.E.ADD.STRONG.GPU Rd, desc[URd][Ra.64+imm], Rd.
 inline void encodeAtomEAddStrongGpuInstruction(std::uint8_t* pOut,
                                                std::uint32_t destinationRegister,
@@ -4484,15 +4791,110 @@ inline void encodeAtomEAddStrongGpuInstruction(std::uint8_t* pOut,
                                                std::uint32_t descriptorUniformRegister,
                                                std::int32_t  immediateOffset)
 {
+    encodeAtomEInstruction(pOut,
+                           destinationRegister,
+                           addressRegister,
+                           destinationRegister,
+                           descriptorUniformRegister,
+                           immediateOffset,
+                           0U);
+}
+
+// Encode UCGABAR_ARV.
+inline void encodeUcgabarArvInstruction(std::uint8_t* pOut)
+{
+    storeInstructionWord(static_cast<std::uint64_t>(kOpcodeUcgabarArv), 0x000fec0008000000ULL, pOut);
+}
+
+// Encode UCGABAR_WAIT.
+inline void encodeUcgabarWaitInstruction(std::uint8_t* pOut)
+{
+    storeInstructionWord(static_cast<std::uint64_t>(kOpcodeUcgabarWait), 0x000fe20008000000ULL, pOut);
+}
+
+// Encode LEA destinationRegister, sourceRegister, secondSourceRegister, shiftCount.
+inline void encodeLeaRegisterInstruction(std::uint8_t* pOut,
+                                         std::uint32_t destinationRegister,
+                                         std::uint32_t sourceRegister,
+                                         std::uint32_t secondSourceRegister,
+                                         std::uint32_t shiftCount)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeLeaRegister) |
+                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(sourceRegister) & 0xffU) << 24) |
+                             ((static_cast<std::uint64_t>(secondSourceRegister) & 0xffU) << 32);
+    storeInstructionWord(lo, 0x001fc400078e00ffULL | ((static_cast<std::uint64_t>(shiftCount) & 0x1fULL) << 11), pOut);
+}
+
+// Encode UISETP.<compare>.U32.AND destinationUniformPredicate, UPT, sourceUniformRegister, immediate, UPT.
+inline void encodeUisetpImmediateInstruction(std::uint8_t* pOut,
+                                             std::uint32_t destinationUniformPredicate,
+                                             std::uint32_t sourceUniformRegister,
+                                             std::uint32_t immediate,
+                                             std::uint32_t compareCode)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUisetpImmediate) |
+                             ((static_cast<std::uint64_t>(sourceUniformRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(immediate) << 32);
+    const std::uint64_t hi = 0x001fd2000bf00070ULL | ((static_cast<std::uint64_t>(compareCode) & 0x7ULL) << 12) |
+                             ((static_cast<std::uint64_t>(destinationUniformPredicate) & 0x7ULL) << 17);
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode UIADD3 URd, UPT, UPT, URa, immediate, URc.
+inline void encodeUiadd3ImmediateInstruction(std::uint8_t* pOut,
+                                             std::uint32_t destinationUniformRegister,
+                                             std::uint32_t firstSourceUniformRegister,
+                                             std::uint32_t immediate,
+                                             std::uint32_t thirdSourceUniformRegister,
+                                             bool          negateFirstSource = false,
+                                             bool          negateThirdSource = false)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUiadd3Immediate) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(immediate) << 32);
+    const std::uint64_t hi = 0x000fe2000fffe000ULL |
+                             (static_cast<std::uint64_t>(thirdSourceUniformRegister) & 0xffULL) |
+                             (negateFirstSource ? (1ULL << 8) : 0ULL) | (negateThirdSource ? (1ULL << 11) : 0ULL);
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode ULOP3.LUT URd, URa, immediate, URc, lutByte, !UPT.
+inline void encodeUlop3ImmediateInstruction(std::uint8_t* pOut,
+                                            std::uint32_t destinationUniformRegister,
+                                            std::uint32_t firstSourceUniformRegister,
+                                            std::uint32_t immediate,
+                                            std::uint32_t thirdSourceUniformRegister,
+                                            std::uint32_t lutByte)
+{
+    const std::uint64_t lo = static_cast<std::uint64_t>(kOpcodeUlop3Immediate) |
+                             ((static_cast<std::uint64_t>(destinationUniformRegister) & 0xffU) << 16) |
+                             ((static_cast<std::uint64_t>(firstSourceUniformRegister) & 0xffU) << 24) |
+                             (static_cast<std::uint64_t>(immediate) << 32);
+    const std::uint64_t hi = 0x000fc6000f8e0000ULL |
+                             (static_cast<std::uint64_t>(thirdSourceUniformRegister) & 0xffULL) |
+                             ((static_cast<std::uint64_t>(lutByte) & 0xffULL) << 8);
+    storeInstructionWord(lo, hi, pOut);
+}
+
+// Encode LD.E Rd, desc[URd][Ra.64+imm] of accessBytes. signExtend selects the signed 8-bit or 16-bit form.
+inline void encodeLdEInstruction(std::uint8_t* pOut,
+                                 std::uint32_t destinationRegister,
+                                 std::uint32_t addressRegister,
+                                 std::uint32_t descriptorUniformRegister,
+                                 std::int32_t  immediateOffset,
+                                 std::uint32_t accessBytes = 4U,
+                                 bool          signExtend  = false)
+{
     const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0x00ffffffU;
-    const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeAtomEAddStrongGpu) |
+    const std::uint64_t lo    = static_cast<std::uint64_t>(kOpcodeLdE) |
                              ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 16) |
                              ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
-                             ((static_cast<std::uint64_t>(destinationRegister) & 0xffU) << 32) |
+                             ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffU) << 32) |
                              (static_cast<std::uint64_t>(imm24) << 40);
-    const std::uint64_t hi =
-        (0x000ea200081ee1c4ULL & ~0xffULL) | (static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffULL);
-    storeInstructionWord(lo, hi, pOut);
+    storeInstructionWord(lo, 0x002ea2000c101900ULL, pOut);
+    setInstructionAccessWidth(pOut, accessBytes, signExtend);
 }
 
 // Encode LD.E.STRONG.GPU Rd, desc[URd][Ra.64+imm].
@@ -4509,6 +4911,23 @@ inline void encodeLdEStrongGpuInstruction(std::uint8_t* pOut,
                              ((static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffU) << 32) |
                              (static_cast<std::uint64_t>(imm24) << 40);
     storeInstructionWord(lo, 0x000ea8000c10f900ULL, pOut);
+}
+
+// Encode ST.E desc[URd][Ra.64+imm], Rb of accessBytes.
+inline void encodeStEInstruction(std::uint8_t* pOut,
+                                 std::uint32_t dataRegister,
+                                 std::uint32_t addressRegister,
+                                 std::uint32_t descriptorUniformRegister,
+                                 std::int32_t  immediateOffset,
+                                 std::uint32_t accessBytes = 4U)
+{
+    const std::uint32_t imm24 = static_cast<std::uint32_t>(immediateOffset) & 0x00ffffffU;
+    const std::uint64_t lo =
+        static_cast<std::uint64_t>(kOpcodeStE) | ((static_cast<std::uint64_t>(addressRegister) & 0xffU) << 24) |
+        ((static_cast<std::uint64_t>(dataRegister) & 0xffU) << 32) | (static_cast<std::uint64_t>(imm24) << 40);
+    const std::uint64_t hi = 0x000fe2000c101900ULL | (static_cast<std::uint64_t>(descriptorUniformRegister) & 0xffULL);
+    storeInstructionWord(lo, hi, pOut);
+    setInstructionAccessWidth(pOut, accessBytes, false);
 }
 
 // Encode ATOMG.E.<operation>.STRONG.GPU Rd, desc[URd][Ra.64+imm], Rb.
