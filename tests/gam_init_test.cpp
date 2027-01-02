@@ -79,7 +79,7 @@ protected:
         unsetOpenGamEnv();
         m_dir = testing::TempDir();
         std::remove((m_dir + "gamModelSettings.cfg").c_str());
-        // A private config directory keeps tests off the host /etc/opengam path.
+        // A private config directory keeps tests off the host /etc/perfx path.
         ASSERT_EQ(::setenv("OPENGAM_CONFIG_DIR", m_dir.c_str(), 1), 0);
     }
 

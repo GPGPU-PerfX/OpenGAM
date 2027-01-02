@@ -6,12 +6,14 @@
 #include "gam_settings.h"
 
 #include "gam_log.h"
+#include "gam_settings_parse.h"
 
 #include <cctype>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits.h>
 
 #include <errno.h>
 
@@ -21,19 +23,6 @@ namespace util
 {
 namespace settings
 {
-namespace
-{
-
-constexpr const char kEnvConfigDir[]        = "OPENGAM_CONFIG_DIR";
-constexpr const char kEnvSettingsFile[]     = "OPENGAM_SETTINGS_FILE";
-constexpr const char kEnvDumpSettings[]     = "OPENGAM_DUMP_SETTINGS";
-constexpr const char kEnvLogFile[]          = "OPENGAM_LOG_FILE";
-constexpr const char kEnvGpcCount[]         = "OPENGAM_GPC_COUNT";
-constexpr const char kEnvTpcCountPerGpc[]   = "OPENGAM_TPC_COUNT_PER_GPC";
-constexpr const char kEnvSmCountPerTpc[]    = "OPENGAM_SM_COUNT_PER_TPC";
-constexpr const char kEnvDeviceMemorySize[] = "OPENGAM_DEVICE_MEMORY_SIZE";
-constexpr const char kEnvBar1Size[]         = "OPENGAM_BAR1_SIZE";
-constexpr const char kEnvBar2Size[]         = "OPENGAM_BAR2_SIZE";
 
 // =====================================================================================================================
 const char* skipSpaces(const char* pBegin)
@@ -210,6 +199,16 @@ bool parseBool(const char* pBegin, const char* pEnd, bool* pValue)
 }
 
 // =====================================================================================================================
+bool isValidPath(const char* pBegin, const char* pEnd)
+{
+    const std::size_t length = static_cast<std::size_t>(pEnd - pBegin);
+    return length > 0 && length < PATH_MAX;
+}
+
+namespace
+{
+
+// =====================================================================================================================
 bool stripQuotes(const char** pBegin, const char** pEnd)
 {
     const char* pLeft  = *pBegin;
@@ -232,13 +231,6 @@ bool stripQuotes(const char** pBegin, const char** pEnd)
     *pBegin = pLeft + 1;
     *pEnd   = pRight - 1;
     return true;
-}
-
-// =====================================================================================================================
-bool isValidPath(const char* pBegin, const char* pEnd)
-{
-    const std::size_t length = static_cast<std::size_t>(pEnd - pBegin);
-    return length > 0 && length < PATH_MAX;
 }
 
 // =====================================================================================================================
@@ -271,40 +263,6 @@ bool joinConfigPath(char* pDest, std::size_t destSize, const char* pDir)
 }
 
 // =====================================================================================================================
-void initializeDefaults(Settings* pSettings)
-{
-    copyCString(pSettings->configDir, sizeof(pSettings->configDir), kDefaultConfigDir);
-    pSettings->configDirSource = Source::Default;
-
-    pSettings->settingsFile[0]    = '\0';
-    pSettings->settingsFileSource = Source::Default;
-
-    pSettings->dumpSettings       = false;
-    pSettings->dumpSettingsSource = Source::Default;
-
-    pSettings->logFile[0]    = '\0';
-    pSettings->logFileSource = Source::Default;
-
-    pSettings->gpcCount       = kDefaultGpcCount;
-    pSettings->gpcCountSource = Source::Default;
-
-    pSettings->tpcCountPerGpc       = kDefaultTpcCountPerGpc;
-    pSettings->tpcCountPerGpcSource = Source::Default;
-
-    pSettings->smCountPerTpc       = kDefaultSmCountPerTpc;
-    pSettings->smCountPerTpcSource = Source::Default;
-
-    pSettings->deviceMemorySize       = kDefaultDeviceMemorySize;
-    pSettings->deviceMemorySizeSource = Source::Default;
-
-    pSettings->bar1Size       = kDefaultBar1Size;
-    pSettings->bar1SizeSource = Source::Default;
-
-    pSettings->bar2Size       = kDefaultBar2Size;
-    pSettings->bar2SizeSource = Source::Default;
-}
-
-// =====================================================================================================================
 void applyKeyValue(Settings*   pSettings,
                    const char* pKeyBegin,
                    const char* pKeyEnd,
@@ -327,156 +285,17 @@ void applyKeyValue(Settings*   pSettings,
         return;
     }
 
-    if (std::strcmp(key, "ConfigDir") == 0)
+    if (!applyNamedSetting(pSettings, key, pBegin, pEnd, source))
     {
-        if (!isValidPath(pBegin, pEnd) || !copyRange(pSettings->configDir, sizeof(pSettings->configDir), pBegin, pEnd))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'ConfigDir'");
-            return;
-        }
-
-        pSettings->configDirSource = source;
-        return;
+        log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring unknown setting '%s'", key);
     }
-
-    if (std::strcmp(key, "SettingsFile") == 0)
-    {
-        if (!isValidPath(pBegin, pEnd) ||
-            !copyRange(pSettings->settingsFile, sizeof(pSettings->settingsFile), pBegin, pEnd))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'SettingsFile'");
-            return;
-        }
-
-        pSettings->settingsFileSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "DumpSettings") == 0)
-    {
-        bool value = false;
-        if (!parseBool(pBegin, pEnd, &value))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'DumpSettings'");
-            return;
-        }
-
-        pSettings->dumpSettings       = value;
-        pSettings->dumpSettingsSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "LogFile") == 0)
-    {
-        if (pBegin == pEnd)
-        {
-            pSettings->logFile[0]    = '\0';
-            pSettings->logFileSource = source;
-            return;
-        }
-
-        if (!isValidPath(pBegin, pEnd) || !copyRange(pSettings->logFile, sizeof(pSettings->logFile), pBegin, pEnd))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'LogFile'");
-            return;
-        }
-
-        pSettings->logFileSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "GpcCount") == 0)
-    {
-        int value = 0;
-        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxGpcCount))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'GpcCount'");
-            return;
-        }
-
-        pSettings->gpcCount       = value;
-        pSettings->gpcCountSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "TpcCountPerGpc") == 0)
-    {
-        int value = 0;
-        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxTpcCountPerGpc))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'TpcCountPerGpc'");
-            return;
-        }
-
-        pSettings->tpcCountPerGpc       = value;
-        pSettings->tpcCountPerGpcSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "SmCountPerTpc") == 0)
-    {
-        int value = 0;
-        if (!parseInt(pBegin, pEnd, &value) || (value < 1) || (value > kMaxSmCountPerTpc))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'SmCountPerTpc'");
-            return;
-        }
-
-        pSettings->smCountPerTpc       = value;
-        pSettings->smCountPerTpcSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "DeviceMemorySize") == 0)
-    {
-        std::uint64_t value = 0;
-        if (!parseUint64(pBegin, pEnd, &value) || (!isValidDeviceMemorySize(value)))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'DeviceMemorySize'");
-            return;
-        }
-
-        pSettings->deviceMemorySize       = value;
-        pSettings->deviceMemorySizeSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "Bar1Size") == 0)
-    {
-        std::uint64_t value = 0;
-        if (!parseUint64(pBegin, pEnd, &value) || (!isValidBarSize(value)))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'Bar1Size'");
-            return;
-        }
-
-        pSettings->bar1Size       = value;
-        pSettings->bar1SizeSource = source;
-        return;
-    }
-
-    if (std::strcmp(key, "Bar2Size") == 0)
-    {
-        std::uint64_t value = 0;
-        if (!parseUint64(pBegin, pEnd, &value) || (!isValidBarSize(value)))
-        {
-            log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value for setting 'Bar2Size'");
-            return;
-        }
-
-        pSettings->bar2Size       = value;
-        pSettings->bar2SizeSource = source;
-        return;
-    }
-
-    log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring unknown setting '%s'", key);
 }
 
 // =====================================================================================================================
 void applyLine(Settings* pSettings, const char* pLine, Source source)
 {
     const char* pBegin = skipSpaces(pLine);
-    if (*pBegin == '\0' || *pBegin == '#' || *pBegin == ';')
+    if (*pBegin == '\0' || *pBegin == '#' || (pBegin[0] == '/' && pBegin[1] == '/'))
     {
         return;
     }
@@ -490,7 +309,7 @@ void applyLine(Settings* pSettings, const char* pLine, Source source)
 
     if (pSep == pEnd)
     {
-        log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring a setting line without a separator");
+        log(LogLevel::Warn, __FILE__, __LINE__, __func__, "ignoring invalid value");
         return;
     }
 
@@ -542,163 +361,6 @@ void applyConfigFile(Settings* pSettings, const char* pPath)
     }
 
     std::fclose(pFile);
-}
-
-// =====================================================================================================================
-void applyEnvString(Settings*   pSettings,
-                    const char* pEnvName,
-                    const char* pKey,
-                    char*       pDest,
-                    std::size_t destSize,
-                    Source*     pSource)
-{
-    const char* pRaw = std::getenv(pEnvName);
-    if (pRaw == nullptr)
-    {
-        return;
-    }
-
-    const char* pBegin = skipSpaces(pRaw);
-    const char* pEnd   = trimEnd(pBegin, pBegin + std::strlen(pBegin));
-
-    // LogFile may be explicitly empty; other paths must be non-empty and must fit the buffer.
-    if (std::strcmp(pKey, "LogFile") == 0 && pBegin == pEnd)
-    {
-        pDest[0] = '\0';
-        *pSource = Source::Environment;
-        return;
-    }
-
-    if (!isValidPath(pBegin, pEnd) || !copyRange(pDest, destSize, pBegin, pEnd))
-    {
-        log(LogLevel::Warn,
-            __FILE__,
-            __LINE__,
-            __func__,
-            "ignoring invalid %s value; keeping the previous setting",
-            pEnvName);
-        return;
-    }
-
-    *pSource = Source::Environment;
-    (void)pKey;
-}
-
-// =====================================================================================================================
-void applyEnvInt(const char* pEnvName, int minValue, int maxValue, int* pDest, Source* pSource)
-{
-    const char* pRaw = std::getenv(pEnvName);
-    if (pRaw == nullptr)
-    {
-        return;
-    }
-
-    const char* pBegin = skipSpaces(pRaw);
-    const char* pEnd   = trimEnd(pBegin, pBegin + std::strlen(pBegin));
-    int         value  = 0;
-    if (!parseInt(pBegin, pEnd, &value) || (value < minValue) || (value > maxValue))
-    {
-        log(LogLevel::Warn,
-            __FILE__,
-            __LINE__,
-            __func__,
-            "ignoring invalid %s value; keeping the previous setting",
-            pEnvName);
-        return;
-    }
-
-    *pDest   = value;
-    *pSource = Source::Environment;
-}
-
-// =====================================================================================================================
-void applyEnvUint64(const char*   pEnvName,
-                    std::uint64_t minValue,
-                    std::uint64_t maxValue,
-                    bool (*pIsValid)(std::uint64_t),
-                    std::uint64_t* pDest,
-                    Source*        pSource)
-{
-    const char* pRaw = std::getenv(pEnvName);
-    if (pRaw == nullptr)
-    {
-        return;
-    }
-
-    const char*   pBegin = skipSpaces(pRaw);
-    const char*   pEnd   = trimEnd(pBegin, pBegin + std::strlen(pBegin));
-    std::uint64_t value  = 0;
-    if (!parseUint64(pBegin, pEnd, &value) || (value < minValue) || (value > maxValue) ||
-        ((pIsValid != nullptr) && (!pIsValid(value))))
-    {
-        log(LogLevel::Warn,
-            __FILE__,
-            __LINE__,
-            __func__,
-            "ignoring invalid %s value; keeping the previous setting",
-            pEnvName);
-        return;
-    }
-
-    *pDest   = value;
-    *pSource = Source::Environment;
-}
-
-// =====================================================================================================================
-void applyEnvironment(Settings* pSettings)
-{
-    applyEnvString(pSettings,
-                   kEnvConfigDir,
-                   "ConfigDir",
-                   pSettings->configDir,
-                   sizeof(pSettings->configDir),
-                   &pSettings->configDirSource);
-    applyEnvString(pSettings,
-                   kEnvSettingsFile,
-                   "SettingsFile",
-                   pSettings->settingsFile,
-                   sizeof(pSettings->settingsFile),
-                   &pSettings->settingsFileSource);
-
-    const char* pDump = std::getenv(kEnvDumpSettings);
-    if (pDump != nullptr)
-    {
-        const char* pBegin = skipSpaces(pDump);
-        const char* pEnd   = trimEnd(pBegin, pBegin + std::strlen(pBegin));
-        bool        value  = false;
-        if (parseBool(pBegin, pEnd, &value))
-        {
-            pSettings->dumpSettings       = value;
-            pSettings->dumpSettingsSource = Source::Environment;
-        }
-        else
-        {
-            log(LogLevel::Warn,
-                __FILE__,
-                __LINE__,
-                __func__,
-                "ignoring invalid %s value; keeping the previous setting",
-                kEnvDumpSettings);
-        }
-    }
-
-    applyEnvString(
-        pSettings, kEnvLogFile, "LogFile", pSettings->logFile, sizeof(pSettings->logFile), &pSettings->logFileSource);
-
-    applyEnvInt(kEnvGpcCount, 1, kMaxGpcCount, &pSettings->gpcCount, &pSettings->gpcCountSource);
-    applyEnvInt(
-        kEnvTpcCountPerGpc, 1, kMaxTpcCountPerGpc, &pSettings->tpcCountPerGpc, &pSettings->tpcCountPerGpcSource);
-    applyEnvInt(kEnvSmCountPerTpc, 1, kMaxSmCountPerTpc, &pSettings->smCountPerTpc, &pSettings->smCountPerTpcSource);
-    applyEnvUint64(kEnvDeviceMemorySize,
-                   kMinDeviceMemorySize,
-                   kMaxDeviceMemorySize,
-                   isValidDeviceMemorySize,
-                   &pSettings->deviceMemorySize,
-                   &pSettings->deviceMemorySizeSource);
-    applyEnvUint64(
-        kEnvBar1Size, kMinBarSize, kMaxBarSize, isValidBarSize, &pSettings->bar1Size, &pSettings->bar1SizeSource);
-    applyEnvUint64(
-        kEnvBar2Size, kMinBarSize, kMaxBarSize, isValidBarSize, &pSettings->bar2Size, &pSettings->bar2SizeSource);
 }
 
 // =====================================================================================================================
@@ -786,81 +448,6 @@ void load(Settings* pSettings)
     discoverConfigPath(path, sizeof(path));
     applyConfigFile(pSettings, path);
     applyEnvironment(pSettings);
-}
-
-// =====================================================================================================================
-void dumpEffective(const Settings& settings)
-{
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "ConfigDir=%s (%s)",
-        settings.configDir,
-        sourceName(settings.configDirSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "SettingsFile=%s (%s)",
-        settings.settingsFile,
-        sourceName(settings.settingsFileSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "DumpSettings=%s (%s)",
-        settings.dumpSettings ? "true" : "false",
-        sourceName(settings.dumpSettingsSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "LogFile=%s (%s)",
-        settings.logFile,
-        sourceName(settings.logFileSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "GpcCount=%d (%s)",
-        settings.gpcCount,
-        sourceName(settings.gpcCountSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "TpcCountPerGpc=%d (%s)",
-        settings.tpcCountPerGpc,
-        sourceName(settings.tpcCountPerGpcSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "SmCountPerTpc=%d (%s)",
-        settings.smCountPerTpc,
-        sourceName(settings.smCountPerTpcSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "DeviceMemorySize=%llu (%s)",
-        static_cast<unsigned long long>(settings.deviceMemorySize),
-        sourceName(settings.deviceMemorySizeSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "Bar1Size=%llu (%s)",
-        static_cast<unsigned long long>(settings.bar1Size),
-        sourceName(settings.bar1SizeSource));
-    log(LogLevel::Info,
-        __FILE__,
-        __LINE__,
-        __func__,
-        "Bar2Size=%llu (%s)",
-        static_cast<unsigned long long>(settings.bar2Size),
-        sourceName(settings.bar2SizeSource));
 }
 
 } // namespace settings
